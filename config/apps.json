@@ -1,5 +1,5 @@
 {
-  "_comment": "Leidžiamų programų sąrašas. Jarvis gali paleisti TIK šias programas. Kiekviena programa turi 'command' (programa + argumentai) arba 'uri' (pvz., steam://). Aplinkos kintamieji kaip %LOCALAPPDATA% išplečiami automatiškai. 'aliases' – žodžiai, pagal kuriuos komandos „paleisk ...“ ir „uždaryk ...“ atpažįstamos be AI (rašykite be lietuviškų raidžių). 'processes' – procesų pavadinimai (.exe), kuriuos uždaro „uždaryk ...“; be jo programos uždaryti negalima.",
+  "_comment": "Leidžiamų programų sąrašas. Jarvis gali paleisti TIK šias programas. Kiekviena programa turi 'command' (programa + argumentai) arba 'uri' (pvz., steam://). Aplinkos kintamieji kaip %LOCALAPPDATA% išplečiami automatiškai. 'aliases' – žodžiai, pagal kuriuos komandos „paleisk ...“ ir „uždaryk ...“ atpažįstamos be AI (rašykite be lietuviškų raidžių). 'processes' – procesų pavadinimai (.exe), kuriuos uždaro „uždaryk ...“; be jo programos uždaryti negalima. 'force_close': true – uždaryti iškart priverstinai (žaidimai į gražų prašymą dažnai neatsako).",
   "apps": {
     "raid": {
       "name": "Raid: Shadow Legends",
@@ -18,7 +18,8 @@
         "reida",
         "raid shadow legends"
       ],
-      "processes": ["Raid.exe"]
+      "processes": ["Raid.exe"],
+      "force_close": true
     }
   },
   "_alternatives": {
@@ -34,7 +35,8 @@
         "reida",
         "raid shadow legends"
       ],
-      "processes": ["Raid.exe"]
+      "processes": ["Raid.exe"],
+      "force_close": true
     }
   }
 }

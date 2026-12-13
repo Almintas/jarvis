@@ -75,3 +75,34 @@ def test_api_brain_can_close(apps, log):
     assert reply.actions == [{"tool": "close_app", "app_id": "raid", "ok": True}]
     assert rec.closed == [["Raid.exe"]]
     assert {t["name"] for t in claude.calls[0]["tools"]} == {"launch_app", "close_app"}
+
+
+def test_raid_is_closed_forcefully_right_away(apps):
+    rec = Recorder()
+    rec.launcher(apps).close("raid")
+    assert rec.forced is True
+
+
+@pytest.mark.parametrize("phrase", ["Jarvis gali uždaryti Raid jau.", "faliesku Raid."])
+def test_router_handles_real_misheard_phrases(apps, log, phrase):
+    assert CommandRouter(Recorder().launcher(apps), log).handle(phrase) is not None
+
+
+def test_default_close_uses_taskkill_exit_codes(monkeypatch):
+    import jarvis.tools.launch_app as la
+
+    calls = []
+
+    def fake_run(argv):
+        calls.append(argv)
+        return SimpleNamespace(returncode=128 if "nera.exe" in argv else 0)
+
+    monkeypatch.setattr(la, "_run_quiet", fake_run)
+    monkeypatch.setattr(la.sys, "platform", "win32")
+    monkeypatch.setattr(la.time, "sleep", lambda s: None)
+    assert la._default_close(["Raid.exe"], force=True) is True
+    assert calls == [["taskkill", "/IM", "Raid.exe", "/T", "/F"]]
+    assert la._default_close(["nera.exe"], force=True) is False
+    calls.clear()
+    assert la._default_close(["Notepad.exe"]) is True
+    assert calls == [["taskkill", "/IM", "Notepad.exe", "/T"], ["taskkill", "/IM", "Notepad.exe", "/T", "/F"]]

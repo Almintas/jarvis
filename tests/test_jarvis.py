@@ -26,8 +26,9 @@ class Recorder:
         self.closed: list[list[str]] = []
         self.running = True  # ar uždaroma programa „veikia“
 
-    def _close(self, names: list[str]) -> bool:
+    def _close(self, names: list[str], force: bool = False) -> bool:
         self.closed.append(names)
+        self.forced = force
         return self.running
 
     def launcher(self, apps) -> AppLauncher:
