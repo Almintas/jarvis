@@ -6,13 +6,14 @@ import secrets
 
 import anthropic
 from fastapi import Depends, FastAPI, HTTPException, Request, status
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from .action_log import ActionLog
 from .brain import Brain
 from .brain_pro import ProBrain, ProBrainError
 from .config import Settings, load_settings
+from .hud import HUD_FILE, STATES, StateHub
 from .router import CommandRouter
 from .tools.launch_app import AppLauncher, load_allowlist
 
@@ -26,12 +27,24 @@ class CommandOut(BaseModel):
     actions: list[dict]
 
 
+class StateIn(BaseModel):
+    state: str = Field(pattern="^(" + "|".join(STATES) + ")$")
+    text: str = Field(default="", max_length=2000)
+
+
+# Puslapis be slaptažodžio: jame nėra jokių duomenų, o slaptažodį jis klausia pats
+# ir siunčia jį su kiekviena /events ir /command užklausa.
+PUBLIC_PATHS = {"/hud"}
+
+
 def create_app(
     settings: Settings,
     brain=None,
     log: ActionLog | None = None,
     launcher: AppLauncher | None = None,
+    hub: StateHub | None = None,
 ) -> FastAPI:
+    hub = hub or StateHub()
     log = log or ActionLog(settings.log_file)
     launcher = launcher or AppLauncher(load_allowlist(settings.apps_file))
     router = CommandRouter(launcher, log)
@@ -46,6 +59,8 @@ def create_app(
 
     @app.middleware("http")
     async def require_token(request: Request, call_next):
+        if request.method == "GET" and request.url.path in PUBLIC_PATHS:
+            return await call_next(request)
         header = request.headers.get("authorization", "")
         scheme, _, given = header.partition(" ")
         if scheme.lower() != "bearer" or not secrets.compare_digest(given.encode(), settings.token.encode()):
@@ -67,23 +82,51 @@ def create_app(
         reply = router.handle(body.text)
         if reply is not None:
             log.write("reply", text=body.text, reply=reply.text, via="router")
+            hub.publish("speaking", reply.text)
             return CommandOut(reply=reply.text, actions=reply.actions)
+        hub.publish("thinking")
         try:
             reply = b.handle(body.text)
         except ProBrainError as exc:
             log.write("claude_error", text=body.text, error="ProBrainError", message=str(exc))
+            hub.publish("error", "Claude klaida")
             raise HTTPException(status.HTTP_502_BAD_GATEWAY, f"Claude (Pro planas) klaida: {exc}") from exc
         except anthropic.APIError as exc:
             message = getattr(exc, "message", str(exc))
             log.write("claude_error", text=body.text, error=type(exc).__name__, message=message)
+            hub.publish("error", _explain(exc, message))
             raise HTTPException(status.HTTP_502_BAD_GATEWAY, _explain(exc, message)) from exc
         log.write("reply", text=body.text, reply=reply.text, via=settings.brain)
+        hub.publish("speaking", reply.text)
         return CommandOut(reply=reply.text, actions=reply.actions)
+
+    @app.get("/hud")
+    def hud_page() -> FileResponse:
+        return FileResponse(HUD_FILE, media_type="text/html", headers={"Cache-Control": "no-cache"})
+
+    @app.get("/events")
+    async def events() -> StreamingResponse:
+        queue = hub.subscribe()
+        return StreamingResponse(
+            hub.stream(queue),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+    @app.get("/state")
+    def get_state() -> dict:
+        return hub.current
+
+    @app.post("/state")
+    def set_state(body: StateIn) -> dict:
+        hub.publish(body.state, body.text)
+        return hub.current
 
     @app.get("/log")
     def recent_log(n: int = 50) -> list[dict]:
         return log.tail(min(max(n, 1), 500))
 
+    app.state.hub = hub
     return app
 
 

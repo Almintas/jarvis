@@ -16,6 +16,8 @@ Asmeninis balso asistentas, kurio „smegenys“ yra Claude. Veikia Windows neš
 ```
 jarvis/
   server.py            FastAPI serveris (slaptažodis kiekvienai užklausai)
+  hud.py               Ekrano būsenos ir jų siuntimas (/events)
+  static/hud.html      Animuotas Jarvis apskritimas
   brain.py             Claude API su tool use
   tools/launch_app.py  Įrankis launch_app ir leidžiamų programų sąrašas
   action_log.py        Veiksmų žurnalas (logs/actions.jsonl)
@@ -50,6 +52,29 @@ tests/                 Testai (pytest)
    ```
    Raid turėtų pasileisti, o Jarvis atsakyti lietuviškai. Be argumento `python -m jarvis.cli` veikia kaip pokalbis.
 
+## Ekranas (HUD)
+
+Jarvis turi animuotą švytintį apskritimą, kuris rodo, ką asistentas daro:
+
+| Būsena | Spalva | Kas vyksta |
+|---|---|---|
+| Pasiruošęs | mėlyna | Lėtai sukasi žiedai, ramiai pulsuoja branduolys |
+| Klausausi | žalsvai mėlyna | Spinduliai reaguoja į balsą (bus su balso etapu) |
+| Galvoju | gintarinė | Žiedai sukasi greičiau, bėga „radaro“ šviesa |
+| Kalbu | šviesiai mėlyna | Spinduliai juda pagal kalbą, apačioje rodomas atsakymas |
+
+Kai serveris veikia, atidarykite **http://127.0.0.1:8765/hud** ir įveskite `JARVIS_TOKEN` (išsaugomas tik toje naršyklėje). Komandas galima rašyti apačioje esančiame laukelyje.
+
+Kaip atskirą langą be naršyklės juostų (Windows, Edge):
+
+```powershell
+start msedge --app=http://127.0.0.1:8765/hud
+```
+
+Lange spauskite **F11**, kad būtų per visą ekraną. Klavišai **1–4** parodo būsenas (patogu išbandyti). Be serverio išvaizdą galima pažiūrėti su `/hud#demo`.
+
+Būseną gali keisti ir kitos programos (pvz. būsimas balso klientas): `POST /state` su `{"state": "listening"}`. Galimos būsenos: `idle`, `listening`, `thinking`, `speaking`, `error`. HUD jas gauna per `GET /events` (Server-Sent Events).
+
 ## Raid: Plarium Play ar Steam?
 
 `config/apps.json` numatytai paleidžia Raid per **Plarium Play**:
@@ -77,6 +102,9 @@ Visos užklausos privalo turėti antraštę `Authorization: Bearer <JARVIS_TOKEN
 | `POST` | `/command` | `{"text": "paleisk Raid"}` → `{"reply": "...", "actions": [...]}` |
 | `GET` | `/health` | Patikrina, ar serveris veikia |
 | `GET` | `/log?n=50` | Paskutiniai žurnalo įrašai |
+| `GET` | `/hud` | Ekrano puslapis (vienintelis be slaptažodžio, slaptažodį klausia pats) |
+| `GET` | `/events` | Būsenų srautas HUD langui |
+| `GET`/`POST` | `/state` | Dabartinė būsena / pakeisti būseną |
 
 ## Saugumas
 
