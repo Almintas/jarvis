@@ -7,6 +7,7 @@ todėl ciklą galima testuoti be garso plokštės ir be modelių.
 from __future__ import annotations
 
 import logging
+import time
 
 import numpy as np
 
@@ -16,6 +17,7 @@ from .client import ServerError
 log = logging.getLogger("jarvis.voice")
 
 NOT_HEARD = "Atsiprašau, pone, neišgirdau."
+STT_FAILED = "Atsiprašau, pone, nepavyko atpažinti kalbos."
 
 
 class VoiceAssistant:
@@ -35,7 +37,13 @@ class VoiceAssistant:
     def run(self) -> None:
         self.api.state("idle")
         while True:
-            self.step()
+            try:
+                self.step()
+            except KeyboardInterrupt:
+                raise
+            except Exception:  # viena klaida neturi išjungti Jarvis – vėl laukiame „Hey Jarvis“
+                log.exception("Klaida pokalbio metu, toliau laukiu „Hey Jarvis“")
+                time.sleep(0.5)
 
     def step(self) -> bool:
         """Apdoroja vieną mikrofono kadrą. Grąžina True, jei buvo pokalbis."""
@@ -58,7 +66,12 @@ class VoiceAssistant:
             if audio is None:
                 return None
             self.api.state("thinking")
-            text = self.stt.transcribe(audio)
+            try:
+                text = self.stt.transcribe(audio)
+            except Exception:
+                log.exception("Nepavyko atpažinti kalbos")
+                self.say(STT_FAILED, state="error")
+                return None
             log.info("Atpažinta: %s", text or "(nieko)")
             if not text:
                 self.say(NOT_HEARD)
