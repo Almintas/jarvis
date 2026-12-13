@@ -5,7 +5,7 @@ import kotlinx.coroutines.flow.StateFlow
 
 enum class Phase(val label: String) {
     OFF("Išjungta"),
-    WAITING("Laukiu „Hey Jarvis“"),
+    WAITING("Laukiu"),
     LISTENING("Klausausi..."),
     THINKING("Galvoju..."),
     SPEAKING("Kalbu..."),

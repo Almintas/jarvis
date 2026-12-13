@@ -23,6 +23,19 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("speak_replies", true)
         set(v) = sp.edit().putBoolean("speak_replies", v).apply()
 
+    /** „name“ – žodis „Jarvis“ (atpažįsta kompiuteris), „hey“ – „Hey Jarvis“ (atpažįsta telefonas). */
+    var wakeMode: String
+        get() = if (sp.getString("wake_mode", WAKE_NAME) == WAKE_HEY) WAKE_HEY else WAKE_NAME
+        set(v) = sp.edit().putString("wake_mode", v).apply()
+
+    val wakePhrase: String
+        get() = if (wakeMode == WAKE_HEY) "„Hey Jarvis“" else "„Jarvis“"
+
     val isConfigured: Boolean
         get() = serverUrl.startsWith("http") && token.length >= 24
+
+    companion object {
+        const val WAKE_NAME = "name"
+        const val WAKE_HEY = "hey"
+    }
 }

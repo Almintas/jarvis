@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import re
 import secrets
+import threading
+import time
 
 import anthropic
 from fastapi import Depends, FastAPI, HTTPException, Request, status
@@ -17,7 +20,7 @@ from .config import Settings, load_settings
 from .hud import HUD_FILE, STATES, StateHub
 from .router import CommandRouter
 from .tools.launch_app import AppLauncher, load_allowlist
-from .voice.assistant import NOT_HEARD
+from .voice.assistant import NOT_HEARD, has_words, split_wake
 from .voice.service import MAX_WAV_BYTES, BadAudio, VoiceService, read_wav
 
 
@@ -28,10 +31,21 @@ class CommandIn(BaseModel):
 class CommandOut(BaseModel):
     reply: str
     actions: list[dict]
+    # True – tą pačią komandą ką tik išgirdo ir įvykdė kitas įrenginys (telefonas ar kompiuteris).
+    # Antrą kartą ji nevykdoma, o atsakymą jau pasakė pirmasis, tad šis turėtų patylėti.
+    duplicate: bool = False
 
 
 class VoiceOut(CommandOut):
     text: str
+
+
+class HearOut(BaseModel):
+    text: str
+    # Ar frazė prasideda „Jarvis“ (t. y. skirta Jarvis)
+    addressed: bool
+    # Komanda be „Jarvis“; tuščia, jei pasakyta tik „Jarvis“ (tada laukiama komandos atskirai)
+    command: str
 
 
 class SpeakIn(BaseModel):
@@ -42,6 +56,44 @@ class StateIn(BaseModel):
     state: str = Field(pattern="^(" + "|".join(STATES) + ")$")
     text: str = Field(default="", max_length=2000)
     duration_ms: int | None = Field(default=None, ge=0, le=600_000)
+
+
+# Per tiek sekundžių ta pati komanda iš kito įrenginio laikoma tuo pačiu pasakymu
+DUPLICATE_WINDOW_S = 8.0
+
+
+def _norm(text: str) -> str:
+    return re.sub(r"[^\w]+", " ", text.lower()).strip()
+
+
+class DuplicateGuard:
+    """Telefonas ir kompiuteris dažnai išgirsta tą patį „Jarvis, paleisk Raid“.
+    Pirmas vykdo, antras (iš kito šaltinio) palaukia jo rezultato ir gauna jį pažymėtą duplicate."""
+
+    def __init__(self, window_s: float = DUPLICATE_WINDOW_S, clock=time.monotonic):
+        self.window_s = window_s
+        self.clock = clock
+        self._lock = threading.Lock()
+        self._recent: dict[str, dict] = {}
+
+    def claim(self, text: str, source: str) -> dict | None:
+        """None – vykdykite patys (ir vėliau kvieskite done). Kitaip – pirmojo įrašas, kurio laukti."""
+        key, now = _norm(text), self.clock()
+        with self._lock:
+            for k in [k for k, e in self._recent.items() if now - e["at"] > self.window_s]:
+                del self._recent[k]
+            entry = self._recent.get(key)
+            if entry and entry["source"] != source:
+                return entry
+            self._recent[key] = {"at": now, "source": source, "done": threading.Event(), "out": None}
+            return None
+
+    def done(self, text: str, source: str, out: "CommandOut | None") -> None:
+        with self._lock:
+            entry = self._recent.get(_norm(text))
+            if entry and entry["source"] == source:
+                entry["out"] = out
+                entry["done"].set()
 
 
 # Puslapis be slaptažodžio: jame nėra jokių duomenų, o slaptažodį jis klausia pats
@@ -58,6 +110,7 @@ def create_app(
     voice: VoiceService | None = None,
 ) -> FastAPI:
     hub = hub or StateHub()
+    guard = DuplicateGuard()
     voice = voice or VoiceService()
     log = log or ActionLog(settings.log_file)
     launcher = launcher or AppLauncher(load_allowlist(settings.apps_file))
@@ -113,33 +166,68 @@ def create_app(
         hub.publish("speaking", reply.text)
         return CommandOut(reply=reply.text, actions=reply.actions)
 
-    @app.post("/command", response_model=CommandOut)
-    def command(body: CommandIn, b: Brain = Depends(get_brain)) -> CommandOut:
-        return run_command(body.text, b)
+    def run_once(text: str, b, source: str) -> CommandOut:
+        first = guard.claim(text, source)
+        if first is not None:
+            log.write("duplicate", text=text, source=source, first=first["source"])
+            first["done"].wait(timeout=180)
+            out = first["out"]
+            return CommandOut(reply=out.reply if out else "", actions=[], duplicate=True)
+        out = None
+        try:
+            out = run_command(text, b)
+            return out
+        finally:
+            guard.done(text, source, out)
 
-    @app.post("/voice", response_model=VoiceOut)
-    async def voice_command(request: Request, b: Brain = Depends(get_brain)) -> VoiceOut:
-        """Įrašas (WAV 16 kHz mono 16-bit, Content-Type: audio/wav) -> atpažintas tekstas ir atsakymas."""
+    def source_of(request: Request) -> str:
+        return (request.headers.get("x-jarvis-source") or "pc").strip().lower()[:20]
+
+    @app.post("/command", response_model=CommandOut)
+    def command(body: CommandIn, request: Request, b: Brain = Depends(get_brain)) -> CommandOut:
+        return run_once(body.text, b, source_of(request))
+
+    async def read_audio(request: Request):
         data = await request.body()
         if len(data) > MAX_WAV_BYTES:
             raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "Įrašas per ilgas")
         try:
-            audio = read_wav(data)
+            return read_wav(data)
         except BadAudio as exc:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
-        hub.publish("thinking")
+
+    async def transcribe(audio) -> str:
         try:
-            text = await run_in_threadpool(voice.transcribe, audio)
+            return await run_in_threadpool(voice.transcribe, audio)
         except ImportError as exc:
             hub.publish("idle")
             raise HTTPException(
                 status.HTTP_501_NOT_IMPLEMENTED, "Balso paketai neįdiegti: pip install -r requirements-voice.txt"
             ) from exc
+
+    @app.post("/hear", response_model=HearOut)
+    async def hear(request: Request) -> HearOut:
+        """Telefono pažadinimas žodžiu „Jarvis“: frazė (WAV) -> tekstas ir ar ji skirta Jarvis.
+        Nieko nevykdo ir nekeičia HUD: telefonas siunčia čia kiekvieną išgirstą frazę."""
+        audio = await read_audio(request)
+        text = await transcribe(audio)
+        command = split_wake(text) if text else None
+        if command is None:
+            return HearOut(text=text, addressed=False, command="")
+        log.write("hear", text=text, source=source_of(request))
+        return HearOut(text=text, addressed=True, command=command if has_words(command) else "")
+
+    @app.post("/voice", response_model=VoiceOut)
+    async def voice_command(request: Request, b: Brain = Depends(get_brain)) -> VoiceOut:
+        """Įrašas (WAV 16 kHz mono 16-bit, Content-Type: audio/wav) -> atpažintas tekstas ir atsakymas."""
+        audio = await read_audio(request)
+        hub.publish("thinking")
+        text = await transcribe(audio)
         log.write("voice", text=text, seconds=round(audio.size / 16000, 1))
         if not text:
             hub.publish("speaking", NOT_HEARD)
             return VoiceOut(text="", reply=NOT_HEARD, actions=[])
-        out = await run_in_threadpool(run_command, text, b)
+        out = await run_in_threadpool(run_once, text, b, source_of(request))
         return VoiceOut(text=text, **out.model_dump())
 
     @app.post("/speak")
