@@ -22,16 +22,26 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.max
 
 /**
- * Fono paslauga: nuolat klausosi mikrofono ir telefone atpažįsta „Hey Jarvis“.
- * Garsas niekur nesiunčiamas, kol neišgirstas pažadinimo žodis; tada įrašoma tik komanda.
+ * Fono paslauga: nuolat klausosi mikrofono ir laukia pažadinimo.
+ *  - Režimas „Jarvis“ (numatytas): telefonas išskiria frazes pagal garsumą ir siunčia jas kompiuteriui
+ *    (POST /hear); kompiuterio Whisper pasako, ar frazė prasideda „Jarvis“. Galima sakyti vienu ypu
+ *    „Jarvis, paleisk Raid“. Tyla ir triukšmas niekur nesiunčiami.
+ *  - Režimas „Hey Jarvis“: openWakeWord telefone, be interneto; garsas siunčiamas tik po pažadinimo.
  * Android reikalauja, kad tokia paslauga rodytų nuolatinį pranešimą (ir mikrofono indikatorių).
  */
 class JarvisService : Service() {
     private val running = AtomicBoolean(false)
     private val listenNow = AtomicBoolean(false)
+    private val reload = AtomicBoolean(false)
+    // Režimas „Jarvis“: kol vykdoma komanda ar kalbama, išgirstos frazės nesiunčiamos
+    private val busy = AtomicBoolean(false)
+    private val pendingPhrases = AtomicInteger(0)
+    @Volatile private var serverDownUntil = 0L
+    private val hearing = Executors.newSingleThreadExecutor()
     private var audioThread: Thread? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private val background = Executors.newSingleThreadExecutor()
@@ -52,10 +62,15 @@ class JarvisService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_LISTEN_NOW -> listenNow.set(true)
+            ACTION_RELOAD -> {
+                // Pakeistas pažadinimo režimas: klausymas perkraunamas su naujais nustatymais
+                if (running.get()) reload.set(true) else stopSelf()
+                return START_STICKY
+            }
         }
         try {
             ServiceCompat.startForeground(
-                this, NOTIFICATION_ID, buildNotification(Phase.WAITING.label),
+                this, NOTIFICATION_ID, buildNotification(waitingText()),
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE,
             )
         } catch (e: Exception) {
@@ -72,6 +87,7 @@ class JarvisService : Service() {
     override fun onDestroy() {
         stopListening()
         background.shutdown()
+        hearing.shutdownNow()
         super.onDestroy()
     }
 
@@ -98,7 +114,10 @@ class JarvisService : Service() {
     @SuppressLint("MissingPermission") // leidimas patikrinamas MainActivity prieš paleidžiant
     private fun audioLoop() {
         try {
-            listenLoop()
+            do {
+                reload.set(false)
+                listenLoop()
+            } while (running.get() && reload.get())
         } finally {
             // Jei klausymas nutrūko dėl klaidos, išjungiama visa paslauga (pranešimas dingsta)
             if (running.get()) ContextCompat.getMainExecutor(this).execute { stopListening() }
@@ -107,13 +126,15 @@ class JarvisService : Service() {
 
     @SuppressLint("MissingPermission")
     private fun listenLoop() {
-        val detector = try {
+        val nameMode = prefs.wakeMode == Prefs.WAKE_NAME
+        val detector = if (nameMode) null else try {
             WakeWordDetector(this)
         } catch (e: Exception) {
             Log.e(TAG, "detector", e)
             fail("Nepavyko įkelti „Hey Jarvis“ modelio: ${e.message}")
             return
         }
+        val segmenter = PhraseSegmenter()
         val minBuf = AudioRecord.getMinBufferSize(
             WakeWordDetector.SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
         )
@@ -126,7 +147,7 @@ class JarvisService : Service() {
         )
         if (recorder.state != AudioRecord.STATE_INITIALIZED) {
             fail("Nepavyko įjungti mikrofono")
-            detector.close()
+            detector?.close()
             recorder.release()
             return
         }
@@ -136,13 +157,30 @@ class JarvisService : Service() {
         var n = 0
         try {
             recorder.startRecording()
+            busy.set(false)
             setPhase(Phase.WAITING)
-            JarvisStatus.update { it.copy(error = "") }
-            while (running.get()) {
+            JarvisStatus.update { it.copy(error = "", score = 0f) }
+            while (running.get() && !reload.get()) {
                 if (!readChunk(recorder, chunk)) break
                 if (listenNow.getAndSet(false)) {
-                    handleCommand(recorder, chunk, noise, tones)
-                    detector.reset()
+                    busy.set(true)
+                    try {
+                        handleCommand(recorder, chunk, if (nameMode) segmenter.noise else noise, tones)
+                    } finally {
+                        busy.set(false)
+                    }
+                    detector?.reset()
+                    segmenter.reset()
+                    continue
+                }
+                if (detector == null) {
+                    // Režimas „Jarvis“
+                    if (busy.get()) {
+                        segmenter.reset()
+                        continue
+                    }
+                    val phrase = segmenter.feed(chunk) ?: continue
+                    hearPhrase(phrase, tones)
                     continue
                 }
                 val score = detector.process(chunk)
@@ -161,13 +199,84 @@ class JarvisService : Service() {
             runCatching { recorder.stop() }
             recorder.release()
             tones.release()
-            detector.close()
+            detector?.close()
         }
+    }
+
+    /**
+     * Režimas „Jarvis“: frazė siunčiama kompiuteriui atpažinti (atskirame sraute, kad mikrofonas
+     * tuo metu toliau klausytųsi). Jei ji prasideda „Jarvis“, komanda vykdoma.
+     */
+    private fun hearPhrase(phrase: ShortArray, tones: ToneGenerator) {
+        if (System.currentTimeMillis() < serverDownUntil) return
+        // Jei serveris lėtas, eilė neauga: ne daugiau kaip viena frazė laukia
+        if (pendingPhrases.incrementAndGet() > 2) {
+            pendingPhrases.decrementAndGet()
+            return
+        }
+        val wav = PhraseSegmenter.wav(phrase)
+        hearing.execute {
+            try {
+                if (!running.get() || busy.get()) return@execute
+                val api = JarvisApi(prefs.serverUrl, prefs.token)
+                val heard = try {
+                    api.hear(wav)
+                } catch (e: Exception) {
+                    Log.w(TAG, "hear", e)
+                    // Serveris nepasiekiamas: kurį laiką nesiunčiame, kad neeikvotume baterijos
+                    serverDownUntil = System.currentTimeMillis() + 15_000
+                    fail(e.message ?: e.toString())
+                    return@execute
+                }
+                if (JarvisStatus.state.value.error.isNotEmpty()) JarvisStatus.update { it.copy(error = "") }
+                if (!heard.addressed || !running.get()) return@execute
+                Log.i(TAG, "Jarvis: ${heard.text}")
+                if (heard.command.isBlank()) {
+                    // Pasakyta tik „Jarvis“: pyptelėjimas ir laukiame komandos
+                    listenNow.set(true)
+                    return@execute
+                }
+                busy.set(true)
+                try {
+                    tones.startTone(ToneGenerator.TONE_PROP_ACK, 80)
+                    JarvisStatus.update { it.copy(heard = heard.text, reply = "") }
+                    setPhase(Phase.THINKING)
+                    try {
+                        respond(api, api.command(heard.command))
+                    } catch (e: Exception) {
+                        Log.e(TAG, "command", e)
+                        tones.startTone(ToneGenerator.TONE_PROP_NACK, 300)
+                        JarvisStatus.update { it.copy(error = e.message ?: e.toString()) }
+                        api.setState("idle")
+                    }
+                } finally {
+                    if (running.get()) setPhase(Phase.WAITING)
+                    busy.set(false)
+                }
+            } finally {
+                pendingPhrases.decrementAndGet()
+            }
+        }
+    }
+
+    /** Parodo ir (jei įjungta) pasako atsakymą. Jei komandą jau įvykdė kompiuteris, jis ir atsakė. */
+    private fun respond(api: JarvisApi, r: VoiceReply) {
+        if (r.duplicate) {
+            JarvisStatus.update { it.copy(reply = r.reply, error = "") }
+            return
+        }
+        JarvisStatus.update { it.copy(reply = r.reply, error = "") }
+        if (prefs.speakReplies && r.reply.isNotBlank()) {
+            setPhase(Phase.SPEAKING)
+            ReplyPlayer(this).playBlocking(api.speak(r.reply))
+        }
+        api.setState("idle")
     }
 
     private fun handleCommand(recorder: AudioRecord, chunk: ShortArray, noise: Double, tones: ToneGenerator) {
         val api = JarvisApi(prefs.serverUrl, prefs.token)
         tones.startTone(ToneGenerator.TONE_PROP_BEEP, 120)
+        JarvisStatus.update { it.copy(heard = "", reply = "") }
         setPhase(Phase.LISTENING)
         background.execute { api.setState("listening") }
 
@@ -188,12 +297,8 @@ class JarvisService : Service() {
         setPhase(Phase.THINKING)
         try {
             val r = api.voice(command.wav())
-            JarvisStatus.update { it.copy(heard = r.text, reply = r.reply, error = "") }
-            if (prefs.speakReplies && r.reply.isNotBlank()) {
-                setPhase(Phase.SPEAKING)
-                ReplyPlayer(this).playBlocking(api.speak(r.reply))
-            }
-            api.setState("idle")
+            JarvisStatus.update { it.copy(heard = r.text) }
+            respond(api, r)
         } catch (e: Exception) {
             Log.e(TAG, "command", e)
             tones.startTone(ToneGenerator.TONE_PROP_NACK, 300)
@@ -221,8 +326,10 @@ class JarvisService : Service() {
     private fun setPhase(phase: Phase) {
         JarvisStatus.update { it.copy(phase = phase) }
         getSystemService(NotificationManager::class.java)
-            .notify(NOTIFICATION_ID, buildNotification(phase.label))
+            .notify(NOTIFICATION_ID, buildNotification(if (phase == Phase.WAITING) waitingText() else phase.label))
     }
+
+    private fun waitingText() = "Laukiu ${prefs.wakePhrase}"
 
     private fun fail(message: String) {
         JarvisStatus.update { it.copy(error = message) }
@@ -230,7 +337,7 @@ class JarvisService : Service() {
 
     private fun createChannel() {
         val channel = NotificationChannel(CHANNEL_ID, "Jarvis klausosi", NotificationManager.IMPORTANCE_LOW).apply {
-            description = "Rodoma, kol Jarvis laukia „Hey Jarvis“"
+            description = "Rodoma, kol Jarvis laukia pažadinimo žodžio"
             setShowBadge(false)
         }
         getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
@@ -266,9 +373,16 @@ class JarvisService : Service() {
         const val ACTION_START = "lt.jarvis.android.START"
         const val ACTION_STOP = "lt.jarvis.android.STOP"
         const val ACTION_LISTEN_NOW = "lt.jarvis.android.LISTEN_NOW"
+        const val ACTION_RELOAD = "lt.jarvis.android.RELOAD"
 
         fun start(context: Context, action: String = ACTION_START) {
             ContextCompat.startForegroundService(context, Intent(context, JarvisService::class.java).setAction(action))
+        }
+
+        /** Nustatymai pakeisti: jei klausomasi, perkrauna klausymą (paslauga jau veikia priekiniame plane). */
+        fun reload(context: Context) {
+            if (JarvisStatus.state.value.phase == Phase.OFF) return
+            runCatching { context.startService(Intent(context, JarvisService::class.java).setAction(ACTION_RELOAD)) }
         }
 
         fun stop(context: Context) {
