@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html lang="lt">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#02060a">
+<title>Jarvis</title>
+<style>
+  :root { --accent: #4fd8ff; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #02060a; color: #cfefff; overflow: hidden;
+    font-family: "Segoe UI", "Bahnschrift", system-ui, sans-serif; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  #reply { position: fixed; left: 50%; bottom: 12vh; transform: translateX(-50%); width: min(720px, 90vw);
+    text-align: center; font-size: clamp(15px, 2.1vmin, 20px); line-height: 1.45; letter-spacing: .02em;
+    color: #dff6ff; text-shadow: 0 0 12px color-mix(in srgb, var(--accent) 60%, transparent);
+    opacity: 0; transition: opacity .5s; pointer-events: none; }
+  #reply.show { opacity: 1; }
+  #bar { position: fixed; left: 50%; bottom: 4vh; transform: translateX(-50%); width: min(560px, 90vw);
+    display: flex; gap: 8px; opacity: .35; transition: opacity .3s; }
+  #bar:hover, #bar:focus-within { opacity: 1; }
+  #bar input { flex: 1; background: rgba(4, 20, 30, .7); border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+    color: #e8fbff; padding: 10px 14px; border-radius: 999px; font: inherit; font-size: 15px; outline: none; }
+  #bar input:focus { border-color: var(--accent); box-shadow: 0 0 14px color-mix(in srgb, var(--accent) 40%, transparent); }
+  #bar input::placeholder { color: #6f97a8; }
+  #conn { position: fixed; top: 14px; right: 18px; font-size: 11px; letter-spacing: .2em; color: #5d8796; }
+  #conn.on { color: var(--accent); }
+  #login { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; background: rgba(1,4,8,.85); }
+  #login.show { display: flex; }
+  #login form { display: flex; flex-direction: column; gap: 12px; width: min(380px, 86vw); text-align: center; }
+  #login input, #login button { font: inherit; padding: 10px 14px; border-radius: 8px; border: 1px solid #2b6f86;
+    background: #061620; color: #e8fbff; }
+  #login button { cursor: pointer; background: #0b3446; }
+  #login p { margin: 0; color: #8fb8c8; font-size: 14px; }
+</style>
+</head>
+<body>
+<canvas id="hud"></canvas>
+<div id="conn">NEPRISIJUNGTA</div>
+<div id="reply"></div>
+<form id="bar" autocomplete="off"><input id="cmd" placeholder="Rašykite komandą ir spauskite Enter…" maxlength="2000"></form>
+<div id="login"><form id="loginForm">
+  <p>Įveskite JARVIS_TOKEN iš .env failo</p>
+  <input id="tokenIn" type="password" placeholder="Slaptažodis" autofocus>
+  <button>Prisijungti</button>
+  <p style="font-size:12px">Išsaugomas tik šioje naršyklėje.</p>
+</form></div>
+<script>
+"use strict";
+// ---------------------------------------------------------------------------
+//  Būsenos ir jų spalvos
+// ---------------------------------------------------------------------------
+const STATES = {
+  idle:      { label: "PASIRUOŠĘS", color: [79, 216, 255],  spin: 1.0, energy: 0.0 },
+  listening: { label: "KLAUSAUSI",  color: [92, 255, 214],  spin: 1.4, energy: 0.35 },
+  thinking:  { label: "GALVOJU",    color: [255, 182, 72],  spin: 3.2, energy: 0.25 },
+  speaking:  { label: "KALBU",      color: [140, 230, 255], spin: 1.6, energy: 0.6 },
+  error:     { label: "KLAIDA",     color: [255, 84, 84],   spin: 0.6, energy: 0.1 },
+};
+let state = "idle";
+let stateSince = performance.now();
+let speakUntil = 0;
+const col = [...STATES.idle.color];      // dabartinė (sklandžiai keičiama) spalva
+let spin = 1, energy = 0, level = 0;      // sklandžiai kintantys dydžiai
+let externalLevel = null;                 // vėliau: tikras garso lygis iš mikrofono / TTS
+
+function setState(s, text) {
+  if (!STATES[s]) return;
+  state = s; stateSince = performance.now();
+  const c = STATES[s].color;
+  document.documentElement.style.setProperty("--accent", `rgb(${c})`);
+  const r = document.getElementById("reply");
+  if (text) { r.textContent = text; r.classList.add("show"); }
+  else if (s === "thinking" || s === "listening") r.classList.remove("show");
+  if (s === "speaking") speakUntil = performance.now() + Math.min(12000, 1200 + (text || "").length * 55);
+  if (s === "error") speakUntil = performance.now() + 4000;
+}
+window.jarvisHud = { setState, setLevel: v => { externalLevel = v; } };
+
+// ---------------------------------------------------------------------------
+//  Piešimas
+// ---------------------------------------------------------------------------
+const cv = document.getElementById("hud");
+const ctx = cv.getContext("2d");
+let W = 0, H = 0, DPR = 1;
+function resize() {
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  W = innerWidth; H = innerHeight;
+  cv.width = W * DPR; cv.height = H * DPR;
+}
+addEventListener("resize", resize); resize();
+
+const rgba = (a) => `rgba(${col[0] | 0},${col[1] | 0},${col[2] | 0},${a})`;
+const TAU = Math.PI * 2;
+// Pseudo-atsitiktinis, bet stabilus „triukšmas“
+const noise = (x) => (Math.sin(x * 1.7) + Math.sin(x * 3.1 + 1.3) * 0.6 + Math.sin(x * 7.3 + 2.1) * 0.3) / 1.9;
+
+function ring(r, w, a, glow = 8) {
+  ctx.beginPath(); ctx.arc(0, 0, r, 0, TAU);
+  ctx.lineWidth = w; ctx.strokeStyle = rgba(a); ctx.shadowBlur = glow; ctx.stroke();
+}
+function arc(r, a0, a1, w, a, glow = 10) {
+  ctx.beginPath(); ctx.arc(0, 0, r, a0, a1);
+  ctx.lineWidth = w; ctx.strokeStyle = rgba(a); ctx.shadowBlur = glow; ctx.stroke();
+}
+function ticks(r, n, len, w, a, every = 0, longLen = 0) {
+  ctx.beginPath();
+  for (let i = 0; i < n; i++) {
+    const t = (i / n) * TAU, L = every && i % every === 0 ? longLen : len;
+    const c = Math.cos(t), s = Math.sin(t);
+    ctx.moveTo(c * r, s * r); ctx.lineTo(c * (r + L), s * (r + L));
+  }
+  ctx.lineWidth = w; ctx.strokeStyle = rgba(a); ctx.shadowBlur = 4; ctx.stroke();
+}
+
+let last = performance.now(), rot = 0;
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  const t = now / 1000;
+
+  if ((state === "speaking" || state === "error") && now > speakUntil) setState("idle");
+
+  const S = STATES[state];
+  const k = 1 - Math.pow(0.02, dt);          // sklandus perėjimas
+  for (let i = 0; i < 3; i++) col[i] += (S.color[i] - col[i]) * k;
+  spin += (S.spin - spin) * k;
+  energy += (S.energy - energy) * k;
+
+  // Garso lygis: tikras, jei yra, kitaip imituojamas pagal būseną
+  let target;
+  if (externalLevel !== null) target = externalLevel;
+  else if (state === "speaking") target = 0.35 + 0.65 * Math.abs(noise(t * 9)) * (0.6 + 0.4 * Math.abs(Math.sin(t * 2.3)));
+  else if (state === "listening") target = 0.15 + 0.25 * Math.abs(noise(t * 5));
+  else if (state === "thinking") target = 0.15;
+  else target = 0.05 + 0.04 * Math.sin(t * 1.4);
+  level += (target - level) * (1 - Math.pow(0.0005, dt));
+  rot += dt * spin;
+
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  ctx.globalCompositeOperation = "source-over";
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = "#02060a"; ctx.fillRect(0, 0, W, H);
+
+  // Fono vinjetė
+  const R = Math.min(W * 0.36, H * 0.33);
+  const cx = W / 2, cy = H * 0.43;
+  const bg = ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.max(W, H) * 0.7);
+  bg.addColorStop(0, rgba(0.10)); bg.addColorStop(0.45, rgba(0.025)); bg.addColorStop(1, "rgba(0,0,0,0)");
+  ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+
+  ctx.translate(cx, cy);
+  ctx.globalCompositeOperation = "lighter";
+  ctx.shadowColor = rgba(0.9);
+  ctx.lineCap = "butt";
+
+  // 1. Išorinis plonas žiedas su laipsnių skale
+  ctx.save(); ctx.rotate(rot * 0.05);
+  ring(R * 1.0, 1, 0.35, 4);
+  ticks(R * 1.0, 180, R * 0.012, 1, 0.35, 15, R * 0.035);
+  ctx.restore();
+  ctx.save(); ctx.rotate(rot * 0.05);
+  ctx.font = `${Math.max(9, R * 0.028)}px Bahnschrift, "Segoe UI", sans-serif`;
+  ctx.fillStyle = rgba(0.45); ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.shadowBlur = 0;
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * TAU;
+    ctx.save(); ctx.rotate(a); ctx.fillText(String(i * 30).padStart(3, "0"), 0, -R * 1.07); ctx.restore();
+  }
+  ctx.restore();
+
+  // 2. Segmentuoti lankai, sukasi prieš laikrodžio rodyklę
+  ctx.save(); ctx.rotate(-rot * 0.22);
+  const segs = [[0.02, 0.21], [0.27, 0.31], [0.36, 0.58], [0.64, 0.66], [0.70, 0.93]];
+  for (const [a, b] of segs) arc(R * 0.9, a * TAU, b * TAU, R * 0.018, 0.55 + energy * 0.3, 12);
+  ctx.restore();
+
+  // 3. Brūkšniuotas žiedas
+  ctx.save(); ctx.rotate(rot * 0.35);
+  ctx.setLineDash([R * 0.006, R * 0.02]);
+  ring(R * 0.82, R * 0.03, 0.22, 0);
+  ctx.setLineDash([]);
+  ctx.restore();
+
+  // 4. Plonas vidinis žiedas + du „radaro“ lankai (greitėja galvojant)
+  ring(R * 0.74, 1.2, 0.5, 6);
+  ctx.save(); ctx.rotate(rot * 0.9);
+  arc(R * 0.70, 0, TAU * 0.12, R * 0.008, 0.9, 16);
+  arc(R * 0.70, Math.PI, Math.PI + TAU * 0.12, R * 0.008, 0.9, 16);
+  ctx.restore();
+  if (state === "thinking") {
+    ctx.save(); ctx.rotate(-rot * 1.6);
+    const sweep = ctx.createConicGradient ? ctx.createConicGradient(0, 0, 0) : null;
+    if (sweep) {
+      sweep.addColorStop(0, rgba(0)); sweep.addColorStop(0.85, rgba(0)); sweep.addColorStop(1, rgba(0.28));
+      ctx.fillStyle = sweep; ctx.shadowBlur = 0;
+      ctx.beginPath(); ctx.arc(0, 0, R * 0.74, 0, TAU); ctx.arc(0, 0, R * 0.36, 0, TAU, true); ctx.fill("evenodd");
+    }
+    ctx.restore();
+  }
+
+  // 5. Garso spinduliai aplink branduolį
+  const N = 96, r0 = R * 0.42;
+  ctx.beginPath();
+  for (let i = 0; i < N; i++) {
+    const a = (i / N) * TAU + rot * 0.1;
+    const v = Math.max(0, 0.15 + level * (0.55 + 0.45 * noise(i * 0.7 + t * 6)) );
+    const len = R * (0.02 + 0.2 * v);
+    const c = Math.cos(a), s = Math.sin(a);
+    ctx.moveTo(c * r0, s * r0); ctx.lineTo(c * (r0 + len), s * (r0 + len));
+  }
+  ctx.lineWidth = Math.max(1.5, R * 0.008); ctx.strokeStyle = rgba(0.6); ctx.shadowBlur = 10; ctx.stroke();
+
+  // 6. Smulki skalė prie branduolio
+  ctx.save(); ctx.rotate(-rot * 0.15);
+  ticks(R * 0.37, 60, R * 0.015, 1, 0.5, 5, R * 0.03);
+  ctx.restore();
+
+  // 7. Branduolys: pulsuojantis švytėjimas
+  const pulse = 1 + 0.04 * Math.sin(t * (state === "idle" ? 1.6 : 3)) + level * 0.18;
+  const cr = R * 0.3 * pulse;
+  ctx.shadowBlur = 0;
+  const g = ctx.createRadialGradient(0, 0, 0, 0, 0, cr * 1.6);
+  g.addColorStop(0, "rgba(235,252,255,0.95)");
+  g.addColorStop(0.18, rgba(0.85));
+  g.addColorStop(0.5, rgba(0.28));
+  g.addColorStop(1, rgba(0));
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, cr * 1.6, 0, TAU); ctx.fill();
+  ring(cr * 0.62, 2, 0.8, 18);
+  // Vidinis šešiakampis (originalus motyvas)
+  ctx.save(); ctx.rotate(rot * 0.5);
+  ctx.beginPath();
+  for (let i = 0; i <= 6; i++) { const a = i / 6 * TAU; ctx.lineTo(Math.cos(a) * cr * 0.42, Math.sin(a) * cr * 0.42); }
+  ctx.lineWidth = 1.2; ctx.strokeStyle = rgba(0.4); ctx.shadowBlur = 6; ctx.stroke();
+  ctx.restore();
+
+  // 8. Užrašai
+  ctx.globalCompositeOperation = "source-over";
+  ctx.shadowBlur = 14; ctx.shadowColor = rgba(1);
+  ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  ctx.fillStyle = "rgba(240,252,255,0.95)";
+  ctx.font = `600 ${Math.max(14, R * 0.085)}px Bahnschrift, "Segoe UI", sans-serif`;
+  ctx.fillText("JARVIS", 0, 0);
+  ctx.shadowBlur = 8;
+  ctx.fillStyle = rgba(0.95);
+  ctx.font = `${Math.max(10, R * 0.04)}px Bahnschrift, "Segoe UI", sans-serif`;
+  const blink = state === "thinking" ? (Math.sin(t * 8) > 0 ? "•" : " ") : "";
+  ctx.fillText(`${S.label} ${blink}`.trim(), 0, R * 1.19);
+
+  // Kampų informacija
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  ctx.shadowBlur = 0; ctx.textAlign = "left"; ctx.fillStyle = rgba(0.45);
+  ctx.font = "11px Bahnschrift, 'Segoe UI', sans-serif";
+  const d = new Date();
+  ctx.fillText(d.toLocaleTimeString("lt-LT"), 18, 22);
+  ctx.fillText(d.toLocaleDateString("lt-LT"), 18, 38);
+
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+// ---------------------------------------------------------------------------
+//  Ryšys su serveriu
+// ---------------------------------------------------------------------------
+const params = new URLSearchParams(location.hash.slice(1));
+if (params.get("token")) { localStorage.setItem("jarvis_token", params.get("token")); history.replaceState(null, "", location.pathname); }
+const demo = params.has("demo") || new URLSearchParams(location.search).has("demo");
+let token = localStorage.getItem("jarvis_token") || "";
+const conn = document.getElementById("conn");
+
+function askToken() { document.getElementById("login").classList.add("show"); document.getElementById("tokenIn").focus(); }
+document.getElementById("loginForm").addEventListener("submit", (e) => {
+  e.preventDefault();
+  token = document.getElementById("tokenIn").value.trim();
+  localStorage.setItem("jarvis_token", token);
+  document.getElementById("login").classList.remove("show");
+  listen();
+});
+
+let listening = false;
+async function listen() {
+  if (listening) return; listening = true;
+  while (true) {
+    try {
+      const res = await fetch("/events", { headers: { Authorization: `Bearer ${token}` } });
+      if (res.status === 401) { conn.textContent = "NETEISINGAS SLAPTAŽODIS"; conn.className = ""; listening = false; askToken(); return; }
+      if (!res.ok || !res.body) throw new Error(res.status);
+      conn.textContent = "PRISIJUNGTA"; conn.className = "on";
+      const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+      let buf = "";
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += value;
+        let i;
+        while ((i = buf.indexOf("\n\n")) >= 0) {
+          const chunk = buf.slice(0, i); buf = buf.slice(i + 2);
+          const data = chunk.split("\n").filter(l => l.startsWith("data:")).map(l => l.slice(5)).join("\n");
+          if (data) { try { const ev = JSON.parse(data); setState(ev.state, ev.text); } catch {} }
+        }
+      }
+    } catch (e) { /* bandysime vėl */ }
+    conn.textContent = "JUNGIAMASI…"; conn.className = "";
+    await new Promise(r => setTimeout(r, 2000));
+  }
+}
+
+document.getElementById("bar").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const input = document.getElementById("cmd");
+  const text = input.value.trim(); if (!text) return;
+  input.value = "";
+  if (demo) { setState("thinking"); setTimeout(() => setState("speaking", `Demonstracija: „${text}“`), 1500); return; }
+  try {
+    const res = await fetch("/command", { method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ text }) });
+    if (res.status === 401) askToken();
+    // Būsenas (galvoju / kalbu / klaida) atsiunčia serveris per /events
+  } catch { setState("error", "Nepavyko pasiekti serverio"); }
+});
+
+// Klavišai 1–4 rodo būsenas (patogu derinant)
+addEventListener("keydown", (e) => {
+  if (e.target.tagName === "INPUT") return;
+  const map = { "1": "idle", "2": "listening", "3": "thinking", "4": "speaking" };
+  if (map[e.key]) setState(map[e.key], map[e.key] === "speaking" ? "Taip, pone. Raid paleistas." : undefined);
+});
+
+if (demo) { conn.textContent = "DEMO"; }
+else if (token) listen(); else askToken();
+</script>
+</body>
+</html>
