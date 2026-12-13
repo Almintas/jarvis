@@ -9,9 +9,13 @@ from __future__ import annotations
 import argparse
 import logging
 import sys
+import time
 
 from ..config import ConfigError, load_settings
 from .settings import load_voice_settings
+
+
+SERVER_WAIT_TRIES = 30  # 30 × 2 s = 1 min
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -54,11 +58,18 @@ def main(argv: list[str] | None = None) -> int:
     from .stt import WhisperSTT
 
     api = JarvisAPI(settings)
-    try:
-        api.health()
-    except ServerError as exc:
-        print(exc, file=sys.stderr)
-        return 1
+    # Paleidus abu langus kartu, serveris gali dar kelias sekundes krautis: palaukiame iki minutės
+    for attempt in range(SERVER_WAIT_TRIES):
+        try:
+            api.health()
+            break
+        except ServerError as exc:
+            if "nepasiekiamas" not in str(exc) or attempt == SERVER_WAIT_TRIES - 1:
+                print(exc, file=sys.stderr)
+                return 1
+            if attempt == 0:
+                log.info("Laukiu, kol pasileis Jarvis serveris…")
+            time.sleep(2)
 
     _warm_tts(tts, settings, log)
 

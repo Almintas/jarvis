@@ -45,6 +45,10 @@ class Proc:
     mine: bool = True  # ar procesas priklauso šiam vartotojui (sistemos ir kitų vartotojų procesų neliečiame)
 
 
+# Tik šių procesų komandinė eilutė ir savininkas reikalingi; skaityti juos visiems procesams Windows lėta
+_DETAILED = SHELLS | {"python.exe", "pythonw.exe", "py.exe"}
+
+
 def _default_procs() -> list[Proc]:
     import psutil
 
@@ -53,11 +57,17 @@ def _default_procs() -> list[Proc]:
     except psutil.Error:
         me = None
     result = []
-    for p in psutil.process_iter(["pid", "ppid", "name", "cmdline", "username"]):
+    for p in psutil.process_iter(["pid", "ppid", "name"]):
         info = p.info
-        cmd = " ".join(info.get("cmdline") or [])
-        mine = me is not None and info.get("username") == me
-        result.append(Proc(info["pid"], info.get("ppid") or 0, info.get("name") or "", cmd, mine))
+        name = info.get("name") or ""
+        cmd, mine = "", True
+        if name.lower() in _DETAILED:
+            try:
+                cmd = " ".join(p.cmdline())
+                mine = me is not None and p.username() == me
+            except psutil.Error:
+                cmd, mine = "", False
+        result.append(Proc(info["pid"], info.get("ppid") or 0, name, cmd, mine))
     return result
 
 

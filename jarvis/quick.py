@@ -77,10 +77,26 @@ SEARCH_VERBS = {"ieskok", "paieskok", "surask", "rask", "search", "googlink"}
 YOUTUBE_WORDS = {"youtube", "youtubeje", "youtubee", "youtuba", "jutube", "jutub", "jutuba", "jutubas", "jutube"}
 GOOGLE_WORDS = {"google", "googl", "gugle", "guglas", "googleje"}
 MEDIA_NOUNS = {"daina", "dainele", "dainu", "video", "klipa", "filmuka", "vaizdo", "irasa", "muzikos", "muzika"}
+# Žodžiai, reiškiantys „tą patį“ įrašą: „paleisk jį“, „tęsk vaizdo įrašą“ – tai ne paieška
+GENERIC_MEDIA = {
+    "vaizdo", "vaizdu", "irasa", "irasas", "irasu", "video", "klipa", "dabartini", "dabartinis", "si", "sita", "ta", "ji", "jo", "toliau", "atgal", "vel", "youtube",
+}
+PAUSE_VERBS = {"sustabdyk", "pristabdyk", "stabdyk", "sustok", "pauze"}
 STOP_WORDS = {"per", "i", "is", "in", "on", "e", "a"}  # „paleisk per YouTube“, „YouTube'e“
 
 _VOLUME = re.compile(r"^(nustatyk |padaryk )?(garsa|garsas|garsuma|garsumas|volume)( i| iki| ant| to)? (\d{1,3})( procentu| proc| procentus| procentai)?$")
 _TAB = re.compile(r"^(eik i |pereik i |atidaryk )?(kortele|skirtuka|skirtukas|kortele nr|tab) (\d)$")
+
+
+def _generic(words: list[str]) -> bool:
+    """Ar likę žodžiai tik „vaizdo įrašą“, „jį“, „dabartinį“ ir pan. (ir kreivai atpažinti, pvz. „vaidrėšą“)."""
+    if not words:
+        return False
+    if all(w in GENERIC_MEDIA or difflib.get_close_matches(w, list(GENERIC_MEDIA), n=1, cutoff=0.7) for w in words):
+        return True
+    if len(words) > 2:
+        return False
+    return difflib.SequenceMatcher(None, " ".join(words), "vaizdo irasa").ratio() >= 0.6
 
 
 def normalize(text: str) -> str:
@@ -114,6 +130,10 @@ class QuickCommands:
         if close:
             return PHRASES[close[0]]
 
+        # „sustabdyk vaizdo įrašą“, „susitabdyk vaidrėšą“, „pristabdyk YouTube“
+        if _is(words[0], PAUSE_VERBS) and _generic(words[1:]):
+            return PHRASES["pauze"]
+
         m = _VOLUME.match(phrase)
         if m and int(m.group(4)) <= 100:
             return "media_control", {"action": "set_volume", "amount": int(m.group(4))}
@@ -140,9 +160,13 @@ class QuickCommands:
             query = " ".join(query_words)
             if not query:
                 return "open_website", {"target": "youtube"}
+            if _generic(query_words) and not searching:
+                return PHRASES["pauze"]  # „paleisk jo YouTube vaizdo įrašą“ – tęsti, ne ieškoti naujo
             if searching:
                 return "web_search", {"engine": "youtube", "query": query}
             return "youtube_play", {"query": query}
+        if len(words) >= 2 and (_is(verb, PLAY_VERBS) or verb in ("tesk", "testi")) and _generic(words[1:]):
+            return PHRASES["pauze"]  # „paleisk vaizdo įrašą“, „tęsk dabartinį“
         # „paleisk dainą Believer“
         if len(words) >= 3 and _is(verb, PLAY_VERBS) and words[1] in MEDIA_NOUNS:
             return "youtube_play", {"query": " ".join(words[2:])}
