@@ -332,7 +332,7 @@ document.getElementById("bar").addEventListener("submit", async (e) => {
 addEventListener("keydown", (e) => {
   if (e.target.tagName === "INPUT") return;
   const map = { "1": "idle", "2": "listening", "3": "thinking", "4": "speaking" };
-  if (map[e.key]) setState(map[e.key], map[e.key] === "speaking" ? "Taip, pone. Raid paleistas." : undefined);
+  if (map[e.key]) setState(map[e.key], map[e.key] === "speaking" ? "Taip. Raid paleistas." : undefined);
 });
 
 if (inApp) { /* būsenas siunčia Android programėlė per window.jarvisHud.setState */ }

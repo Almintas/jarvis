@@ -30,7 +30,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var error: TextView
     private var hudReady = false
     private var shown: Triple<Phase, String, String>? = null
-    private var replyShown = ""
     private var pendingAction: String? = null
 
     private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
@@ -57,7 +56,6 @@ class MainActivity : AppCompatActivity() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 hudReady = true
                 shown = null
-                replyShown = JarvisStatus.state.value.reply // senas atsakymas iš naujo nerodomas
                 // HUD piešiamas per visą ekraną; laikrodis nuleidžiamas žemiau būsenos juostos
                 @Suppress("DEPRECATION")
                 val top = hud.rootWindowInsets?.systemWindowInsetTop ?: 0
@@ -150,8 +148,6 @@ class MainActivity : AppCompatActivity() {
     private fun hintText(s: Status) = when {
         !prefs.isConfigured -> "Įveskite serverio adresą nustatymuose ⚙"
         s.phase == Phase.OFF -> "Jarvis nesiklauso"
-        s.phase == Phase.WAITING && prefs.wakeMode == Prefs.WAKE_NAME -> "Sakykite „Jarvis, …“, pvz. „Jarvis, paleisk Raid“"
-        s.phase == Phase.WAITING -> "Sakykite „Hey Jarvis“, tada komandą"
         else -> ""
     }
 
@@ -162,7 +158,8 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 JarvisStatus.state.collect { s ->
-                    heard.text = if (s.heard.isBlank()) "" else "Jūs: ${s.heard}"
+                    // Atpažinto teksto ir atsakymo ekrane nerodome (atsakymas tik balsu)
+                    heard.text = ""
                     hint.text = hintText(s)
                     showError(s.error)
                     toggle.text = if (s.phase == Phase.OFF) "Įjungti klausymą" else "Išjungti"
@@ -179,7 +176,7 @@ class MainActivity : AppCompatActivity() {
         if (key == shown) return
         val newError = s.error.isNotBlank() && s.error != shown?.third
         shown = key
-        var state = when {
+        val state = when {
             newError -> "error"
             s.phase == Phase.OFF -> "off"
             s.phase == Phase.LISTENING -> "listening"
@@ -187,18 +184,12 @@ class MainActivity : AppCompatActivity() {
             s.phase == Phase.SPEAKING -> "speaking"
             else -> "idle"
         }
-        var text = if (state == "error") s.error else ""
-        if (state == "listening" || state == "thinking") replyShown = ""
-        // Atsakymas parodomas vieną kartą: kai kalbama arba kai jis atėjo be balso (balsas išjungtas
-        // ar atsakė kompiuteris) – tada trumpai rodoma „kalbu“ būsena su tekstu
-        if ((state == "speaking" || state == "idle") && s.reply.isNotBlank() && s.reply != replyShown) {
-            replyShown = s.reply
-            text = s.reply
-            state = "speaking"
-        }
+        // Klaida rodoma apačioje raudonai; HUD centre jokio teksto (atsakymai tik balsu)
+        val text = ""
         val rest = if (s.phase == Phase.OFF) "off" else "idle"
         val js = "jarvisHud.setRest(${JSONObject.quote(rest)});" +
-            "jarvisHud.setState(${JSONObject.quote(state)}, ${JSONObject.quote(text)});"
+            // „kalbu“ laikoma, kol programėlė praneša kitą būseną (telefonas žino, kada baigė kalbėti)
+            "jarvisHud.setState(${JSONObject.quote(state)}, ${JSONObject.quote(text)}, ${if (state == "speaking") 600000 else 0});"
         hud.evaluateJavascript(js, null)
     }
 
