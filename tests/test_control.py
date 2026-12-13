@@ -406,3 +406,22 @@ def test_pro_brain_tools_are_allowed(apps, log, sites, fake_sdk):
     assert "close_terminals" in fake_sdk["tools"] and "youtube_play" in fake_sdk["tools"]
     assert asyncio.run(o.can_use_tool("mcp__jarvis__close_terminals", {}, None)).behavior == "allow"
     assert asyncio.run(o.can_use_tool("Bash", {}, None)).behavior == "deny"
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        "paleisti jo YouTube vaizdu įrašą.",
+        "paleisk vaizdo įrašą",
+        "tęsk dabartinį vaizdo įrašą",
+        "susitabdyk vaidrėšą.",
+        "sustabdyk vaizdo įrašą",
+        "pristabdyk YouTube",
+    ],
+)
+def test_same_video_means_pause_or_resume_not_new_search(sites, phrase):
+    assert QuickCommands(sites).match(phrase) == ("media_control", {"action": "play_pause", "amount": 0})
+
+
+def test_video_about_something_is_still_a_search(sites):
+    assert QuickCommands(sites).match("paleisk YouTube vaizdo įrašą apie katinus")[0] == "youtube_play"
