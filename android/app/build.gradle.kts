@@ -33,6 +33,14 @@ val downloadWakeWordModels by tasks.registering {
     }
 }
 
+// Pagrindinis ekranas – tas pats HUD kaip kompiuteryje (jarvis/static/hud.html), kad atrodytų vienodai
+val hudDir = layout.buildDirectory.dir("generated/hud-assets")
+val copyHud by tasks.registering(Copy::class) {
+    description = "Nukopijuoja kompiuterio HUD puslapį į programėlę"
+    from(rootProject.file("../jarvis/static/hud.html"))
+    into(hudDir)
+}
+
 fun sha256(file: File): String =
     MessageDigest.getInstance("SHA-256").digest(file.readBytes()).joinToString("") { "%02x".format(it) }
 
@@ -73,6 +81,7 @@ android {
     }
 
     sourceSets["main"].assets.srcDir(modelsDir)
+    sourceSets["main"].assets.srcDir(hudDir)
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -89,7 +98,7 @@ android {
     }
 }
 
-tasks.named("preBuild") { dependsOn(downloadWakeWordModels) }
+tasks.named("preBuild") { dependsOn(downloadWakeWordModels, copyHud) }
 
 dependencies {
     implementation("androidx.core:core-ktx:1.15.0")

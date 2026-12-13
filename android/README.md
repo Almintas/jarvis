@@ -1,8 +1,10 @@
 # Jarvis Android programėlė
 
-Telefonas fone klausosi **„Hey Jarvis“**. Išgirdęs pypteli, įrašo jūsų komandą iki nutylėsite ir siunčia ją Jarvis serveriui kompiuteryje. Atsakymą Jarvis pasako Leono balsu telefone, o kompiuterio ekrane (HUD) matosi, ką jis daro.
+Telefonas fone klausosi žodžio **„Jarvis“**, kaip ir kompiuteris: galima sakyti vienu ypu „Jarvis, paleisk Raid“ arba „Jarvis“, palaukti pyptelėjimo ir sakyti komandą. Atsakymą Jarvis pasako Leono balsu telefone. Pagrindinis ekranas – tas pats HUD kaip kompiuteryje (žiedai su būsenomis „pasiruošęs / klausausi / galvoju / kalbu“), nustatymai – po ⚙ mygtuku.
 
-- „Hey Jarvis“ atpažįstamas **pačiame telefone**, be interneto ir nemokamai (openWakeWord modeliai). Kol pažadinimo žodis neišgirstas, garsas niekur nesiunčiamas.
+- **Režimas „Jarvis“ (numatytas).** Telefonas pagal garsumą išskiria frazes ir siunčia jas kompiuteriui (`POST /hear`), o kompiuterio Whisper nusprendžia, ar frazė prasideda „Jarvis“. Tyla ir triukšmas niekur nesiunčiami, bet kalba šalia telefono (ir televizorius) keliauja į jūsų kompiuterį per Tailscale. Kompiuteris turi būti įjungtas.
+- **Režimas „Hey Jarvis“** (nustatymuose). Atpažįstama **pačiame telefone**, be interneto ir nemokamai (openWakeWord modeliai). Kol pažadinimo žodis neišgirstas, garsas niekur nesiunčiamas.
+- Jei „Jarvis, …“ išgirsta ir telefonas, ir kompiuteris, komanda įvykdoma **vieną kartą**: serveris atpažįsta tą pačią komandą iš kito įrenginio per 8 s ir antrą kartą jos nevykdo, o antras įrenginys patyli.
 - Kalbos atpažinimas (Whisper) ir balsas (Leonas) veikia jūsų kompiuterio Jarvis serveryje, per `POST /voice` ir `POST /speak`.
 - Telefonas su kompiuteriu jungiasi per **Tailscale** (privatus užšifruotas tinklas). Serveris internete neatidaromas.
 
@@ -32,29 +34,31 @@ Naujas versijas diegiate tuo pačiu būdu, ant senos, nustatymai išlieka.
 2. Įveskite **serverio adresą** (`https://jusu-kompiuteris.tail1234.ts.net`) ir **slaptažodį** (`JARVIS_TOKEN` iš `.env`). Spauskite **Išsaugoti ir patikrinti ryšį**. Turi parašyti „✓ Serveris pasiekiamas“.
 3. Spauskite **Įjungti klausymą** ir leiskite mikrofoną bei pranešimus.
 4. Spauskite **Leisti veikti fone** ir patvirtinkite. Dar geriau Samsung telefone: *Nustatymai → Programos → Jarvis → Baterija → Neribojama*. Be to Samsung po kurio laiko programėlę „užmigdo“.
-5. Pasakykite **„Hey Jarvis“** (angliškai), palaukite pyptelėjimo ir sakykite komandą, pvz. „paleisk Raid“.
+5. Pasakykite **„Jarvis, paleisk Raid“**. Arba „Jarvis“, palaukite pyptelėjimo ir sakykite komandą.
 
-Ekrano juosta po būsena rodo, kiek tikras Jarvis, kad išgirdo „Hey Jarvis“. Jei dažnai nesuveikia, sumažinkite jautrumo slenkstį (pvz. 0,4); jei suveikia be reikalo, padidinkite.
+Režime „Hey Jarvis“ nustatymuose matosi juosta, kiek Jarvis tikras, kad išgirdo „Hey Jarvis“. Jei dažnai nesuveikia, sumažinkite jautrumo slenkstį (pvz. 0,4); jei suveikia be reikalo, padidinkite.
 
 ## Ką reikia žinoti
 
 - **Žalias mikrofono taškas ir pranešimas** visada matosi, kol Jarvis klausosi. Android to reikalauja kiekvienai programai, kuri klausosi fone, to išjungti negalima.
-- **Baterija.** Kas 80 ms telefone veikia trys maži modeliai ir mikrofonas lieka įjungtas. Tikslaus skaičiaus nežinau, tikėtina apie keli procentai per valandą; pažiūrėkite *Nustatymai → Baterija* po pirmos dienos. Kai nereikia, išjunkite: pranešime **Išjungti** arba greitųjų nustatymų mygtukas **Jarvis** (nuleiskite viršutinę juostą → pieštukas → pridėkite Jarvis).
+- **Baterija.** Mikrofonas lieka įjungtas. Režime „Jarvis“ telefonas tik matuoja garsumą, o kiekvieną išgirstą frazę išsiunčia kompiuteriui (keli šimtai KB), tad triukšmingoje vietoje ar prie televizoriaus siunčiama daugiau. Režime „Hey Jarvis“ kas 80 ms veikia trys maži modeliai, bet niekas nesiunčiama. Tikslių skaičių nežinau; pažiūrėkite *Nustatymai → Baterija* po pirmos dienos. Jei kompiuteris nepasiekiamas, telefonas 15 s nieko nesiunčia ir bando vėl. Kai nereikia, išjunkite: pranešime **Išjungti** arba greitųjų nustatymų mygtukas **Jarvis** (nuleiskite viršutinę juostą → pieštukas → pridėkite Jarvis).
 - **Po telefono perkrovimo** atidarykite programėlę ir įjunkite klausymą patys: Android 14+ draudžia programoms pačioms įjungti mikrofoną paleidžiant telefoną.
 - **Be Tailscale neveikia** už namų tinklo ribų: Tailscale telefone turi būti įjungtas.
 - Kol skambinate ar kita programa naudoja mikrofoną, Jarvis negirdi.
-- Mygtukas **Kalbėti dabar** arba pranešimo mygtukas **Kalbėti** leidžia duoti komandą be „Hey Jarvis“.
+- Mygtukas **Kalbėti dabar**, HUD vidurio palietimas arba pranešimo mygtukas **Kalbėti** leidžia duoti komandą be pažadinimo žodžio.
 - Pirma komanda po serverio paleidimo gali užtrukti iki kelių minučių: serveris krauna Whisper modelį.
 
 ## Kūrėjams
 
 ```
 app/src/main/java/lt/jarvis/android/
-  WakeWordDetector.kt   openWakeWord srautinis atpažinimas (mel → embedding → hey_jarvis)
+  PhraseSegmenter.kt    režimas „Jarvis“: frazių išskyrimas pagal garsumą (siunčiama į /hear)
+  WakeWordDetector.kt   režimas „Hey Jarvis“: openWakeWord srautinis atpažinimas (mel → embedding → hey_jarvis)
   JarvisService.kt      fono paslauga: mikrofonas, pažadinimas, komanda, atsakymas
   CommandRecorder.kt    komandos įrašymas iki tylos, WAV
-  JarvisApi.kt          /voice, /speak, /state, /health su Bearer slaptažodžiu
-  MainActivity.kt       ekranas ir nustatymai
+  JarvisApi.kt          /hear, /command, /voice, /speak, /state, /health su Bearer slaptažodžiu
+  MainActivity.kt       HUD ekranas (jarvis/static/hud.html, įdedamas surinkimo metu)
+  SettingsActivity.kt   nustatymai
   JarvisTileService.kt  greitųjų nustatymų mygtukas
 ```
 

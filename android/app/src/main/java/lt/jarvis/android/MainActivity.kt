@@ -4,17 +4,12 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.os.PowerManager
-import android.provider.Settings
 import android.view.View
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import android.widget.Button
-import android.widget.EditText
-import android.widget.ProgressBar
-import android.widget.SeekBar
-import android.widget.Switch
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
@@ -22,69 +17,78 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import org.json.JSONObject
 
+/**
+ * Pagrindinis ekranas: tas pats HUD kaip kompiuteryje (žiedai, būsenos „pasiruošęs / klausausi /
+ * galvoju / kalbu“). HUD puslapis įdėtas į programėlę, o būsenas jam perduoda fono paslauga.
+ */
 class MainActivity : AppCompatActivity() {
     private lateinit var prefs: Prefs
-    private lateinit var serverUrl: EditText
-    private lateinit var token: EditText
-    private lateinit var threshold: SeekBar
-    private lateinit var thresholdLabel: TextView
-    private lateinit var speak: Switch
-    private lateinit var saveResult: TextView
-    private lateinit var battery: Button
+    private lateinit var hud: WebView
+    private lateinit var error: TextView
+    private var hudReady = false
+    private var shown: Triple<Phase, String, String>? = null
+    private var replyShown = ""
     private var pendingAction: String? = null
 
     private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
         if (granted[Manifest.permission.RECORD_AUDIO] == true) {
             pendingAction?.let { JarvisService.start(this, it) }
         } else {
-            saveResult.text = "Be mikrofono leidimo Jarvis negali klausytis."
+            showError("Be mikrofono leidimo Jarvis negali klausytis.")
         }
         pendingAction = null
     }
 
-    @SuppressLint("UseSwitchCompatOrMaterialCode")
+    @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
         prefs = Prefs(this)
+        error = findViewById(R.id.error)
 
-        serverUrl = findViewById(R.id.serverUrl)
-        token = findViewById(R.id.token)
-        threshold = findViewById(R.id.threshold)
-        thresholdLabel = findViewById(R.id.thresholdLabel)
-        speak = findViewById(R.id.speak)
-        saveResult = findViewById(R.id.saveResult)
-        battery = findViewById(R.id.battery)
-
-        serverUrl.setText(prefs.serverUrl)
-        token.setText(prefs.token)
-        speak.isChecked = prefs.speakReplies
-        // Slankiklis 0..60 → slenkstis 0,30..0,90
-        threshold.progress = ((prefs.threshold - 0.3f) * 100).toInt().coerceIn(0, 60)
-        showThreshold()
-        threshold.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(s: SeekBar?, p: Int, fromUser: Boolean) {
-                prefs.threshold = 0.3f + p / 100f
-                showThreshold()
+        hud = findViewById(R.id.hud)
+        hud.setBackgroundColor(0xFF02060A.toInt())
+        hud.settings.javaScriptEnabled = true
+        hud.settings.allowFileAccess = false
+        hud.webViewClient = object : WebViewClient() {
+            override fun onPageFinished(view: WebView?, url: String?) {
+                hudReady = true
+                shown = null
+                replyShown = JarvisStatus.state.value.reply // senas atsakymas iš naujo nerodomas
+                // HUD piešiamas per visą ekraną; laikrodis nuleidžiamas žemiau būsenos juostos
+                @Suppress("DEPRECATION")
+                val top = hud.rootWindowInsets?.systemWindowInsetTop ?: 0
+                hud.evaluateJavascript("jarvisHud.setTopInset(${top / resources.displayMetrics.density});", null)
+                render(JarvisStatus.state.value)
             }
-            override fun onStartTrackingTouch(s: SeekBar?) {}
-            override fun onStopTrackingTouch(s: SeekBar?) {}
-        })
-        speak.setOnCheckedChangeListener { _, on -> prefs.speakReplies = on }
+        }
+        // Puslapis iš programėlės vidaus (assets), be interneto; „#app“ paslepia kompiuterio mygtukus
+        hud.loadUrl("file:///android_asset/hud.html#app")
+        // Palietus HUD vidurį – kalbėti be pažadinimo žodžio
+        hud.setOnTouchListener { v, e ->
+            if (e.action == android.view.MotionEvent.ACTION_UP && e.eventTime - e.downTime < 300) {
+                val dx = e.x - v.width / 2f
+                val dy = e.y - v.height * 0.43f
+                if (dx * dx + dy * dy < (v.width * 0.25f) * (v.width * 0.25f)) {
+                    v.performClick()
+                    talk()
+                }
+            }
+            false
+        }
 
-        findViewById<Button>(R.id.save).setOnClickListener { saveAndTest() }
+        findViewById<View>(R.id.settings).setOnClickListener { openSettings() }
         findViewById<Button>(R.id.toggle).setOnClickListener {
             if (JarvisStatus.state.value.phase == Phase.OFF) startService(JarvisService.ACTION_START)
             else JarvisService.stop(this)
         }
-        findViewById<Button>(R.id.talk).setOnClickListener { startService(JarvisService.ACTION_LISTEN_NOW) }
-        battery.setOnClickListener { askBatteryExemption() }
+        findViewById<Button>(R.id.talk).setOnClickListener { talk() }
 
         observeStatus()
+        if (!prefs.isConfigured && savedInstanceState == null) openSettings()
         handleAutoStart(intent)
     }
 
@@ -95,9 +99,24 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        val pm = getSystemService(PowerManager::class.java)
-        battery.visibility = if (pm.isIgnoringBatteryOptimizations(packageName)) View.GONE else View.VISIBLE
+        hud.onResume()
+        findViewById<TextView>(R.id.hint).text = hintText(JarvisStatus.state.value)
     }
+
+    override fun onPause() {
+        // Animacija sustabdoma, kai ekranas nematomas (baterija)
+        hud.onPause()
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        hud.destroy()
+        super.onDestroy()
+    }
+
+    private fun openSettings() = startActivity(Intent(this, SettingsActivity::class.java))
+
+    private fun talk() = startService(JarvisService.ACTION_LISTEN_NOW)
 
     private fun handleAutoStart(intent: Intent?) {
         if (intent?.getBooleanExtra(EXTRA_AUTO_START, false) == true) {
@@ -106,14 +125,9 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun showThreshold() {
-        thresholdLabel.text = "Jautrumas: slenkstis %.2f (mažesnis – lengviau pažadinti, bet daugiau klaidų)"
-            .format(prefs.threshold)
-    }
-
     private fun startService(action: String) {
         if (!prefs.isConfigured) {
-            saveResult.text = "Pirma įveskite serverio adresą ir slaptažodį (bent 24 simboliai), tada spauskite Išsaugoti."
+            openSettings()
             return
         }
         val needed = buildList {
@@ -128,55 +142,64 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun saveAndTest() {
-        prefs.serverUrl = serverUrl.text.toString()
-        prefs.token = token.text.toString()
-        if (!prefs.isConfigured) {
-            saveResult.text = "Adresas turi prasidėti http:// , o slaptažodis būti bent 24 simbolių."
-            return
-        }
-        saveResult.text = "Tikrinama..."
-        lifecycleScope.launch {
-            val message = withContext(Dispatchers.IO) {
-                try {
-                    JarvisApi(prefs.serverUrl, prefs.token).health()
-                    "✓ Serveris pasiekiamas, slaptažodis tinka."
-                } catch (e: Exception) {
-                    "✗ ${e.message}"
-                }
-            }
-            saveResult.text = message
-        }
+    private fun showError(text: String) {
+        error.text = text
+        error.visibility = if (text.isBlank()) View.GONE else View.VISIBLE
     }
 
-    @SuppressLint("BatteryLife")
-    private fun askBatteryExemption() {
-        // Be šito Samsung po kurio laiko „užmigdo“ programėlę ir ji nustoja klausytis
-        startActivity(
-            Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")),
-        )
+    private fun hintText(s: Status) = when {
+        !prefs.isConfigured -> "Įveskite serverio adresą nustatymuose ⚙"
+        s.phase == Phase.OFF -> "Jarvis nesiklauso"
+        s.phase == Phase.WAITING && prefs.wakeMode == Prefs.WAKE_NAME -> "Sakykite „Jarvis, …“, pvz. „Jarvis, paleisk Raid“"
+        s.phase == Phase.WAITING -> "Sakykite „Hey Jarvis“, tada komandą"
+        else -> ""
     }
 
     private fun observeStatus() {
-        val phase = findViewById<TextView>(R.id.phase)
-        val score = findViewById<ProgressBar>(R.id.score)
         val heard = findViewById<TextView>(R.id.heard)
-        val reply = findViewById<TextView>(R.id.reply)
-        val error = findViewById<TextView>(R.id.error)
+        val hint = findViewById<TextView>(R.id.hint)
         val toggle = findViewById<Button>(R.id.toggle)
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 JarvisStatus.state.collect { s ->
-                    phase.text = s.phase.label
-                    score.progress = (s.score * 100).toInt()
-                    heard.text = if (s.heard.isBlank()) "Pasakykite „Hey Jarvis“, tada komandą." else "Jūs: ${s.heard}"
-                    reply.text = if (s.reply.isBlank()) "" else "Jarvis: ${s.reply}"
-                    error.text = s.error
-                    error.visibility = if (s.error.isBlank()) View.GONE else View.VISIBLE
-                    toggle.text = if (s.phase == Phase.OFF) "Įjungti klausymą" else "Išjungti klausymą"
+                    heard.text = if (s.heard.isBlank()) "" else "Jūs: ${s.heard}"
+                    hint.text = hintText(s)
+                    showError(s.error)
+                    toggle.text = if (s.phase == Phase.OFF) "Įjungti klausymą" else "Išjungti"
+                    render(s)
                 }
             }
         }
+    }
+
+    /** Perduoda būseną HUD puslapiui (tik kai ji pasikeičia). */
+    private fun render(s: Status) {
+        if (!hudReady) return
+        val key = Triple(s.phase, s.reply, s.error)
+        if (key == shown) return
+        val newError = s.error.isNotBlank() && s.error != shown?.third
+        shown = key
+        var state = when {
+            newError -> "error"
+            s.phase == Phase.OFF -> "off"
+            s.phase == Phase.LISTENING -> "listening"
+            s.phase == Phase.THINKING -> "thinking"
+            s.phase == Phase.SPEAKING -> "speaking"
+            else -> "idle"
+        }
+        var text = if (state == "error") s.error else ""
+        if (state == "listening" || state == "thinking") replyShown = ""
+        // Atsakymas parodomas vieną kartą: kai kalbama arba kai jis atėjo be balso (balsas išjungtas
+        // ar atsakė kompiuteris) – tada trumpai rodoma „kalbu“ būsena su tekstu
+        if ((state == "speaking" || state == "idle") && s.reply.isNotBlank() && s.reply != replyShown) {
+            replyShown = s.reply
+            text = s.reply
+            state = "speaking"
+        }
+        val rest = if (s.phase == Phase.OFF) "off" else "idle"
+        val js = "jarvisHud.setRest(${JSONObject.quote(rest)});" +
+            "jarvisHud.setState(${JSONObject.quote(state)}, ${JSONObject.quote(text)});"
+        hud.evaluateJavascript(js, null)
     }
 
     companion object {

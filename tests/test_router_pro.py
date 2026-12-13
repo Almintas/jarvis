@@ -45,6 +45,7 @@ def test_server_runs_known_command_without_claude(tmp_path, apps, log):
     assert r.json() == {
         "reply": "Paleidžiu Raid: Shadow Legends, pone.",
         "actions": [{"tool": "launch_app", "app_id": "raid", "ok": True, "via": "router"}],
+        "duplicate": False,
     }
     assert len(rec.spawned) == 1 and claude.calls == []
 

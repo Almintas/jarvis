@@ -1,0 +1,139 @@
+package lt.jarvis.android
+
+import android.annotation.SuppressLint
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.os.PowerManager
+import android.provider.Settings
+import android.view.View
+import android.widget.Button
+import android.widget.EditText
+import android.widget.ProgressBar
+import android.widget.RadioGroup
+import android.widget.SeekBar
+import android.widget.Switch
+import android.widget.TextView
+import androidx.appcompat.app.AppCompatActivity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** Nustatymai: serveris, slaptažodis, pažadinimo žodis, balsas, baterija. */
+class SettingsActivity : AppCompatActivity() {
+    private lateinit var prefs: Prefs
+    private lateinit var serverUrl: EditText
+    private lateinit var token: EditText
+    private lateinit var thresholdLabel: TextView
+    private lateinit var saveResult: TextView
+    private lateinit var battery: Button
+
+    @SuppressLint("UseSwitchCompatOrMaterialCode")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_settings)
+        prefs = Prefs(this)
+
+        serverUrl = findViewById(R.id.serverUrl)
+        token = findViewById(R.id.token)
+        thresholdLabel = findViewById(R.id.thresholdLabel)
+        saveResult = findViewById(R.id.saveResult)
+        battery = findViewById(R.id.battery)
+        val threshold = findViewById<SeekBar>(R.id.threshold)
+        val speak = findViewById<Switch>(R.id.speak)
+        val wakeMode = findViewById<RadioGroup>(R.id.wakeMode)
+        val heyOptions = findViewById<View>(R.id.heyOptions)
+
+        serverUrl.setText(prefs.serverUrl)
+        token.setText(prefs.token)
+        speak.isChecked = prefs.speakReplies
+        speak.setOnCheckedChangeListener { _, on -> prefs.speakReplies = on }
+
+        wakeMode.check(if (prefs.wakeMode == Prefs.WAKE_HEY) R.id.wakeHey else R.id.wakeName)
+        heyOptions.visibility = if (prefs.wakeMode == Prefs.WAKE_HEY) View.VISIBLE else View.GONE
+        wakeMode.setOnCheckedChangeListener { _, id ->
+            val mode = if (id == R.id.wakeHey) Prefs.WAKE_HEY else Prefs.WAKE_NAME
+            if (mode == prefs.wakeMode) return@setOnCheckedChangeListener
+            prefs.wakeMode = mode
+            heyOptions.visibility = if (mode == Prefs.WAKE_HEY) View.VISIBLE else View.GONE
+            JarvisService.reload(this)
+        }
+
+        // Slankiklis 0..60 → slenkstis 0,30..0,90
+        threshold.progress = ((prefs.threshold - 0.3f) * 100).toInt().coerceIn(0, 60)
+        showThreshold()
+        threshold.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(s: SeekBar?, p: Int, fromUser: Boolean) {
+                prefs.threshold = 0.3f + p / 100f
+                showThreshold()
+            }
+            override fun onStartTrackingTouch(s: SeekBar?) {}
+            override fun onStopTrackingTouch(s: SeekBar?) {}
+        })
+
+        findViewById<Button>(R.id.back).setOnClickListener { finish() }
+        findViewById<Button>(R.id.save).setOnClickListener { saveAndTest() }
+        battery.setOnClickListener { askBatteryExemption() }
+
+        val score = findViewById<ProgressBar>(R.id.score)
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                JarvisStatus.state.collect { score.progress = (it.score * 100).toInt() }
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val pm = getSystemService(PowerManager::class.java)
+        battery.visibility = if (pm.isIgnoringBatteryOptimizations(packageName)) View.GONE else View.VISIBLE
+    }
+
+    override fun onPause() {
+        // Adresas ir slaptažodis išsaugomi ir be mygtuko, jei atrodo tvarkingi
+        val url = serverUrl.text.toString().trim()
+        val tok = token.text.toString().trim()
+        if (url.startsWith("http") && tok.length >= 24) {
+            prefs.serverUrl = url
+            prefs.token = tok
+        }
+        super.onPause()
+    }
+
+    private fun showThreshold() {
+        thresholdLabel.text = "Jautrumas: slenkstis %.2f (mažesnis – lengviau pažadinti, bet daugiau klaidų)"
+            .format(prefs.threshold)
+    }
+
+    private fun saveAndTest() {
+        prefs.serverUrl = serverUrl.text.toString()
+        prefs.token = token.text.toString()
+        if (!prefs.isConfigured) {
+            saveResult.text = "Adresas turi prasidėti http:// arba https://, o slaptažodis būti bent 24 simbolių."
+            return
+        }
+        saveResult.text = "Tikrinama..."
+        lifecycleScope.launch {
+            val message = withContext(Dispatchers.IO) {
+                try {
+                    JarvisApi(prefs.serverUrl, prefs.token).health()
+                    "✓ Serveris pasiekiamas, slaptažodis tinka."
+                } catch (e: Exception) {
+                    "✗ ${e.message}"
+                }
+            }
+            saveResult.text = message
+        }
+    }
+
+    @SuppressLint("BatteryLife")
+    private fun askBatteryExemption() {
+        // Be šito Samsung po kurio laiko „užmigdo“ programėlę ir ji nustoja klausytis
+        startActivity(
+            Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")),
+        )
+    }
+}

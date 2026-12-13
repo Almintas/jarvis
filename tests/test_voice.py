@@ -312,7 +312,50 @@ def test_voice_endpoint_rejects_wrong_format(vclient):
 def test_voice_endpoint_when_nothing_recognised(vclient):
     vclient.stt.text = ""
     r = vclient.post("/voice", content=wav(quiet(5)[0]), headers=AUTH)
-    assert r.json() == {"text": "", "reply": NOT_HEARD, "actions": []}
+    assert r.json() == {"text": "", "reply": NOT_HEARD, "actions": [], "duplicate": False}
+
+
+# ---------- /hear ir pasikartojančios komandos (telefonas + kompiuteris) ----------
+
+@pytest.mark.parametrize("said, addressed, command", [
+    ("Jarvis, paleisk Raid.", True, "paleisk Raid."),
+    ("Hey Jarvis", True, ""),
+    ("paleisk raid", False, ""),
+    ("", False, ""),
+])
+def test_hear_only_reports_whether_phrase_is_for_jarvis(vclient, said, addressed, command):
+    vclient.stt.text = said
+    r = vclient.post("/hear", content=wav(loud(10)[0]), headers=AUTH)
+    assert r.status_code == 200
+    assert r.json() == {"text": said, "addressed": addressed, "command": command}
+    assert vclient.get("/state", headers=AUTH).json()["state"] == "idle"  # HUD nepakito, nieko nevykdė
+
+
+def test_same_command_from_phone_and_pc_runs_once(vclient):
+    first = vclient.post("/command", json={"text": "Paleisk Raid"}, headers=AUTH).json()
+    second = vclient.post("/command", json={"text": "paleisk raid."},
+                          headers={**AUTH, "X-Jarvis-Source": "phone"}).json()
+    assert first["duplicate"] is False and first["actions"]
+    assert second["duplicate"] is True and second["actions"] == []
+    assert second["reply"] == first["reply"]
+
+
+def test_same_source_may_repeat_command(vclient):
+    a = vclient.post("/command", json={"text": "paleisk raid"}, headers=AUTH).json()
+    b = vclient.post("/command", json={"text": "paleisk raid"}, headers=AUTH).json()
+    assert a["duplicate"] is False and b["duplicate"] is False
+
+
+def test_duplicate_guard_forgets_after_window():
+    from jarvis.server import DuplicateGuard
+
+    now = [0.0]
+    g = DuplicateGuard(window_s=8, clock=lambda: now[0])
+    assert g.claim("paleisk raid", "pc") is None
+    g.done("paleisk raid", "pc", None)
+    assert g.claim("Paleisk Raid!", "phone") is not None
+    now[0] = 9.0
+    assert g.claim("paleisk raid", "phone") is None
 
 
 def test_speak_returns_mp3(vclient):

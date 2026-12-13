@@ -5,7 +5,11 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 
-data class VoiceReply(val text: String, val reply: String)
+/** @param duplicate tą pačią komandą ką tik įvykdė kompiuteris – atsakymo nekartojame. */
+data class VoiceReply(val text: String, val reply: String, val duplicate: Boolean = false)
+
+/** @param addressed frazė prasideda „Jarvis“. @param command komanda be „Jarvis“ (tuščia – tik vardas). */
+data class Heard(val text: String, val addressed: Boolean, val command: String)
 
 class JarvisApiException(message: String) : IOException(message)
 
@@ -21,12 +25,20 @@ class JarvisApi(private val baseUrl: String, private val token: String) {
         // Pirmas kvietimas gali užtrukti kelias minutes: serveris krauna Whisper modelį
         val body = request("POST", "/voice", wav, "audio/wav", readTimeoutMs = 240_000)
         val json = JSONObject(String(body))
-        return VoiceReply(json.optString("text"), json.optString("reply"))
+        return VoiceReply(json.optString("text"), json.optString("reply"), json.optBoolean("duplicate"))
     }
 
-    fun command(text: String): String {
+    /** Frazė (WAV) -> ar ji skirta Jarvis. Serveris tik atpažįsta tekstą, nieko nevykdo. */
+    fun hear(wav: ByteArray): Heard {
+        val body = request("POST", "/hear", wav, "audio/wav", readTimeoutMs = 240_000)
+        val json = JSONObject(String(body))
+        return Heard(json.optString("text"), json.optBoolean("addressed"), json.optString("command"))
+    }
+
+    fun command(text: String): VoiceReply {
         val body = request("POST", "/command", JSONObject().put("text", text).toString().toByteArray(), "application/json")
-        return JSONObject(String(body)).optString("reply")
+        val json = JSONObject(String(body))
+        return VoiceReply(text, json.optString("reply"), json.optBoolean("duplicate"))
     }
 
     /** Atsakymas Leono balsu (MP3). */
@@ -55,6 +67,8 @@ class JarvisApi(private val baseUrl: String, private val token: String) {
             conn.connectTimeout = 8_000
             conn.readTimeout = readTimeoutMs
             conn.setRequestProperty("Authorization", "Bearer $token")
+            // Serveris pagal tai atskiria telefoną nuo kompiuterio ir nevykdo tos pačios komandos dukart
+            conn.setRequestProperty("X-Jarvis-Source", "phone")
             if (body != null) {
                 conn.doOutput = true
                 conn.setRequestProperty("Content-Type", contentType)
@@ -69,7 +83,7 @@ class JarvisApi(private val baseUrl: String, private val token: String) {
             throw JarvisApiException(
                 when (code) {
                     401 -> "Neteisingas slaptažodis (JARVIS_TOKEN)"
-                    404 -> "Serveris neturi $path – atnaujinkite Jarvis serverį"
+                    404 -> "Serveris neturi $path – atnaujinkite Jarvis serverį (git pull ir paleiskite iš naujo)"
                     501 -> "Serveryje neįdiegti balso paketai: $detail"
                     else -> "Serveris grąžino $code: $detail"
                 },

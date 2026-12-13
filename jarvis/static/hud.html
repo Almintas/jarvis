@@ -32,6 +32,9 @@
     background: #061620; color: #e8fbff; }
   #login button { cursor: pointer; background: #0b3446; }
   #login p { margin: 0; color: #8fb8c8; font-size: 14px; }
+  /* Android programėlė: tik animacija, būsenas ir mygtukus valdo pati programėlė */
+  .app #bar, .app #login, .app #conn { display: none !important; }
+  .app #reply { bottom: 24vh; }
 </style>
 </head>
 <body>
@@ -56,10 +59,13 @@ const STATES = {
   thinking:  { label: "GALVOJU",    color: [255, 182, 72],  spin: 3.2, energy: 0.25 },
   speaking:  { label: "KALBU",      color: [140, 230, 255], spin: 1.6, energy: 0.6 },
   error:     { label: "KLAIDA",     color: [255, 84, 84],   spin: 0.6, energy: 0.1 },
+  off:       { label: "IŠJUNGTA",   color: [70, 104, 122],  spin: 0.25, energy: 0.0 },
 };
 let state = "idle";
 let stateSince = performance.now();
 let speakUntil = 0;
+let restState = "idle";
+let topInset = 0;                         // programėlėje: būsenos juostos aukštis (kad laikrodis neliptų po ja)                   // į ką grįžtama po „kalbu“ / „klaida“ (programėlėje gali būti „off“)
 const col = [...STATES.idle.color];      // dabartinė (sklandžiai keičiama) spalva
 let spin = 1, energy = 0, level = 0;      // sklandžiai kintantys dydžiai
 let externalLevel = null;                 // vėliau: tikras garso lygis iš mikrofono / TTS
@@ -71,12 +77,13 @@ function setState(s, text, durationMs) {
   document.documentElement.style.setProperty("--accent", `rgb(${c})`);
   const r = document.getElementById("reply");
   if (text) { r.textContent = text; r.classList.add("show"); }
-  else if (s === "thinking" || s === "listening") r.classList.remove("show");
+  else if (s === "thinking" || s === "listening" || s === "off") r.classList.remove("show");
   // Balso klientas praneša tikrą įrašo trukmę; be jos – spėjama pagal teksto ilgį
   if (s === "speaking") speakUntil = performance.now() + (durationMs > 0 ? durationMs + 300 : Math.min(12000, 1200 + (text || "").length * 55));
   if (s === "error") speakUntil = performance.now() + 4000;
 }
-window.jarvisHud = { setState, setLevel: v => { externalLevel = v; } };
+window.jarvisHud = { setState, setLevel: v => { externalLevel = v; }, setRest: s => { if (STATES[s]) restState = s; },
+  setTopInset: px => { topInset = Math.max(0, +px || 0); } };
 
 // ---------------------------------------------------------------------------
 //  Piešimas
@@ -119,7 +126,7 @@ function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000); last = now;
   const t = now / 1000;
 
-  if ((state === "speaking" || state === "error") && now > speakUntil) setState("idle");
+  if ((state === "speaking" || state === "error") && now > speakUntil) setState(restState);
 
   const S = STATES[state];
   const k = 1 - Math.pow(0.02, dt);          // sklandus perėjimas
@@ -251,8 +258,8 @@ function frame(now) {
   ctx.shadowBlur = 0; ctx.textAlign = "left"; ctx.fillStyle = rgba(0.45);
   ctx.font = "11px Bahnschrift, 'Segoe UI', sans-serif";
   const d = new Date();
-  ctx.fillText(d.toLocaleTimeString("lt-LT"), 18, 22);
-  ctx.fillText(d.toLocaleDateString("lt-LT"), 18, 38);
+  ctx.fillText(d.toLocaleTimeString("lt-LT"), 18, 22 + topInset);
+  ctx.fillText(d.toLocaleDateString("lt-LT"), 18, 38 + topInset);
 
   requestAnimationFrame(frame);
 }
@@ -262,6 +269,8 @@ requestAnimationFrame(frame);
 //  Ryšys su serveriu
 // ---------------------------------------------------------------------------
 const params = new URLSearchParams(location.hash.slice(1));
+const inApp = params.has("app");
+if (inApp) document.body.classList.add("app");
 if (params.get("token")) { localStorage.setItem("jarvis_token", params.get("token")); history.replaceState(null, "", location.pathname); }
 const demo = params.has("demo") || new URLSearchParams(location.search).has("demo");
 let token = localStorage.getItem("jarvis_token") || "";
@@ -326,7 +335,8 @@ addEventListener("keydown", (e) => {
   if (map[e.key]) setState(map[e.key], map[e.key] === "speaking" ? "Taip, pone. Raid paleistas." : undefined);
 });
 
-if (demo) { conn.textContent = "DEMO"; }
+if (inApp) { /* būsenas siunčia Android programėlė per window.jarvisHud.setState */ }
+else if (demo) { conn.textContent = "DEMO"; }
 else if (token) listen(); else askToken();
 </script>
 </body>
