@@ -60,8 +60,10 @@ def main(argv: list[str] | None = None) -> int:
         print(exc, file=sys.stderr)
         return 1
 
+    _warm_tts(tts, settings, log)
+
     log.info("Kraunamas Whisper modelis „%s“ (pirmą kartą atsisiunčiamas, gali užtrukti)…", vs.whisper_model)
-    stt = WhisperSTT(vs.whisper_model, vs.whisper_device, vs.whisper_compute)
+    stt = WhisperSTT(vs.whisper_model, vs.whisper_device, vs.whisper_compute, beam_size=vs.whisper_beam)
 
     wake = None
     if not args.ptt:
@@ -86,6 +88,21 @@ def main(argv: list[str] | None = None) -> int:
         finally:
             api.state("idle")
     return 0
+
+
+def _warm_tts(tts, settings, log) -> None:
+    """Fone iš anksto įgarsina dažnus atsakymus, kad jie skambėtų iškart."""
+    import threading
+
+    from ..tools.launch_app import load_allowlist
+    from .assistant import NOT_HEARD, STT_FAILED
+
+    phrases = [NOT_HEARD, STT_FAILED]
+    try:
+        phrases += [f"Paleidžiu {app.name}, pone." for app in load_allowlist(settings.apps_file).values()]
+    except Exception as exc:  # programų sąrašo klaida neturi sustabdyti balso
+        log.warning("Nepavyko perskaityti programų sąrašo: %s", exc)
+    threading.Thread(target=tts.warm, args=(phrases,), daemon=True).start()
 
 
 class _NoWake:

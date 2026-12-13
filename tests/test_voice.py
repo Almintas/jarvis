@@ -388,3 +388,48 @@ def test_run_survives_errors(monkeypatch):
     with pytest.raises(KeyboardInterrupt):
         a.run()
     assert calls["n"] == 2
+
+
+# ---------- greitis: balso talpykla ----------
+
+from jarvis.voice.tts import EdgeTTS  # noqa: E402
+
+
+def test_tts_cache_skips_second_download(tmp_path):
+    calls = []
+    tts = EdgeTTS(cache_dir=tmp_path, fetch=lambda t: calls.append(t) or b"mp3:" + t.encode())
+    assert tts.synthesize("Paleidžiu Raid, pone.") == "mp3:Paleidžiu Raid, pone.".encode()
+    assert tts.synthesize("**Paleidžiu Raid, pone.**") == "mp3:Paleidžiu Raid, pone.".encode()
+    assert calls == ["Paleidžiu Raid, pone."]
+
+
+def test_tts_cache_depends_on_voice_and_skips_long_text(tmp_path):
+    calls = []
+    fetch = lambda t: calls.append(t) or b"x"  # noqa: E731
+    EdgeTTS(cache_dir=tmp_path, fetch=fetch).synthesize("Labas")
+    EdgeTTS("lt-LT-OnaNeural", cache_dir=tmp_path, fetch=fetch).synthesize("Labas")
+    long = "ilgas " * 60
+    tts = EdgeTTS(cache_dir=tmp_path, fetch=fetch)
+    tts.synthesize(long)
+    tts.synthesize(long)
+    assert len(calls) == 4
+
+
+def test_tts_warm_stops_quietly_without_internet(tmp_path):
+    def offline(t):
+        raise OSError("nėra interneto")
+
+    EdgeTTS(cache_dir=tmp_path, fetch=offline).warm(["a", "b"])
+
+
+def test_whisper_beam_size_is_configurable():
+    seen = {}
+
+    class W(FakeWhisper):
+        def transcribe(self, samples, **kw):
+            seen.update(kw)
+            return super().transcribe(samples, **kw)
+
+    stt = WhisperSTT("m", "cpu", "int8", beam_size=1, loader=lambda m, d, c: W(d))
+    stt.transcribe(loud(2)[0])
+    assert seen["beam_size"] == 1

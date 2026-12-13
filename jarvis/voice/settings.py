@@ -15,6 +15,7 @@ class VoiceSettings:
     whisper_model: str
     whisper_device: str
     whisper_compute: str
+    whisper_beam: int
     tts_voice: str
     tts_rate: str
     tts_pitch: str
@@ -53,6 +54,7 @@ def load_voice_settings(env_file=None) -> VoiceSettings:
         whisper_model=os.environ.get("JARVIS_WHISPER_MODEL", "large-v3-turbo").strip(),
         whisper_device=os.environ.get("JARVIS_WHISPER_DEVICE", "auto").strip(),
         whisper_compute=os.environ.get("JARVIS_WHISPER_COMPUTE", "int8").strip(),
+        whisper_beam=max(1, int(_float("JARVIS_WHISPER_BEAM", "5"))),
         tts_voice=os.environ.get("JARVIS_TTS_VOICE", "lt-LT-LeonasNeural").strip(),
         tts_rate=os.environ.get("JARVIS_TTS_RATE", "-5%").strip(),
         tts_pitch=os.environ.get("JARVIS_TTS_PITCH", "-4Hz").strip(),

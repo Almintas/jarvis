@@ -66,13 +66,14 @@ class VoiceAssistant:
             if audio is None:
                 return None
             self.api.state("thinking")
+            started = time.monotonic()
             try:
                 text = self.stt.transcribe(audio)
             except Exception:
                 log.exception("Nepavyko atpažinti kalbos")
                 self.say(STT_FAILED, state="error")
                 return None
-            log.info("Atpažinta: %s", text or "(nieko)")
+            log.info("Atpažinta per %.1f s: %s", time.monotonic() - started, text or "(nieko)")
             if not text:
                 self.say(NOT_HEARD)
                 return None
