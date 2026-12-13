@@ -1,0 +1,278 @@
+package lt.jarvis.android
+
+import android.annotation.SuppressLint
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.media.AudioFormat
+import android.media.AudioManager
+import android.media.AudioRecord
+import android.media.MediaRecorder
+import android.media.ToneGenerator
+import android.os.IBinder
+import android.os.PowerManager
+import android.util.Log
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.max
+
+/**
+ * Fono paslauga: nuolat klausosi mikrofono ir telefone atpažįsta „Hey Jarvis“.
+ * Garsas niekur nesiunčiamas, kol neišgirstas pažadinimo žodis; tada įrašoma tik komanda.
+ * Android reikalauja, kad tokia paslauga rodytų nuolatinį pranešimą (ir mikrofono indikatorių).
+ */
+class JarvisService : Service() {
+    private val running = AtomicBoolean(false)
+    private val listenNow = AtomicBoolean(false)
+    private var audioThread: Thread? = null
+    private var wakeLock: PowerManager.WakeLock? = null
+    private val background = Executors.newSingleThreadExecutor()
+    private lateinit var prefs: Prefs
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        prefs = Prefs(this)
+        createChannel()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_STOP -> {
+                stopListening()
+                return START_NOT_STICKY
+            }
+            ACTION_LISTEN_NOW -> listenNow.set(true)
+        }
+        try {
+            ServiceCompat.startForeground(
+                this, NOTIFICATION_ID, buildNotification(Phase.WAITING.label),
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE,
+            )
+        } catch (e: Exception) {
+            // Android 14+: mikrofono paslaugą galima paleisti tik kai programėlė atidaryta
+            Log.e(TAG, "startForeground", e)
+            JarvisStatus.update { it.copy(phase = Phase.OFF, error = "Atidarykite Jarvis programėlę ir įjunkite iš jos") }
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        startListening()
+        return START_STICKY
+    }
+
+    override fun onDestroy() {
+        stopListening()
+        background.shutdown()
+        super.onDestroy()
+    }
+
+    @SuppressLint("WakelockTimeout")
+    private fun startListening() {
+        if (!running.compareAndSet(false, true)) return
+        wakeLock = (getSystemService(Context.POWER_SERVICE) as PowerManager)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Jarvis::listen")
+            .apply { acquire() }
+        audioThread = Thread({ audioLoop() }, "jarvis-audio").apply { start() }
+    }
+
+    private fun stopListening() {
+        running.set(false)
+        audioThread?.join(2000)
+        audioThread = null
+        wakeLock?.takeIf { it.isHeld }?.release()
+        wakeLock = null
+        JarvisStatus.update { it.copy(phase = Phase.OFF, score = 0f) }
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    @SuppressLint("MissingPermission") // leidimas patikrinamas MainActivity prieš paleidžiant
+    private fun audioLoop() {
+        try {
+            listenLoop()
+        } finally {
+            // Jei klausymas nutrūko dėl klaidos, išjungiama visa paslauga (pranešimas dingsta)
+            if (running.get()) ContextCompat.getMainExecutor(this).execute { stopListening() }
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun listenLoop() {
+        val detector = try {
+            WakeWordDetector(this)
+        } catch (e: Exception) {
+            Log.e(TAG, "detector", e)
+            fail("Nepavyko įkelti „Hey Jarvis“ modelio: ${e.message}")
+            return
+        }
+        val minBuf = AudioRecord.getMinBufferSize(
+            WakeWordDetector.SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
+        )
+        val recorder = AudioRecord(
+            MediaRecorder.AudioSource.VOICE_RECOGNITION,
+            WakeWordDetector.SAMPLE_RATE,
+            AudioFormat.CHANNEL_IN_MONO,
+            AudioFormat.ENCODING_PCM_16BIT,
+            max(minBuf, WakeWordDetector.CHUNK * 2 * 8),
+        )
+        if (recorder.state != AudioRecord.STATE_INITIALIZED) {
+            fail("Nepavyko įjungti mikrofono")
+            detector.close()
+            recorder.release()
+            return
+        }
+        val tones = ToneGenerator(AudioManager.STREAM_MUSIC, 60)
+        val chunk = ShortArray(WakeWordDetector.CHUNK)
+        var noise = 300.0
+        var n = 0
+        try {
+            recorder.startRecording()
+            setPhase(Phase.WAITING)
+            JarvisStatus.update { it.copy(error = "") }
+            while (running.get()) {
+                if (!readChunk(recorder, chunk)) break
+                if (listenNow.getAndSet(false)) {
+                    handleCommand(recorder, chunk, noise, tones)
+                    detector.reset()
+                    continue
+                }
+                val score = detector.process(chunk)
+                if (score < 0.1f) noise = noise * 0.97 + CommandRecorder.rms(chunk) * 0.03
+                if (++n % 6 == 0) JarvisStatus.update { it.copy(score = score) }
+                if (score >= prefs.threshold) {
+                    Log.i(TAG, "Hey Jarvis ($score)")
+                    handleCommand(recorder, chunk, noise, tones)
+                    detector.reset()
+                }
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "audio loop", e)
+            fail("Klausymas sustojo: ${e.message}")
+        } finally {
+            runCatching { recorder.stop() }
+            recorder.release()
+            tones.release()
+            detector.close()
+        }
+    }
+
+    private fun handleCommand(recorder: AudioRecord, chunk: ShortArray, noise: Double, tones: ToneGenerator) {
+        val api = JarvisApi(prefs.serverUrl, prefs.token)
+        tones.startTone(ToneGenerator.TONE_PROP_BEEP, 120)
+        setPhase(Phase.LISTENING)
+        background.execute { api.setState("listening") }
+
+        val command = CommandRecorder(noise)
+        var result: CommandRecorder.Result
+        do {
+            if (!readChunk(recorder, chunk)) return
+            result = command.add(chunk)
+        } while (result == CommandRecorder.Result.CONTINUE && running.get())
+
+        if (result != CommandRecorder.Result.DONE) {
+            tones.startTone(ToneGenerator.TONE_PROP_NACK, 150)
+            JarvisStatus.update { it.copy(phase = Phase.WAITING, heard = "", reply = "Nieko neišgirdau") }
+            background.execute { api.setState("idle") }
+            return
+        }
+
+        setPhase(Phase.THINKING)
+        try {
+            val r = api.voice(command.wav())
+            JarvisStatus.update { it.copy(heard = r.text, reply = r.reply, error = "") }
+            if (prefs.speakReplies && r.reply.isNotBlank()) {
+                setPhase(Phase.SPEAKING)
+                ReplyPlayer(this).playBlocking(api.speak(r.reply))
+            }
+            api.setState("idle")
+        } catch (e: Exception) {
+            Log.e(TAG, "command", e)
+            tones.startTone(ToneGenerator.TONE_PROP_NACK, 300)
+            JarvisStatus.update { it.copy(error = e.message ?: e.toString()) }
+            background.execute { api.setState("idle") }
+        }
+        // Išmetamas garsas, susikaupęs kol laukėme serverio ar kalbėjome
+        repeat(4) { readChunk(recorder, chunk) }
+        setPhase(Phase.WAITING)
+    }
+
+    private fun readChunk(recorder: AudioRecord, chunk: ShortArray): Boolean {
+        var off = 0
+        while (off < chunk.size) {
+            val n = recorder.read(chunk, off, chunk.size - off)
+            if (n < 0) {
+                fail("Mikrofono klaida ($n)")
+                return false
+            }
+            off += n
+        }
+        return true
+    }
+
+    private fun setPhase(phase: Phase) {
+        JarvisStatus.update { it.copy(phase = phase) }
+        getSystemService(NotificationManager::class.java)
+            .notify(NOTIFICATION_ID, buildNotification(phase.label))
+    }
+
+    private fun fail(message: String) {
+        JarvisStatus.update { it.copy(error = message) }
+    }
+
+    private fun createChannel() {
+        val channel = NotificationChannel(CHANNEL_ID, "Jarvis klausosi", NotificationManager.IMPORTANCE_LOW).apply {
+            description = "Rodoma, kol Jarvis laukia „Hey Jarvis“"
+            setShowBadge(false)
+        }
+        getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+    }
+
+    private fun buildNotification(text: String): Notification {
+        val open = PendingIntent.getActivity(
+            this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
+        )
+        val stop = PendingIntent.getService(
+            this, 1, Intent(this, JarvisService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE,
+        )
+        val listen = PendingIntent.getService(
+            this, 2, Intent(this, JarvisService::class.java).setAction(ACTION_LISTEN_NOW), PendingIntent.FLAG_IMMUTABLE,
+        )
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle("Jarvis")
+            .setContentText(text)
+            .setOngoing(true)
+            .setSilent(true)
+            .setContentIntent(open)
+            .addAction(0, "Kalbėti", listen)
+            .addAction(0, "Išjungti", stop)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .build()
+    }
+
+    companion object {
+        private const val TAG = "Jarvis"
+        private const val CHANNEL_ID = "jarvis_listening"
+        private const val NOTIFICATION_ID = 1
+        const val ACTION_START = "lt.jarvis.android.START"
+        const val ACTION_STOP = "lt.jarvis.android.STOP"
+        const val ACTION_LISTEN_NOW = "lt.jarvis.android.LISTEN_NOW"
+
+        fun start(context: Context, action: String = ACTION_START) {
+            ContextCompat.startForegroundService(context, Intent(context, JarvisService::class.java).setAction(action))
+        }
+
+        fun stop(context: Context) {
+            runCatching { context.startService(Intent(context, JarvisService::class.java).setAction(ACTION_STOP)) }
+        }
+    }
+}

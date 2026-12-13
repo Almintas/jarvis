@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Serveris pasiekiamas per Tailscale (100.x.y.z arba *.ts.net). Tailscale ryšys jau
+     užšifruotas (WireGuard), todėl paprastas http:// leidžiamas. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>
