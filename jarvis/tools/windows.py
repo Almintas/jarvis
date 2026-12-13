@@ -56,8 +56,13 @@ def _default_procs() -> list[Proc]:
         me = psutil.Process().username()
     except psutil.Error:
         me = None
+    # Visų procesų tėvai vienu kartu: Windows p.ppid() kiekvienam procesui skenuoja visą sąrašą (~35 ms × 400)
+    try:
+        ppids = psutil._ppid_map()
+    except Exception:
+        ppids = {}
     result = []
-    for p in psutil.process_iter(["pid", "ppid", "name"]):
+    for p in psutil.process_iter(["pid", "name"]):
         info = p.info
         name = info.get("name") or ""
         cmd, mine = "", True
@@ -67,7 +72,13 @@ def _default_procs() -> list[Proc]:
                 mine = me is not None and p.username() == me
             except psutil.Error:
                 cmd, mine = "", False
-        result.append(Proc(info["pid"], info.get("ppid") or 0, name, cmd, mine))
+        ppid = ppids.get(info["pid"])
+        if ppid is None:
+            try:
+                ppid = p.ppid()
+            except psutil.Error:
+                ppid = 0
+        result.append(Proc(info["pid"], ppid or 0, name, cmd, mine))
     return result
 
 
