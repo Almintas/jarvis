@@ -9,7 +9,7 @@ from jarvis.brain_pro import ProBrain, ProBrainError
 from jarvis.router import CommandRouter, normalize
 from jarvis.server import create_app
 
-from .test_jarvis import TOKEN, FakeClaude, Recorder, make_settings
+from .test_jarvis import TOKEN, FakeClaude, Recorder, client, make_settings  # noqa: F401
 
 
 # ---------- žinomos komandos be AI ----------
@@ -43,7 +43,7 @@ def test_server_runs_known_command_without_claude(tmp_path, apps, log):
     r = c.post("/command", json={"text": "Jarvis, paleisk Raid"}, headers={"Authorization": f"Bearer {TOKEN}"})
     assert r.status_code == 200
     assert r.json() == {
-        "reply": "Paleidžiu Raid: Shadow Legends, pone.",
+        "reply": "Paleidžiu Raid: Shadow Legends.",
         "actions": [{"tool": "launch_app", "app_id": "raid", "ok": True, "via": "router"}],
         "duplicate": False,
     }
@@ -64,7 +64,7 @@ def fake_sdk(monkeypatch):
         captured["tools"] = {t.name: t for t in tools}
         return real_server(name, version, tools)
 
-    def make_query(app_id, result="Paleidžiu Raid, pone.", is_error=False):
+    def make_query(app_id, result="Paleidžiu Raid.", is_error=False):
         async def fake_query(prompt, options):
             captured["options"] = options
             async for _ in prompt:
@@ -86,7 +86,7 @@ def test_pro_brain_launches_via_tool(apps, log, fake_sdk):
     fake_sdk["make_query"]("raid")
     rec = Recorder()
     reply = ProBrain(rec.launcher(apps), log).handle("noriu pažaisti Raid")
-    assert reply.text == "Paleidžiu Raid, pone."
+    assert reply.text == "Paleidžiu Raid."
     assert reply.actions == [{"tool": "launch_app", "app_id": "raid", "ok": True, "via": "pro"}]
     assert len(rec.spawned) == 1
 
@@ -101,7 +101,7 @@ def test_pro_brain_refuses_unlisted_app(apps, log, fake_sdk):
 
 
 def test_pro_brain_is_locked_down(apps, log, fake_sdk):
-    fake_sdk["make_query"](None, result="Laba diena, pone.")
+    fake_sdk["make_query"](None, result="Laba diena.")
     ProBrain(Recorder().launcher(apps), log).handle("labas")
     o = fake_sdk["options"]
     assert o.tools == ["WebSearch"]  # tik paieška; jokių Bash/Read/Write
@@ -139,7 +139,7 @@ def test_system_prompt_has_local_date_and_time():
 
 
 def test_pro_brain_closes_via_tool(apps, log, fake_sdk):
-    fake_sdk["make_query"](None, result="Uždariau, pone.")
+    fake_sdk["make_query"](None, result="Uždariau.")
     rec = Recorder()
     ProBrain(rec.launcher(apps), log).handle("baik žaidimą")
     import asyncio as aio
@@ -147,3 +147,43 @@ def test_pro_brain_closes_via_tool(apps, log, fake_sdk):
     out = aio.run(fake_sdk["tools"]["close_app"].handler({"app_id": "raid"}))
     assert out["content"][0]["text"] == "Raid: Shadow Legends uždarytas."
     assert rec.closed == [["Raid.exe"]]
+
+
+def test_no_pone_in_spoken_phrases():
+    from pathlib import Path
+
+    from jarvis.brain import SYSTEM_PROMPT
+    from jarvis.voice.assistant import NOT_HEARD, STT_FAILED
+
+    assert "pone" not in NOT_HEARD + STT_FAILED
+    assert "Nesikreipk į vartotoją „pone“" in SYSTEM_PROMPT
+    for f in ("router.py", "brain.py", "brain_pro.py"):
+        code = (Path(__file__).resolve().parent.parent / "jarvis" / f).read_text(encoding="utf-8")
+        assert ", pone" not in code
+
+
+def test_hud_hides_reply_text_by_default(client):
+    html = client.get("/hud").text
+    assert "const SHOW_TEXT = /text/.test(location.hash);" in html
+    assert "if (text && SHOW_TEXT)" in html
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("Iščiung kreid.", ("close_app", "raid")),
+    ("uždarik raidą", ("close_app", "raid")),
+    ("paleis Raid", ("launch_app", "raid")),
+    ("atidarik reidą", ("launch_app", "raid")),
+])
+def test_router_understands_slightly_misheard_commands(apps, log, text, expected):
+    assert CommandRouter(Recorder().launcher(apps), log).match_action(text) == expected
+
+
+@pytest.mark.parametrize("text", ["koks rytoj oras", "kas yra raid", "paleisk muziką", "labas raid"])
+def test_router_fuzzy_does_not_overreach(apps, log, text):
+    assert CommandRouter(Recorder().launcher(apps), log).match_action(text) is None
+
+
+def test_pro_brain_uses_low_effort(apps, log, fake_sdk):
+    fake_sdk["make_query"](None, result="Gerai.")
+    ProBrain(Recorder().launcher(apps), log).handle("labas")
+    assert fake_sdk["options"].effort == "low"

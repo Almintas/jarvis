@@ -68,7 +68,7 @@ def test_chime_is_short_int16():
 # ---------- balso ciklas ----------
 
 class FakeAPI:
-    def __init__(self, reply="Paleidžiu Raid: Shadow Legends, pone.", error=None):
+    def __init__(self, reply="Paleidžiu Raid: Shadow Legends.", error=None):
         self.reply, self.error = reply, error
         self.states: list[tuple] = []
         self.commands: list[str] = []
@@ -153,8 +153,8 @@ def test_turn_goes_through_hud_states_and_speaks_reply():
     assert a.turn() == "paleisk raid"
     assert a.api.commands == ["paleisk raid"]
     assert [s[0] for s in a.api.states] == ["listening", "thinking", "speaking", "idle"]
-    assert a.api.states[2] == ("speaking", "Paleidžiu Raid: Shadow Legends, pone.", 2000)
-    assert a.tts.said == ["Paleidžiu Raid: Shadow Legends, pone."]
+    assert a.api.states[2] == ("speaking", "Paleidžiu Raid: Shadow Legends.", 2000)
+    assert a.tts.said == ["Paleidžiu Raid: Shadow Legends."]
     assert a.speaker.played[-1] == (48000, 24000)
     assert a.wake.resets == 1  # kad Jarvis neišsižadintų nuo savo balso
 
@@ -183,7 +183,7 @@ def test_server_error_is_spoken_and_shown():
 def test_reply_still_shown_when_voice_fails():
     a = make(tts=FakeTTS(fail=True))
     a.turn()
-    assert ("speaking", "Paleidžiu Raid: Shadow Legends, pone.", None) in a.api.states
+    assert ("speaking", "Paleidžiu Raid: Shadow Legends.", None) in a.api.states
 
 
 def test_step_waits_for_wake_word():
@@ -207,14 +207,14 @@ def test_api_sends_token_and_reads_reply():
     def handler(req: httpx.Request):
         seen.append(req)
         if req.url.path == "/command":
-            return httpx.Response(200, json={"reply": "Taip, pone.", "actions": []})
+            return httpx.Response(200, json={"reply": "Taip.", "actions": []})
         return httpx.Response(200, json={})
 
     api = JarvisAPI(settings(), transport=httpx.MockTransport(handler))
-    assert api.command("labas") == "Taip, pone."
-    api.state("speaking", "Taip, pone.", 1500)
+    assert api.command("labas") == "Taip."
+    api.state("speaking", "Taip.", 1500)
     assert all(r.headers["authorization"] == f"Bearer {TOKEN}" for r in seen)
-    assert json.loads(seen[1].content) == {"state": "speaking", "text": "Taip, pone.", "duration_ms": 1500}
+    assert json.loads(seen[1].content) == {"state": "speaking", "text": "Taip.", "duration_ms": 1500}
 
 
 def test_api_error_detail_becomes_server_error():
@@ -240,7 +240,7 @@ def test_server_passes_speaking_duration_to_hud(client):  # noqa: F811
 # ---------- smulkmenos ----------
 
 def test_speakable_removes_markdown_and_links():
-    assert speakable("**Gerai**, pone. Žr. [čia](https://x.lt) 😀 `kodas`") == "Gerai, pone. Žr. čia kodas"
+    assert speakable("**Gerai**. Žr. [čia](https://x.lt) 😀 `kodas`") == "Gerai. Žr. čia kodas"
 
 
 def test_whisper_prompt_echo_is_ignored():
@@ -287,7 +287,7 @@ def wav(samples: np.ndarray, rate=16000, channels=1) -> bytes:
 def vclient(tmp_path, apps, log):
     stt, tts = FakeSTT("paleisk raid"), FakeTTS()
     launcher = Recorder().launcher(apps)
-    brain = Brain(FakeClaude([resp("end_turn", text("Taip, pone."))]), "m", launcher, log)
+    brain = Brain(FakeClaude([resp("end_turn", text("Taip."))]), "m", launcher, log)
     c = TestClient(create_app(make_settings(tmp_path), brain=brain, log=log, launcher=launcher,
                               voice=VoiceService(stt, tts)))
     c.stt, c.tts = stt, tts
@@ -359,9 +359,9 @@ def test_duplicate_guard_forgets_after_window():
 
 
 def test_speak_returns_mp3(vclient):
-    r = vclient.post("/speak", json={"text": "Laba diena, pone."}, headers=AUTH)
+    r = vclient.post("/speak", json={"text": "Laba diena."}, headers=AUTH)
     assert r.status_code == 200 and r.headers["content-type"] == "audio/mpeg"
-    assert r.content == b"mp3" and vclient.tts.said == ["Laba diena, pone."]
+    assert r.content == b"mp3" and vclient.tts.said == ["Laba diena."]
 
 
 @pytest.mark.parametrize("path", ["/voice", "/speak"])
@@ -441,9 +441,9 @@ from jarvis.voice.tts import EdgeTTS  # noqa: E402
 def test_tts_cache_skips_second_download(tmp_path):
     calls = []
     tts = EdgeTTS(cache_dir=tmp_path, fetch=lambda t: calls.append(t) or b"mp3:" + t.encode())
-    assert tts.synthesize("Paleidžiu Raid, pone.") == "mp3:Paleidžiu Raid, pone.".encode()
-    assert tts.synthesize("**Paleidžiu Raid, pone.**") == "mp3:Paleidžiu Raid, pone.".encode()
-    assert calls == ["Paleidžiu Raid, pone."]
+    assert tts.synthesize("Paleidžiu Raid.") == "mp3:Paleidžiu Raid.".encode()
+    assert tts.synthesize("**Paleidžiu Raid.**") == "mp3:Paleidžiu Raid.".encode()
+    assert calls == ["Paleidžiu Raid."]
 
 
 def test_tts_cache_depends_on_voice_and_skips_long_text(tmp_path):
@@ -576,7 +576,7 @@ def test_on_gpu_reads_real_device():
 
 def test_duplicate_command_from_phone_is_not_spoken_twice():
     api = JarvisAPI(settings(), transport=httpx.MockTransport(
-        lambda r: httpx.Response(200, json={"reply": "Paleidžiu Raid, pone.", "actions": [], "duplicate": True})))
+        lambda r: httpx.Response(200, json={"reply": "Paleidžiu Raid.", "actions": [], "duplicate": True})))
     assert api.command("paleisk raid") is None
     a = make(api=FakeAPI(reply=None), stt=SeqSTT("Jarvis, paleisk Raid."))
     run_name(a, 20)

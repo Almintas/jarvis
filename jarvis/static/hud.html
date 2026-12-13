@@ -70,13 +70,16 @@ const col = [...STATES.idle.color];      // dabartinė (sklandžiai keičiama) s
 let spin = 1, energy = 0, level = 0;      // sklandžiai kintantys dydžiai
 let externalLevel = null;                 // vėliau: tikras garso lygis iš mikrofono / TTS
 
+// Atsakymo tekstas ekrane numatytai nerodomas (Jarvis kalba balsu). Įjungti: /hud#text
+const SHOW_TEXT = /text/.test(location.hash);
+
 function setState(s, text, durationMs) {
   if (!STATES[s]) return;
   state = s; stateSince = performance.now();
   const c = STATES[s].color;
   document.documentElement.style.setProperty("--accent", `rgb(${c})`);
   const r = document.getElementById("reply");
-  if (text) { r.textContent = text; r.classList.add("show"); }
+  if (text && SHOW_TEXT) { r.textContent = text; r.classList.add("show"); }
   else if (s === "thinking" || s === "listening" || s === "off") r.classList.remove("show");
   // Balso klientas praneša tikrą įrašo trukmę; be jos – spėjama pagal teksto ilgį
   if (s === "speaking") speakUntil = performance.now() + (durationMs > 0 ? durationMs + 300 : Math.min(12000, 1200 + (text || "").length * 55));

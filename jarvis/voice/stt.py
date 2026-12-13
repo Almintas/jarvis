@@ -17,6 +17,8 @@ SAMPLE_RATE = 16000
 # Užuomina Whisper'iui: kokie žodžiai tikėtini. Padeda teisingai užrašyti „Jarvis“ ir „Raid“.
 # Neutralus sakinys: Whisper kartais „pakartoja“ užuominą triukšme, todėl joje neturi būti komandų.
 PROMPT = "Pokalbis su asistentu Jarvis."
+# Dažni žodžiai, kuriuos Whisper turi užrašyti teisingai (be „Jarvis“, kad triukšme nekiltų pažadinimas)
+HOTWORDS = "paleisk uždaryk išjunk atidaryk Raid"
 
 
 def _add_cuda_dll_dirs() -> None:
@@ -79,6 +81,7 @@ class WhisperSTT:
             beam_size=self.beam_size,
             vad_filter=True,
             initial_prompt=PROMPT,
+            hotwords=HOTWORDS,
             condition_on_previous_text=False,
         )
         return " ".join(s.text for s in segments if s.no_speech_prob < 0.6)
