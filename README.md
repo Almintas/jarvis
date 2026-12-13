@@ -130,6 +130,10 @@ Pirmą kartą atsisiunčiamas Whisper modelis (~1,6 GB) ir pažadinimo modelis (
 
 Apie balsą: lietuviškai kalbančio britiško balso nemokamai nėra, todėl „Leonas“ yra lietuviškas vyriškas balsas, sulėtintas ir pažemintas, kad skambėtų ramiau. Kitą balsą galima išbandyti per `JARVIS_TTS_VOICE`, `JARVIS_TTS_RATE`, `JARVIS_TTS_PITCH`. Pažadinimo modelio licencija CC BY-NC-SA 4.0 (asmeniniam naudojimui tinka).
 
+## Telefonas (Android)
+
+Samsung S25 programėlė fone klausosi „Hey Jarvis“ ir siunčia komandas šiam serveriui per Tailscale. Diegimas ir nustatymai: [android/README.md](android/README.md).
+
 ## API
 
 Visos užklausos privalo turėti antraštę `Authorization: Bearer <JARVIS_TOKEN>`, kitaip grąžinama 401 (ir bandymas užrašomas žurnale).
