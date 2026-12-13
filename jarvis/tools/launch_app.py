@@ -17,6 +17,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
+from .base import ToolError
+
 
 @dataclass(frozen=True)
 class App:
@@ -30,11 +32,11 @@ class App:
     force_close: bool = False  # uždaryti iškart priverstinai, be gražaus prašymo
 
 
-class AppNotAllowed(Exception):
+class AppNotAllowed(ToolError):
     pass
 
 
-class LaunchFailed(Exception):
+class LaunchFailed(ToolError):
     pass
 
 

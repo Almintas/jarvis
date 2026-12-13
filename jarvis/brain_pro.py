@@ -4,8 +4,8 @@ Agent SDK paleidžia Claude Code laptope ir naudoja jo prisijungimą (`claude` �
 todėl sąnaudos skaičiuojamos iš plano limitų.
 
 Saugumas: Claude Code įprasti įrankiai (Bash, failų rašymas ir t. t.) IŠJUNGTI.
-Claude mato tik paiešką internete (WebSearch, tik skaito), launch_app ir close_app, kurie veikia per tą patį
-leidžiamų programų sąrašą.
+Claude mato tik paiešką internete (WebSearch, tik skaito) ir Jarvio įrankius (programos iš leidžiamų sąrašo,
+Chrome, garsas, langai, terminalai) su tomis pačiomis schemomis ir saugikliais kaip API režime.
 """
 
 from __future__ import annotations
@@ -15,21 +15,25 @@ import tempfile
 from typing import Any
 
 from .action_log import ActionLog
-from .brain import MAX_TOOL_ROUNDS, Reply, system_prompt
-from .tools.launch_app import AppLauncher, AppNotAllowed, LaunchFailed
+from .brain import MAX_TOOL_ROUNDS, Reply, run_tool, system_prompt
+from .tools.base import Toolbox
+from .tools.launch_app import AppLauncher
 
-TOOL_NAME = "mcp__jarvis__launch_app"
-CLOSE_TOOL_NAME = "mcp__jarvis__close_app"
+MCP_PREFIX = "mcp__jarvis__"
+TOOL_NAME = MCP_PREFIX + "launch_app"
+CLOSE_TOOL_NAME = MCP_PREFIX + "close_app"
 # Iš Claude Code įrankių leidžiama tik paieška internete (orai, naujienos): ji nieko nekeičia kompiuteryje
 BUILTIN_TOOLS = ["WebSearch"]
-ALLOWED_TOOLS = {TOOL_NAME, CLOSE_TOOL_NAME, *BUILTIN_TOOLS}
 
 
 class ProBrain:
-    def __init__(self, launcher: AppLauncher, log: ActionLog, model: str | None = None):
+    def __init__(
+        self, launcher: AppLauncher, log: ActionLog, model: str | None = None, toolbox: Toolbox | None = None
+    ):
         self.launcher = launcher
         self.log = log
         self.model = model or None
+        self.toolbox = toolbox or Toolbox(launcher)
         # Tuščias darbo aplankas: Claude Code neįkelia jokių projekto failų ar nustatymų
         self._cwd = tempfile.mkdtemp(prefix="jarvis-")
 
@@ -56,27 +60,26 @@ class ProBrain:
 
             @tool(name, definition["description"], definition["input_schema"])
             async def run(args: dict[str, Any]) -> dict[str, Any]:
-                app_id = str(args.get("app_id", ""))
-                try:
-                    result = self.launcher.run(name, app_id)
-                except (AppNotAllowed, LaunchFailed) as exc:
-                    entry = {"tool": name, "app_id": app_id, "ok": False, "error": str(exc), "via": "pro"}
-                    self.log.write("tool_call", request=text, **entry)
-                    actions.append(entry)
-                    return {"content": [{"type": "text", "text": str(exc)}], "is_error": True}
-                entry = {"tool": name, "app_id": app_id, "ok": True, "via": "pro"}
+                # Įrankiai spaudžia klavišus ir laukia: vykdome atskiroje gijoje, kad neužstrigtų SDK ryšys
+                result, is_error, entry = await asyncio.to_thread(run_tool, self.toolbox, name, dict(args))
+                entry["via"] = "pro"
                 self.log.write("tool_call", request=text, **entry)
                 actions.append(entry)
-                return {"content": [{"type": "text", "text": result}]}
+                out: dict[str, Any] = {"content": [{"type": "text", "text": result}]}
+                if is_error:
+                    out["is_error"] = True
+                return out
 
             return run
 
-        jarvis_tools = [make_tool(d) for d in self.launcher.tool_definitions()]
+        definitions = self.toolbox.definitions()
+        jarvis_tools = [make_tool(d) for d in definitions]
+        allowed = {MCP_PREFIX + d["name"] for d in definitions} | set(BUILTIN_TOOLS)
 
         async def only_jarvis_tools(name: str, _input: dict, _ctx: Any):
             # Antras saugiklis: kiekvienas įrankio kvietimas tikrinamas čia (allowed_tools
             # sąmoningai nenaudojamas, kad šis patikrinimas nebūtų praleistas)
-            if name in ALLOWED_TOOLS:
+            if name in allowed:
                 return PermissionResultAllow()
             return PermissionResultDeny(message="Šis įrankis Jarviui neleidžiamas.")
 

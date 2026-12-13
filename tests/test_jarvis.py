@@ -114,7 +114,7 @@ def test_launch_steam_uri(tmp_path):
 def test_tool_definition_is_strict_enum(apps):
     d = Recorder().launcher(apps).tool_definition()
     assert d["strict"] is True
-    assert d["input_schema"]["properties"]["app_id"]["enum"] == ["raid"]
+    assert d["input_schema"]["properties"]["app_id"]["enum"] == ["chrome", "raid"]
     assert d["input_schema"]["additionalProperties"] is False
 
 

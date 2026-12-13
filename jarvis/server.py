@@ -18,7 +18,10 @@ from .brain import Brain
 from .brain_pro import ProBrain, ProBrainError
 from .config import Settings, load_settings
 from .hud import HUD_FILE, STATES, StateHub
+from .quick import QuickCommands
 from .router import CommandRouter
+from .tools import build_toolbox
+from .tools.base import Toolbox
 from .tools.launch_app import AppLauncher, load_allowlist
 from .voice.assistant import NOT_HEARD, has_words, split_wake
 from .voice.service import MAX_WAV_BYTES, BadAudio, VoiceService, read_wav
@@ -108,18 +111,20 @@ def create_app(
     launcher: AppLauncher | None = None,
     hub: StateHub | None = None,
     voice: VoiceService | None = None,
+    toolbox: Toolbox | None = None,
 ) -> FastAPI:
     hub = hub or StateHub()
     guard = DuplicateGuard()
     voice = voice or VoiceService()
     log = log or ActionLog(settings.log_file)
     launcher = launcher or AppLauncher(load_allowlist(settings.apps_file))
-    router = CommandRouter(launcher, log)
+    toolbox = toolbox or build_toolbox(launcher, settings.sites_file)
+    router = CommandRouter(launcher, log, toolbox, QuickCommands(toolbox.sites))
     if brain is None:
         if settings.brain == "api":
-            brain = Brain(anthropic.Anthropic(), settings.model, launcher, log)
+            brain = Brain(anthropic.Anthropic(), settings.model, launcher, log, toolbox)
         else:
-            brain = ProBrain(launcher, log, settings.model)
+            brain = ProBrain(launcher, log, settings.model, toolbox)
 
     # Jokių /docs ar /openapi.json: serveris neatskleidžia savo struktūros be slaptažodžio
     app = FastAPI(title="Jarvis", docs_url=None, redoc_url=None, openapi_url=None)

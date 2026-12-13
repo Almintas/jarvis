@@ -11,6 +11,27 @@ Asmeninis balso asistentas, kurio „smegenys“ yra Claude. Veikia Windows neš
    - `pro` (numatyta) – per jūsų Claude Pro/Max planą su [Claude Agent SDK](https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan). API kreditų nereikia, naudojami plano limitai. Reikia įdiegto Claude Code ir prisijungimo (`claude` → `/login`). Claude Code įrankiai (Bash, failai) išjungti: Claude mato tik `launch_app`.
    - `api` – per Anthropic API su `ANTHROPIC_API_KEY` (mokama pagal sunaudojimą).
 
+## Ką Jarvis moka kompiuteryje
+
+| Sritis | Pavyzdžiai (veikia be AI) | Įrankis |
+|---|---|---|
+| Programos | „paleisk Raid“, „uždaryk Chrome“ | `launch_app`, `close_app` (`config/apps.json`) |
+| YouTube | „paleisk YouTube Believer“, „paleisk dainą Believer“, „YouTube lofi“, „ieškok YouTube kačių“ | `youtube_play`, `web_search` |
+| Svetainės ir paieška | „atidaryk Delfi“, „eik į 15min“, „Google orai Vilniuje“ | `open_website`, `web_search` (`config/sites.json`) |
+| Chrome kortelės | „nauja kortelė“, „uždaryk kortelę“, „kita kortelė“, „kortelė 3“, „atgal“, „perkrauk“, „per visą ekraną“, „atkurk kortelę“ | `chrome_control` |
+| Muzika ir garsas | „pauzė“, „tęsk“, „kita daina“, „garsiau“, „tyliau“, „nutildyk“, „garsas 30“ | `media_control` |
+| Langai | „parodyk darbalaukį“; per Claude: „uždaryk Notepad“, „perjunk į Discord“ | `window_control`, `list_windows` |
+| Terminalai | „uždaryk terminalus“ | `close_terminals` |
+
+Kaip tai veikia ir kodėl saugu:
+
+- **Chrome** valdomas jūsų įprastame Chrome lange (su visais prisijungimais): adresai atidaromi `chrome.exe <adresas>`, kortelės ir YouTube – Chrome klavišų kombinacijomis. Jokio nuotolinio derinimo prievado, todėl kitos programos per Jarvį naršyklės valdyti negali. Atidaromi tik `http`/`https` adresai.
+- **YouTube**: Jarvis suranda pirmą vaizdo įrašą YouTube paieškoje ir jį atidaro. Jei jau atidaryta YouTube kortelė, naujas video atidaromas joje (kad negrotų du vienu metu).
+- **Muzika ir garsas** – Windows medijos klavišai: veikia su YouTube, Spotify ir kt., net jei langas nesufokusuotas.
+- **Terminalai**: uždaromi tik tušti terminalai (cmd, PowerShell, Windows Terminal kortelės). Jei terminale kažkas veikia (pvz. serveris), Jarvis pasako, ką paliko, ir uždaro jį tik jums patvirtinus. Jarvio paties langai („JARVIS ... neuzdaryti“), VS Code ir Claude terminalai bei sistemos procesai niekada neliečiami.
+- **Langai** uždaromi gražiai (kaip paspaudus X), tad programa pati paklaus dėl neišsaugotų duomenų.
+- Visi veiksmai rašomi į `logs/actions.jsonl`.
+
 ## Struktūra
 
 ```

@@ -1,6 +1,7 @@
 """Žinomos komandos be AI: „paleisk Raid“ ir „uždaryk Raid“ atpažįstamos pagal žodžius ir vykdomos iškart.
 
-Atpažįstama tik tiksli forma „<veiksmažodis> <programa>“ (pvz., „Jarvis, paleisk Raid“).
+Atpažįstama tik tiksli forma „<veiksmažodis> <programa>“ (pvz., „Jarvis, paleisk Raid“), o taip pat
+dažnos trumpos komandos iš quick.py („pauzė“, „garsiau“, „paleisk YouTube ...“, „uždaryk terminalus“).
 Visa kita („paleisk Raid ir ...“, klausimai) perduodama Claude.
 """
 
@@ -11,7 +12,9 @@ import re
 import unicodedata
 
 from .action_log import ActionLog
-from .brain import Reply
+from .brain import Reply, run_tool
+from .quick import QuickCommands
+from .tools.base import Toolbox
 from .tools.launch_app import AppLauncher, AppNotAllowed, LaunchFailed
 
 LAUNCH_VERBS = {
@@ -44,9 +47,17 @@ def _closest(word: str, options) -> str | None:
 
 
 class CommandRouter:
-    def __init__(self, launcher: AppLauncher, log: ActionLog):
+    def __init__(
+        self,
+        launcher: AppLauncher,
+        log: ActionLog,
+        toolbox: Toolbox | None = None,
+        quick: QuickCommands | None = None,
+    ):
         self.launcher = launcher
         self.log = log
+        self.toolbox = toolbox
+        self.quick = quick if toolbox is not None else None
         self.aliases: dict[str, str] = {}
         for app in launcher.apps.values():
             for alias in (app.app_id, *app.aliases):
@@ -72,10 +83,20 @@ class CommandRouter:
         found = self.match_action(text)
         return found[1] if found and found[0] == "launch_app" else None
 
+    def handle_quick(self, text: str) -> Reply | None:
+        found = self.quick.match(text) if self.quick else None
+        if found is None or found[0] not in self.toolbox.names:
+            return None
+        name, args = found
+        result, is_error, entry = run_tool(self.toolbox, name, args)
+        entry["via"] = "router"
+        self.log.write("tool_call", request=text, **entry)
+        return Reply(f"Atsiprašau, {result}" if is_error else result, [entry])
+
     def handle(self, text: str) -> Reply | None:
         found = self.match_action(text)
         if found is None:
-            return None
+            return self.handle_quick(text)
         tool, app_id = found
         try:
             if tool == "launch_app":

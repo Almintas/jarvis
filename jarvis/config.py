@@ -25,6 +25,7 @@ class Settings:
     port: int
     apps_file: Path
     log_file: Path
+    sites_file: Path = ROOT / "config" / "sites.json"
 
 
 def _path(value: str) -> Path:
@@ -56,4 +57,5 @@ def load_settings(env_file: Path | None = None) -> Settings:
         port=int(os.environ.get("JARVIS_PORT", "8765")),
         apps_file=_path(os.environ.get("JARVIS_APPS_FILE", "config/apps.json")),
         log_file=_path(os.environ.get("JARVIS_LOG_FILE", "logs/actions.jsonl")),
+        sites_file=_path(os.environ.get("JARVIS_SITES_FILE", "config/sites.json")),
     )

@@ -1,0 +1,25 @@
+{
+  "_comment": "Svetainės, kurias „atidaryk <pavadinimas>“ atidaro Chrome naršyklėje be AI. 'aliases' – kaip jas galima pavadinti balsu (be lietuviškų raidžių). Claude gali atidaryti ir kitus http/https adresus.",
+  "sites": {
+    "youtube": {"name": "YouTube", "url": "https://www.youtube.com/", "aliases": ["youtube", "you tube", "jutubas", "jutuba", "jutub", "youtuba"]},
+    "google": {"name": "Google", "url": "https://www.google.com/", "aliases": ["google", "gugle", "guglas"]},
+    "gmail": {"name": "Gmail", "url": "https://mail.google.com/", "aliases": ["gmail", "pasta", "pasto dezute", "elektroninis pastas", "laiskai"]},
+    "facebook": {"name": "Facebook", "url": "https://www.facebook.com/", "aliases": ["facebook", "feisbukas", "feisbuka", "fb"]},
+    "messenger": {"name": "Messenger", "url": "https://www.messenger.com/", "aliases": ["messenger", "mesendzeris", "mesendzeri"]},
+    "instagram": {"name": "Instagram", "url": "https://www.instagram.com/", "aliases": ["instagram", "instagrama", "insta"]},
+    "tiktok": {"name": "TikTok", "url": "https://www.tiktok.com/", "aliases": ["tiktok", "tik tok", "tiktoka"]},
+    "twitch": {"name": "Twitch", "url": "https://www.twitch.tv/", "aliases": ["twitch", "tvicas", "tvica"]},
+    "netflix": {"name": "Netflix", "url": "https://www.netflix.com/", "aliases": ["netflix", "netfliksas", "netfliksa"]},
+    "spotify": {"name": "Spotify", "url": "https://open.spotify.com/", "aliases": ["spotify", "spotifai", "spotifaju"]},
+    "chatgpt": {"name": "ChatGPT", "url": "https://chatgpt.com/", "aliases": ["chatgpt", "chat gpt", "cetgpt"]},
+    "claude": {"name": "Claude", "url": "https://claude.ai/", "aliases": ["claude", "klod", "klodas"]},
+    "github": {"name": "GitHub", "url": "https://github.com/", "aliases": ["github", "gitchabas", "githaba"]},
+    "wikipedia": {"name": "Vikipedija", "url": "https://lt.wikipedia.org/", "aliases": ["wikipedia", "vikipedija", "vikipedia"]},
+    "maps": {"name": "Google žemėlapiai", "url": "https://www.google.com/maps", "aliases": ["zemelapiai", "zemelapi", "google maps", "maps"]},
+    "translate": {"name": "Google vertėjas", "url": "https://translate.google.com/", "aliases": ["vertejas", "verteja", "google translate", "translate"]},
+    "delfi": {"name": "Delfi", "url": "https://www.delfi.lt/", "aliases": ["delfi", "delfis"]},
+    "15min": {"name": "15min", "url": "https://www.15min.lt/", "aliases": ["15min", "15 min", "penkiolika minuciu"]},
+    "lrt": {"name": "LRT", "url": "https://www.lrt.lt/", "aliases": ["lrt"]},
+    "orai": {"name": "Orai", "url": "https://www.meteo.lt/", "aliases": ["orai", "meteo", "oru prognoze"]}
+  }
+}

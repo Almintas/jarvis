@@ -20,6 +20,13 @@
       ],
       "processes": ["Raid.exe"],
       "force_close": true
+    },
+    "chrome": {
+      "name": "Chrome",
+      "description": "Google Chrome naršyklė (visas langas su visomis kortelėmis)",
+      "command": ["%ProgramFiles%\\Google\\Chrome\\Application\\chrome.exe"],
+      "aliases": ["chrome", "google chrome", "chromas", "chroma", "kromas", "kroma", "narsykle", "narsykles", "narsykle chrome"],
+      "processes": ["chrome.exe"]
     }
   },
   "_alternatives": {

@@ -9,7 +9,8 @@ from typing import Any
 import anthropic
 
 from .action_log import ActionLog
-from .tools.launch_app import AppLauncher, AppNotAllowed, LaunchFailed
+from .tools.base import ToolError, Toolbox
+from .tools.launch_app import AppLauncher
 
 SYSTEM_PROMPT = """Tu esi Jarvis – asmeninis vartotojo asistentas, ramus, mandagus ir šmaikštus britų liokajus.
 Visada atsakyk taisyklinga lietuvių kalba. Nesikreipk į vartotoją „pone“ ar kitais titulais, kalbėk tiesiai.
@@ -26,9 +27,12 @@ Atsakymas bus perskaitytas balsu, todėl:
 - skaičius, datas ir matavimo vienetus rašyk taip, kaip jie tariami.
 - Jei komanda atrodo kreivai atpažinta („palae raid“, „iščiung kreid“), spėk, ką vartotojas turėjo omenyje.
 
-Veiksmus kompiuteryje atlik tik per tau suteiktus įrankius (šiuo metu – programų paleidimas ir uždarymas
-iš leidžiamų sąrašo).
-Jei prašomam veiksmui įrankio nėra (failai, nustatymai, išjungimas ir pan.), mandagiai pasakyk, kad to dar negali.
+Veiksmus kompiuteryje atlik tik per tau suteiktus įrankius: programų paleidimas ir uždarymas iš leidžiamų sąrašo,
+Google Chrome (svetainės, paieška, YouTube, kortelės), muzika ir garsas, langai ir nereikalingi terminalai.
+Jei vartotojas nori dainos ar video – youtube_play; pauzei, kitam video ir garsui – media_control.
+Uždarydamas terminalus pirmiausia kviesk close_terminals be include_busy; veikiančius uždaryk tik jei vartotojas
+aiškiai patvirtina. Jarvio paties langų niekada neuždaryk.
+Jei prašomam veiksmui įrankio nėra (failai, nustatymai, kompiuterio išjungimas ir pan.), trumpai pasakyk, kad to dar negali.
 Niekada neapsimesk, kad veiksmą atlikai, jei įrankis grąžino klaidą."""
 
 WEEKDAYS = ("pirmadienis", "antradienis", "trečiadienis", "ketvirtadienis", "penktadienis", "šeštadienis", "sekmadienis")
@@ -50,25 +54,26 @@ class Reply:
 
 
 class Brain:
-    def __init__(self, client: anthropic.Anthropic, model: str, launcher: AppLauncher, log: ActionLog):
+    def __init__(
+        self,
+        client: anthropic.Anthropic,
+        model: str,
+        launcher: AppLauncher,
+        log: ActionLog,
+        toolbox: Toolbox | None = None,
+    ):
         self.client = client
         self.model = model
         self.launcher = launcher
         self.log = log
+        self.toolbox = toolbox or Toolbox(launcher)
 
     def _tools(self) -> list[dict]:
-        return self.launcher.tool_definitions()
+        return self.toolbox.definitions()
 
     def _run_tool(self, name: str, tool_input: dict[str, Any]) -> tuple[str, bool, dict[str, Any]]:
         """Grąžina (rezultato tekstas, ar klaida, žurnalo įrašas)."""
-        if name not in ("launch_app", "close_app"):
-            return f"Nežinomas įrankis: {name}", True, {"tool": name, "ok": False, "error": "unknown_tool"}
-        app_id = str(tool_input.get("app_id", ""))
-        try:
-            result = self.launcher.run(name, app_id)
-        except (AppNotAllowed, LaunchFailed) as exc:
-            return str(exc), True, {"tool": name, "app_id": app_id, "ok": False, "error": str(exc)}
-        return result, False, {"tool": name, "app_id": app_id, "ok": True}
+        return run_tool(self.toolbox, name, tool_input)
 
     def handle(self, text: str) -> Reply:
         messages: list[dict[str, Any]] = [{"role": "user", "content": text}]
@@ -106,6 +111,20 @@ class Brain:
             messages.append({"role": "user", "content": results})
 
         return Reply("Atsiprašau, užduotis užtruko per ilgai ir ją nutraukiau.", actions)
+
+
+def run_tool(toolbox: Toolbox, name: str, tool_input: dict[str, Any]) -> tuple[str, bool, dict[str, Any]]:
+    """Vykdo įrankį. Grąžina (rezultato tekstas, ar klaida, žurnalo įrašas su argumentais)."""
+    if name not in toolbox.names:
+        return f"Nežinomas įrankis: {name}", True, {"tool": name, "ok": False, "error": "unknown_tool"}
+    args = {k: v for k, v in tool_input.items() if isinstance(v, (str, int, float, bool))}
+    try:
+        result = toolbox.run(name, args)
+    except ToolError as exc:
+        return str(exc), True, {"tool": name, **args, "ok": False, "error": str(exc)}
+    except (OSError, ValueError) as exc:
+        return f"Nepavyko: {exc}", True, {"tool": name, **args, "ok": False, "error": str(exc)}
+    return result, False, {"tool": name, **args, "ok": True}
 
 
 def _text_of(response: Any) -> str:

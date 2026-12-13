@@ -1,0 +1,63 @@
+"""Bendra visų Jarvio įrankių sąsaja.
+
+Kiekvienas įrankis turi aiškią schemą (strict: tik leidžiamos reikšmės) ir funkciją, kuri grąžina trumpą
+rezultatą Claude'ui. Klaidos keliamos kaip ToolError: Claude gauna jas kaip is_error ir neapsimeta,
+kad veiksmas pavyko.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any, Callable
+
+
+class ToolError(Exception):
+    """Įrankio klaida, kurią galima saugiai parodyti Claude'ui ir vartotojui."""
+
+
+@dataclass(frozen=True)
+class Tool:
+    definition: dict
+    run: Callable[[dict[str, Any]], str]
+
+    @property
+    def name(self) -> str:
+        return self.definition["name"]
+
+
+def schema(properties: dict[str, dict], required: list[str] | None = None) -> dict:
+    """Griežta JSON schema: jokių papildomų laukų."""
+    return {
+        "type": "object",
+        "properties": properties,
+        "required": list(properties) if required is None else required,
+        "additionalProperties": False,
+    }
+
+
+def tool(name: str, description: str, properties: dict[str, dict], run: Callable[[dict[str, Any]], str]) -> Tool:
+    return Tool({"name": name, "description": description, "strict": True, "input_schema": schema(properties)}, run)
+
+
+class Toolbox:
+    """Visi Claude'ui prieinami įrankiai: programos (launch_app/close_app) ir papildomi (Chrome, langai, garsas)."""
+
+    def __init__(self, launcher, extra: list[Tool] | None = None, sites: dict | None = None):
+        self.launcher = launcher
+        self.extra = {t.name: t for t in (extra or [])}
+        self.sites = sites or {}  # svetainės greitoms komandoms („atidaryk Delfi“)
+
+    def definitions(self) -> list[dict]:
+        return self.launcher.tool_definitions() + [t.definition for t in self.extra.values()]
+
+    @property
+    def names(self) -> set[str]:
+        return {d["name"] for d in self.definitions()}
+
+    def run(self, name: str, args: dict[str, Any]) -> str:
+        if name in ("launch_app", "close_app") and name in self.names:
+            return self.launcher.run(name, str(args.get("app_id", "")))
+        found = self.extra.get(name)
+        if found is None:
+            raise ToolError(f"Nežinomas įrankis: {name}")
+        return found.run(args)
