@@ -92,6 +92,7 @@ class ProBrain:
             can_use_tool=only_jarvis_tools,
             setting_sources=[],  # neįkeliami vartotojo/projekto nustatymai ar CLAUDE.md
             max_turns=MAX_TOOL_ROUNDS,
+            effort="low",  # balsu reikia greito atsakymo, ne ilgo mąstymo
             cwd=self._cwd,
             # Tuščias API raktas: priverčia naudoti plano prisijungimą, o ne API kreditus
             env={"ANTHROPIC_API_KEY": ""},
@@ -113,7 +114,7 @@ class ProBrain:
             ) from exc
 
         reply = (final or " ".join(texts)).strip()
-        return Reply(reply or "Gerai, pone.", actions)
+        return Reply(reply or "Gerai.", actions)
 
 
 class ProBrainError(RuntimeError):

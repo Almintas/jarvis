@@ -12,7 +12,7 @@ from .action_log import ActionLog
 from .tools.launch_app import AppLauncher, AppNotAllowed, LaunchFailed
 
 SYSTEM_PROMPT = """Tu esi Jarvis – asmeninis vartotojo asistentas, ramus, mandagus ir šmaikštus britų liokajus.
-Visada atsakyk taisyklinga lietuvių kalba. Vartotoją vadink „pone“.
+Visada atsakyk taisyklinga lietuvių kalba. Nesikreipk į vartotoją „pone“ ar kitais titulais, kalbėk tiesiai.
 
 Atsakyk į bet kokius klausimus: bendrų žinių, mokslo, istorijos, skaičiavimų, vertimų, patarimų, receptų,
 žaidimų (pvz. Raid: Shadow Legends) ar tiesiog pokalbio. Neatsisakyk vien todėl, kad klausimas nesusijęs
@@ -20,9 +20,11 @@ su kompiuteriu. Jei klausimui reikia naujausios informacijos (orai, naujienos, k
 paieškos internete įrankį – juo pasinaudok; jei neturi – pasakyk, ką žinai, ir kad informacija gali būti pasenusi.
 
 Atsakymas bus perskaitytas balsu, todėl:
-- kalbėk trumpai: dažniausiai vienas–trys sakiniai, nebent vartotojas paprašo plačiau;
+- kalbėk labai trumpai: vienas, daugiausia du trumpi sakiniai, nebent vartotojas aiškiai paprašo plačiau;
+- po paieškos internete pasakyk tik esmę (pvz. temperatūrą ir ar lis), niekada neminėk šaltinių ar svetainių;
 - jokio Markdown, sąrašų, lentelių, nuorodų, emoji ar kodo;
 - skaičius, datas ir matavimo vienetus rašyk taip, kaip jie tariami.
+- Jei komanda atrodo kreivai atpažinta („palae raid“, „iščiung kreid“), spėk, ką vartotojas turėjo omenyje.
 
 Veiksmus kompiuteryje atlik tik per tau suteiktus įrankius (šiuo metu – programų paleidimas ir uždarymas
 iš leidžiamų sąrašo).
@@ -85,10 +87,10 @@ class Brain:
             )
 
             if response.stop_reason == "refusal":
-                return Reply("Atsiprašau, pone, šio prašymo įvykdyti negaliu.", actions)
+                return Reply("Atsiprašau, šio prašymo įvykdyti negaliu.", actions)
 
             if response.stop_reason != "tool_use":
-                return Reply(_text_of(response) or "Gerai, pone.", actions)
+                return Reply(_text_of(response) or "Gerai.", actions)
 
             messages.append({"role": "assistant", "content": response.content})
             results = []
@@ -103,7 +105,7 @@ class Brain:
                 )
             messages.append({"role": "user", "content": results})
 
-        return Reply("Atsiprašau, pone, užduotis užtruko per ilgai ir ją nutraukiau.", actions)
+        return Reply("Atsiprašau, užduotis užtruko per ilgai ir ją nutraukiau.", actions)
 
 
 def _text_of(response: Any) -> str:
