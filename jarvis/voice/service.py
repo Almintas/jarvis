@@ -53,7 +53,7 @@ class VoiceService:
                 from .stt import WhisperSTT
 
                 vs = self._settings()
-                self._stt = WhisperSTT(vs.whisper_model, vs.whisper_device, vs.whisper_compute)
+                self._stt = WhisperSTT(vs.whisper_model, vs.whisper_device, vs.whisper_compute, beam_size=vs.whisper_beam)
             return self._stt.transcribe(audio)
 
     def synthesize(self, text: str) -> bytes:

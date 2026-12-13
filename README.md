@@ -124,7 +124,12 @@ Pirmą kartą atsisiunčiamas Whisper modelis (~1,6 GB) ir pažadinimo modelis (
 ### Jei kas nors veikia ne taip
 
 - **Nepabunda nuo „Hey Jarvis“** – `.env` sumažinkite `JARVIS_WAKE_THRESHOLD` (pvz. `0.35`). Jei pabunda be reikalo – padidinkite (`0.6`). Modelis išmokytas angliškai tarti „Hey Jarvis“; dažnai suveikia ir vien nuo „Jarvis“.
-- **Per lėtai atpažįsta** – `JARVIS_WHISPER_MODEL=medium` arba `small` (greičiau, bet prasčiau supranta lietuviškai). Su NVIDIA vaizdo plokšte `large-v3-turbo` veikia greitai.
+- **Per lėtai atpažįsta** – procesoriumi `large-v3-turbo` trumpai komandai užtrunka ~10–16 s. Su NVIDIA vaizdo plokšte – ~1 s:
+  ```powershell
+  pip install nvidia-cublas-cu12 "nvidia-cudnn-cu12>=9,<10"
+  ```
+  ir `.env` nustatykite `JARVIS_WHISPER_DEVICE=cuda` (Jarvis pats randa šias bibliotekas). Be vaizdo plokštės: `JARVIS_WHISPER_BEAM=1` (~2 kartus greičiau) arba `JARVIS_WHISPER_MODEL=medium` / `small` (greičiau, bet prasčiau supranta lietuviškai).
+- **Trumpi atsakymai** („Paleidžiu Raid, pone.“) įgarsinami iš anksto ir saugomi `cache/tts/`, todėl skamba iškart.
 - **Nutraukia nebaigus sakinio** – padidinkite `JARVIS_SILENCE_MS` (pvz. `1300`).
 - **Nėra interneto** – atpažinimas veikia, bet balso nebus: atsakymas tik parodomas HUD ekrane.
 

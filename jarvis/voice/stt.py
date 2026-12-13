@@ -4,6 +4,9 @@
 from __future__ import annotations
 
 import logging
+import os
+import sys
+from pathlib import Path
 
 import numpy as np
 
@@ -15,10 +18,28 @@ SAMPLE_RATE = 16000
 PROMPT = "Jarvis, paleisk Raid. Atidaryk programą. Kiek dabar valandų?"
 
 
+def _add_cuda_dll_dirs() -> None:
+    """Windows: NVIDIA bibliotekos iš pip paketų (nvidia-cublas-cu12, nvidia-cudnn-cu12) guli
+    site-packages/nvidia/*/bin, o ctranslate2 jų ten neieško. Pridedame tuos aplankus."""
+    if sys.platform != "win32":
+        return
+    for base in map(Path, sys.path):
+        nvidia = base / "nvidia"
+        if not nvidia.is_dir():
+            continue
+        for bin_dir in nvidia.glob("*/bin"):
+            os.add_dll_directory(str(bin_dir))
+            os.environ["PATH"] = str(bin_dir) + os.pathsep + os.environ.get("PATH", "")
+
+
 def _load_whisper(model: str, device: str, compute_type: str):
     from faster_whisper import WhisperModel
 
-    return WhisperModel(model, device=device, compute_type=compute_type)
+    if device != "cpu":
+        _add_cuda_dll_dirs()
+    # Procesoriui – visi fiziniai branduoliai (numatyta tik 4)
+    threads = max(4, (os.cpu_count() or 8) // 2)
+    return WhisperModel(model, device=device, compute_type=compute_type, cpu_threads=threads)
 
 
 class WhisperSTT:
@@ -26,8 +47,9 @@ class WhisperSTT:
     CUDA bibliotekų (pvz. cublas64_12.dll), automatiškai pereinama prie procesoriaus."""
 
     def __init__(self, model: str = "large-v3-turbo", device: str = "auto", compute_type: str = "int8",
-                 loader=_load_whisper):
+                 beam_size: int = 5, loader=_load_whisper):
         self._name, self._compute, self._loader = model, compute_type, loader
+        self.beam_size = beam_size
         self.device = device
         self._model = loader(model, device, compute_type)
         if device != "cpu":
@@ -45,7 +67,7 @@ class WhisperSTT:
         segments, _ = self._model.transcribe(
             samples,
             language="lt",
-            beam_size=5,
+            beam_size=self.beam_size,
             vad_filter=True,
             initial_prompt=PROMPT,
             condition_on_previous_text=False,
