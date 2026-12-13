@@ -46,6 +46,7 @@ Režime „Hey Jarvis“ nustatymuose matosi juosta, kiek Jarvis tikras, kad iš
 - **Be Tailscale neveikia** už namų tinklo ribų: Tailscale telefone turi būti įjungtas.
 - Kol skambinate ar kita programa naudoja mikrofoną, Jarvis negirdi.
 - Mygtukas **Kalbėti dabar**, HUD vidurio palietimas arba pranešimo mygtukas **Kalbėti** leidžia duoti komandą be pažadinimo žodžio.
+- Trumpi atsakymai (pvz. „Paleidžiu Raid.“) po pirmo karto įrašomi telefone ir pasakomi iškart, nelaukiant kompiuterio balso.
 - Pirma komanda po serverio paleidimo gali užtrukti iki kelių minučių: serveris krauna Whisper modelį.
 
 ## Kūrėjams

@@ -46,12 +46,14 @@ class JarvisService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private val background = Executors.newSingleThreadExecutor()
     private lateinit var prefs: Prefs
+    private lateinit var replyCache: ReplyCache
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
         prefs = Prefs(this)
+        replyCache = ReplyCache(this)
         createChannel()
     }
 
@@ -268,7 +270,7 @@ class JarvisService : Service() {
         JarvisStatus.update { it.copy(reply = r.reply, error = "") }
         if (prefs.speakReplies && r.reply.isNotBlank()) {
             setPhase(Phase.SPEAKING)
-            ReplyPlayer(this).playBlocking(api.speak(r.reply))
+            ReplyPlayer(this).playBlocking(replyCache.get(r.reply, api::speak))
         }
         api.setState("idle")
     }
