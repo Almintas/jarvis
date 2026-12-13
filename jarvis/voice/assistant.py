@@ -23,8 +23,8 @@ from .client import ServerError
 
 log = logging.getLogger("jarvis.voice")
 
-NOT_HEARD = "Atsiprašau, pone, neišgirdau."
-STT_FAILED = "Atsiprašau, pone, nepavyko atpažinti kalbos."
+NOT_HEARD = "Atsiprašau, neišgirdau."
+STT_FAILED = "Atsiprašau, nepavyko atpažinti kalbos."
 
 
 # Kaip Whisper užrašo „Jarvis“ lietuviškame tekste (be diakritikų, mažosiomis)
@@ -129,7 +129,7 @@ class VoiceAssistant:
             reply = self.api.command(text)
         except ServerError as exc:
             log.warning("Serverio klaida: %s", exc)
-            self.say(f"Atsiprašau, pone, nepavyko. {exc}", state="error")
+            self.say(f"Atsiprašau, nepavyko. {exc}", state="error")
             return
         if reply is None:
             log.info("Tą pačią komandą jau įvykdė kitas įrenginys, nekartoju")

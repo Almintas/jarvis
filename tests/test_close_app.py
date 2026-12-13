@@ -32,7 +32,7 @@ def test_allowlist_rejects_bad_process_names(tmp_path, bad):
 def test_router_closes_raid_without_ai(apps, log, phrase):
     rec = Recorder()
     reply = CommandRouter(rec.launcher(apps), log).handle(phrase)
-    assert reply.text == "Uždariau Raid: Shadow Legends, pone."
+    assert reply.text == "Uždariau Raid: Shadow Legends."
     assert rec.closed == [["Raid.exe"]] and rec.spawned == []
     assert reply.actions == [{"tool": "close_app", "app_id": "raid", "ok": True, "via": "router"}]
 
@@ -41,7 +41,7 @@ def test_router_says_when_app_was_not_running(apps, log):
     rec = Recorder()
     rec.running = False
     reply = CommandRouter(rec.launcher(apps), log).handle("uždaryk raid")
-    assert reply.text == "Raid: Shadow Legends ir taip neveikia, pone."
+    assert reply.text == "Raid: Shadow Legends ir taip neveikia."
 
 
 def test_router_leaves_unknown_close_to_claude(apps, log):
@@ -70,7 +70,7 @@ def test_close_tool_schema_only_lists_closable_apps(apps):
 
 def test_api_brain_can_close(apps, log):
     rec = Recorder()
-    claude = FakeClaude([resp("tool_use", tool_use("close_app", "raid")), resp("end_turn", text("Uždarytas, pone."))])
+    claude = FakeClaude([resp("tool_use", tool_use("close_app", "raid")), resp("end_turn", text("Uždarytas."))])
     reply = Brain(claude, "m", rec.launcher(apps), log).handle("baik žaidimą")
     assert reply.actions == [{"tool": "close_app", "app_id": "raid", "ok": True}]
     assert rec.closed == [["Raid.exe"]]

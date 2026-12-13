@@ -6,6 +6,7 @@ Visa kita („paleisk Raid ir ...“, klausimai) perduodama Claude.
 
 from __future__ import annotations
 
+import difflib
 import re
 import unicodedata
 
@@ -20,7 +21,10 @@ LAUNCH_VERBS = {
 CLOSE_VERBS = {
     "uzdaryk", "uzdarykite", "uzdaryti", "isjunk", "isjunkite", "isjungti",
     "baik", "baikite", "stabdyk", "sustabdyk", "close", "quit", "exit", "kill",
+    "isciunk", "isciung",  # taip Whisper kartais užrašo „išjunk“
 }
+# Kiek panašus turi būti žodis, kad atpažintume ir kreivai užrašytą („uzdarik“, „kreid“)
+FUZZY_CUTOFF = 0.75
 FILLER = {"jarvis", "jarvi", "prasau", "pone", "man", "gal", "gali", "galetum", "galite", "please"}
 
 
@@ -28,6 +32,14 @@ def normalize(text: str) -> str:
     text = unicodedata.normalize("NFKD", text.lower())
     text = "".join(c for c in text if not unicodedata.combining(c))
     return " ".join(re.sub(r"[^a-z0-9]+", " ", text).split())
+
+
+def _closest(word: str, options) -> str | None:
+    """Tikslus atitikmuo arba artimiausias (balso atpažinimas kartais iškraipo žodžius)."""
+    if word in options:
+        return word
+    match = difflib.get_close_matches(word, list(options), n=1, cutoff=FUZZY_CUTOFF)
+    return match[0] if match else None
 
 
 class CommandRouter:
@@ -44,13 +56,12 @@ class CommandRouter:
         words = [w for w in normalize(text).split() if w not in FILLER]
         if len(words) < 2:
             return None
-        if words[0] in LAUNCH_VERBS:
-            tool = "launch_app"
-        elif words[0] in CLOSE_VERBS:
-            tool = "close_app"
-        else:
+        verb = _closest(words[0], LAUNCH_VERBS | CLOSE_VERBS)
+        if verb is None:
             return None
-        app_id = self.aliases.get(" ".join(words[1:]))
+        tool = "launch_app" if verb in LAUNCH_VERBS else "close_app"
+        name = _closest(" ".join(words[1:]), self.aliases)
+        app_id = self.aliases.get(name) if name else None
         if app_id is None or (tool == "close_app" and app_id not in self.launcher.closable):
             return None  # uždaryti negalima – tegul Claude mandagiai paaiškina
         return tool, app_id
@@ -68,14 +79,14 @@ class CommandRouter:
         try:
             if tool == "launch_app":
                 app = self.launcher.launch(app_id)
-                reply = f"Paleidžiu {app.name}, pone."
+                reply = f"Paleidžiu {app.name}."
             else:
                 app, was_running = self.launcher.close(app_id)
-                reply = f"Uždariau {app.name}, pone." if was_running else f"{app.name} ir taip neveikia, pone."
+                reply = f"Uždariau {app.name}." if was_running else f"{app.name} ir taip neveikia."
         except (AppNotAllowed, LaunchFailed) as exc:
             entry = {"tool": tool, "app_id": app_id, "ok": False, "error": str(exc), "via": "router"}
             self.log.write("tool_call", request=text, **entry)
-            return Reply(f"Atsiprašau, pone, {exc}", [entry])
+            return Reply(f"Atsiprašau, {exc}", [entry])
         entry = {"tool": tool, "app_id": app_id, "ok": True, "via": "router"}
         self.log.write("tool_call", request=text, **entry)
         return Reply(reply, [entry])

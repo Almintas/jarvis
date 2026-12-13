@@ -14,7 +14,7 @@ from ..config import ROOT
 log = logging.getLogger("jarvis.voice")
 
 CACHE_DIR = ROOT / "cache" / "tts"
-CACHE_MAX_CHARS = 200  # trumpi, dažnai kartojami atsakymai („Paleidžiu Raid, pone.“)
+CACHE_MAX_CHARS = 200  # trumpi, dažnai kartojami atsakymai („Paleidžiu Raid.“)
 
 
 class EdgeTTS:

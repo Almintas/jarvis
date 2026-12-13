@@ -123,11 +123,11 @@ def test_paleisk_raid_launches_game(apps, log):
     rec = Recorder()
     claude = FakeClaude([
         resp("tool_use", tool_use("raid")),
-        resp("end_turn", text("Paleidžiu Raid, pone.")),
+        resp("end_turn", text("Paleidžiu Raid.")),
     ])
     reply = Brain(claude, "claude-opus-5-5", rec.launcher(apps), log).handle("paleisk Raid")
 
-    assert reply.text == "Paleidžiu Raid, pone."
+    assert reply.text == "Paleidžiu Raid."
     assert reply.actions == [{"tool": "launch_app", "app_id": "raid", "ok": True}]
     assert len(rec.spawned) == 1
     # tikras tool use: įrankis perduotas API, rezultatas grąžintas kaip tool_result
@@ -153,9 +153,9 @@ def test_model_cannot_launch_unlisted_app(apps, log):
 
 def test_plain_answer_without_tools(apps, log):
     rec = Recorder()
-    claude = FakeClaude([resp("end_turn", text("Laba diena, pone."))])
+    claude = FakeClaude([resp("end_turn", text("Laba diena."))])
     reply = Brain(claude, "m", rec.launcher(apps), log).handle("labas")
-    assert reply.text == "Laba diena, pone." and reply.actions == []
+    assert reply.text == "Laba diena." and reply.actions == []
 
 
 def test_tool_loop_is_capped(apps, log):
@@ -170,7 +170,7 @@ def test_tool_loop_is_capped(apps, log):
 @pytest.fixture
 def client(tmp_path, apps, log):
     rec = Recorder()
-    claude = FakeClaude([resp("tool_use", tool_use("raid")), resp("end_turn", text("Paleista, pone."))])
+    claude = FakeClaude([resp("tool_use", tool_use("raid")), resp("end_turn", text("Paleista."))])
     launcher = rec.launcher(apps)
     brain = Brain(claude, "m", launcher, log)
     c = TestClient(create_app(make_settings(tmp_path), brain=brain, log=log, launcher=launcher))

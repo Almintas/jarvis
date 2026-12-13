@@ -35,7 +35,7 @@ def test_unknown_state_rejected(client):
 
 def test_command_reply_is_shown_as_speaking(client):
     client.post("/command", json={"text": "noriu pažaisti savo žaidimą"}, headers=AUTH)
-    assert client.get("/state", headers=AUTH).json() == {"state": "speaking", "text": "Paleista, pone."}
+    assert client.get("/state", headers=AUTH).json() == {"state": "speaking", "text": "Paleista."}
 
 
 def test_hub_streams_current_state_then_changes():
