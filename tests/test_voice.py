@@ -324,3 +324,67 @@ def test_speak_returns_mp3(vclient):
 @pytest.mark.parametrize("path", ["/voice", "/speak"])
 def test_voice_endpoints_need_token(vclient, path):
     assert vclient.post(path, content=b"x").status_code == 401
+
+
+# ---------- atsparumas klaidoms ----------
+
+from jarvis.voice.assistant import STT_FAILED  # noqa: E402
+from jarvis.voice.stt import WhisperSTT  # noqa: E402
+
+
+class FakeWhisper:
+    def __init__(self, device, fail_on_gpu=True):
+        self.device, self.fail_on_gpu = device, fail_on_gpu
+
+    def transcribe(self, samples, **kw):
+        if self.device != "cpu" and self.fail_on_gpu:
+            raise RuntimeError("Library cublas64_12.dll is not found or cannot be loaded")
+        seg = type("S", (), {"text": " paleisk raid", "no_speech_prob": 0.0})
+        return iter([seg]), None
+
+
+def test_whisper_falls_back_to_cpu_when_cuda_missing():
+    loads = []
+
+    def loader(model, device, compute):
+        loads.append(device)
+        return FakeWhisper(device)
+
+    stt = WhisperSTT("m", "auto", "int8", loader=loader)
+    assert loads == ["auto", "cpu"] and stt.device == "cpu"
+    assert stt.transcribe(loud(5)[0]) == "paleisk raid"
+
+
+def test_whisper_keeps_working_gpu():
+    loads = []
+    stt = WhisperSTT("m", "auto", "int8", loader=lambda m, d, c: loads.append(d) or FakeWhisper(d, False))
+    assert loads == ["auto"] and stt.device == "auto"
+
+
+class BrokenSTT:
+    def transcribe(self, audio):
+        raise RuntimeError("bum")
+
+
+def test_stt_crash_is_spoken_and_assistant_keeps_listening():
+    a = make(stt=BrokenSTT())
+    assert a.turn() is None
+    assert a.tts.said == [STT_FAILED]
+    assert a.api.states[-1][0] == "idle"
+
+
+def test_run_survives_errors(monkeypatch):
+    a = make()
+    calls = {"n": 0}
+
+    def step():
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("bum")
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(a, "step", step)
+    monkeypatch.setattr("jarvis.voice.assistant.time.sleep", lambda s: None)
+    with pytest.raises(KeyboardInterrupt):
+        a.run()
+    assert calls["n"] == 2
