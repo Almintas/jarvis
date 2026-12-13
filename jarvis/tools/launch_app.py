@@ -23,6 +23,7 @@ class App:
     description: str
     command: tuple[str, ...] = ()
     uri: str | None = None
+    aliases: tuple[str, ...] = ()
 
 
 class AppNotAllowed(Exception):
@@ -49,6 +50,7 @@ def load_allowlist(path: Path) -> dict[str, App]:
             description=entry.get("description", ""),
             command=command,
             uri=uri,
+            aliases=tuple(entry.get("aliases") or ()),
         )
     return apps
 

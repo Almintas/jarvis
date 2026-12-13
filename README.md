@@ -4,6 +4,13 @@ Asmeninis balso asistentas, kurio „smegenys“ yra Claude. Veikia Windows neš
 
 Šiuo metu atlikti **1 ir 2 etapai**: FastAPI serveris su slaptažodžiu ir veiksmų žurnalu, bei pirmas įrankis `launch_app`, kuriuo Claude (per tikrą tool use) paleidžia programas iš leidžiamų programų sąrašo, pvz., Raid: Shadow Legends.
 
+## Kaip Jarvis supranta komandas
+
+1. **Žinomos komandos be AI.** „paleisk Raid“, „Jarvis, įjunk raidą“, „atidaryk Raid“ atpažįstamos pagal žodžius (`jarvis/router.py`) ir vykdomos iškart: nemokamai, be interneto. Atpažįstama tik forma „veiksmažodis + programa“, žodžiai imami iš `aliases` lauko `config/apps.json`.
+2. **Visa kita – Claude.** Kaip jungtis, nustato `JARVIS_BRAIN` `.env` faile:
+   - `pro` (numatyta) – per jūsų Claude Pro/Max planą su [Claude Agent SDK](https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan). API kreditų nereikia, naudojami plano limitai. Reikia įdiegto Claude Code ir prisijungimo (`claude` → `/login`). Claude Code įrankiai (Bash, failai) išjungti: Claude mato tik `launch_app`.
+   - `api` – per Anthropic API su `ANTHROPIC_API_KEY` (mokama pagal sunaudojimą).
+
 ## Struktūra
 
 ```
@@ -30,7 +37,8 @@ tests/                 Testai (pytest)
    pip install -r requirements.txt
    ```
 3. Nukopijuokite `.env.example` į `.env` ir užpildykite:
-   - `ANTHROPIC_API_KEY` – raktas iš [console.anthropic.com](https://console.anthropic.com).
+   - `JARVIS_BRAIN=pro` – tada įsitikinkite, kad Claude Code prisijungęs (`claude`, `/login`).
+     Arba `JARVIS_BRAIN=api` ir `ANTHROPIC_API_KEY` – raktas iš [console.anthropic.com](https://console.anthropic.com).
    - `JARVIS_TOKEN` – sugeneruokite: `python -c "import secrets; print(secrets.token_urlsafe(32))"`
 4. Paleiskite serverį:
    ```powershell
@@ -76,11 +84,12 @@ Visos užklausos privalo turėti antraštę `Authorization: Bearer <JARVIS_TOKEN
 - **Pasiekiamas tik iš šio kompiuterio** (`JARVIS_HOST=127.0.0.1`). Telefono prijungimui (4 etapas) bus naudojamas Tailscale adresas, o ne `0.0.0.0`.
 - **Leidžiamų programų sąrašas.** Claude negali perduoti kelio ar komandos: įrankio schema leidžia tik programų ID iš `config/apps.json` (`enum` + `strict`), o serveris dar kartą patikrina. Programos paleidžiamos be komandinės eilutės (`shell=False`).
 - **Tikras Claude tool use**, ne tekstinės žymės.
+- **Pro režime** Claude Code paleidžiamas be jokių savo įrankių (`tools=[]`), be vartotojo/projekto nustatymų, tuščiame aplanke, o kiekvienas įrankio kvietimas dar patikrinamas (`can_use_tool`): leidžiamas tik `launch_app`.
 - **Raktai tik `.env` faile**, kuris įrašytas į `.gitignore`.
 - **Žurnalas**: kiekviena komanda, įrankio iškvietimas, atsakymas ir nepavykęs prisijungimas rašomas į `logs/actions.jsonl`.
 - Įrankių ciklas apribotas iki 5 kartų vienai komandai.
 
-Modelis: `claude-opus-5-5` (keičiamas per `JARVIS_MODEL`). Jei Claude atsisako atsakyti, API automatiškai pabando atsarginį modelį (`fallbacks: "default"`).
+Modelis: `claude-opus-5-5` (keičiamas per `JARVIS_MODEL`). API režime, jei Claude atsisako atsakyti, API automatiškai pabando atsarginį modelį (`fallbacks: "default"`).
 
 ## Testai
 

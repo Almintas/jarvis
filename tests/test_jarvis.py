@@ -64,7 +64,7 @@ def log(tmp_path):
 
 
 def make_settings(tmp_path) -> Settings:
-    return Settings(TOKEN, "claude-opus-5-5", "127.0.0.1", 8765, ROOT / "config" / "apps.json", tmp_path / "a.jsonl")
+    return Settings(TOKEN, "api", "claude-opus-5-5", "127.0.0.1", 8765, ROOT / "config" / "apps.json", tmp_path / "a.jsonl")
 
 
 # ---------- leidžiamų programų sąrašas ----------
@@ -165,8 +165,9 @@ def test_tool_loop_is_capped(apps, log):
 def client(tmp_path, apps, log):
     rec = Recorder()
     claude = FakeClaude([resp("tool_use", tool_use("raid")), resp("end_turn", text("Paleista, pone."))])
-    brain = Brain(claude, "m", rec.launcher(apps), log)
-    c = TestClient(create_app(make_settings(tmp_path), brain=brain, log=log))
+    launcher = rec.launcher(apps)
+    brain = Brain(claude, "m", launcher, log)
+    c = TestClient(create_app(make_settings(tmp_path), brain=brain, log=log, launcher=launcher))
     c.rec = rec
     return c
 
@@ -179,8 +180,8 @@ def test_every_request_needs_token(client, headers, method, path):
     assert client.rec.spawned == []
 
 
-def test_command_with_token(client, log):
-    r = client.post("/command", json={"text": "paleisk Raid"}, headers={"Authorization": f"Bearer {TOKEN}"})
+def test_command_with_token_goes_to_claude(client, log):
+    r = client.post("/command", json={"text": "noriu pažaisti savo žaidimą"}, headers={"Authorization": f"Bearer {TOKEN}"})
     assert r.status_code == 200
     assert r.json()["actions"][0]["app_id"] == "raid"
     assert len(client.rec.spawned) == 1
@@ -215,7 +216,7 @@ def test_claude_error_is_explained_and_logged(tmp_path, apps, log):
             )
 
     c = TestClient(create_app(make_settings(tmp_path), brain=Broken(), log=log))
-    r = c.post("/command", json={"text": "paleisk Raid"}, headers={"Authorization": f"Bearer {TOKEN}"})
+    r = c.post("/command", json={"text": "kaip sekasi?"}, headers={"Authorization": f"Bearer {TOKEN}"})
     assert r.status_code == 502
     assert "kreditų" in r.json()["detail"]
     entry = log.tail()[-1]

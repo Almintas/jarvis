@@ -1,5 +1,5 @@
 {
-  "_comment": "Leidžiamų programų sąrašas. Jarvis gali paleisti TIK šias programas. Kiekviena programa turi 'command' (programa + argumentai) arba 'uri' (pvz., steam://). Aplinkos kintamieji kaip %LOCALAPPDATA% išplečiami automatiškai.",
+  "_comment": "Leidžiamų programų sąrašas. Jarvis gali paleisti TIK šias programas. Kiekviena programa turi 'command' (programa + argumentai) arba 'uri' (pvz., steam://). Aplinkos kintamieji kaip %LOCALAPPDATA% išplečiami automatiškai. 'aliases' – žodžiai, pagal kuriuos komanda „paleisk ...“ atpažįstama be AI (rašykite be lietuviškų raidžių).",
   "apps": {
     "raid": {
       "name": "Raid: Shadow Legends",
@@ -9,6 +9,14 @@
         "--args",
         "-gameid=101",
         "-tray-start"
+      ],
+      "aliases": [
+        "raid",
+        "raida",
+        "raidas",
+        "reid",
+        "reida",
+        "raid shadow legends"
       ]
     }
   },
@@ -16,7 +24,15 @@
     "raid_steam": {
       "name": "Raid: Shadow Legends",
       "description": "Jei Raid įdiegtas per Steam, pakeiskite 'raid' įrašą šiuo",
-      "uri": "steam://rungameid/2333480"
+      "uri": "steam://rungameid/2333480",
+      "aliases": [
+        "raid",
+        "raida",
+        "raidas",
+        "reid",
+        "reida",
+        "raid shadow legends"
+      ]
     }
   }
 }

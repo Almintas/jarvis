@@ -19,6 +19,7 @@ class ConfigError(RuntimeError):
 @dataclass(frozen=True)
 class Settings:
     token: str
+    brain: str
     model: str
     host: str
     port: int
@@ -41,8 +42,15 @@ def load_settings(env_file: Path | None = None) -> Settings:
             'Sugeneruokite: python -c "import secrets; print(secrets.token_urlsafe(32))"'
         )
 
+    brain = os.environ.get("JARVIS_BRAIN", "pro").strip().lower()
+    if brain not in ("pro", "api"):
+        raise ConfigError("JARVIS_BRAIN turi būti 'pro' (Claude planas) arba 'api' (API kreditai).")
+    if brain == "api" and not os.environ.get("ANTHROPIC_API_KEY"):
+        raise ConfigError("JARVIS_BRAIN=api, bet .env faile nėra ANTHROPIC_API_KEY.")
+
     return Settings(
         token=token,
+        brain=brain,
         model=os.environ.get("JARVIS_MODEL", "claude-opus-5-5"),
         host=os.environ.get("JARVIS_HOST", "127.0.0.1"),
         port=int(os.environ.get("JARVIS_PORT", "8765")),

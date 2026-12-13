@@ -11,7 +11,9 @@ from pydantic import BaseModel, Field
 
 from .action_log import ActionLog
 from .brain import Brain
+from .brain_pro import ProBrain, ProBrainError
 from .config import Settings, load_settings
+from .router import CommandRouter
 from .tools.launch_app import AppLauncher, load_allowlist
 
 
@@ -24,11 +26,20 @@ class CommandOut(BaseModel):
     actions: list[dict]
 
 
-def create_app(settings: Settings, brain: Brain | None = None, log: ActionLog | None = None) -> FastAPI:
+def create_app(
+    settings: Settings,
+    brain=None,
+    log: ActionLog | None = None,
+    launcher: AppLauncher | None = None,
+) -> FastAPI:
     log = log or ActionLog(settings.log_file)
+    launcher = launcher or AppLauncher(load_allowlist(settings.apps_file))
+    router = CommandRouter(launcher, log)
     if brain is None:
-        launcher = AppLauncher(load_allowlist(settings.apps_file))
-        brain = Brain(anthropic.Anthropic(), settings.model, launcher, log)
+        if settings.brain == "api":
+            brain = Brain(anthropic.Anthropic(), settings.model, launcher, log)
+        else:
+            brain = ProBrain(launcher, log, settings.model)
 
     # Jokių /docs ar /openapi.json: serveris neatskleidžia savo struktūros be slaptažodžio
     app = FastAPI(title="Jarvis", docs_url=None, redoc_url=None, openapi_url=None)
@@ -53,8 +64,15 @@ def create_app(settings: Settings, brain: Brain | None = None, log: ActionLog | 
     @app.post("/command", response_model=CommandOut)
     def command(body: CommandIn, b: Brain = Depends(get_brain)) -> CommandOut:
         log.write("command", text=body.text)
+        reply = router.handle(body.text)
+        if reply is not None:
+            log.write("reply", text=body.text, reply=reply.text, via="router")
+            return CommandOut(reply=reply.text, actions=reply.actions)
         try:
             reply = b.handle(body.text)
+        except ProBrainError as exc:
+            log.write("claude_error", text=body.text, error="ProBrainError", message=str(exc))
+            raise HTTPException(status.HTTP_502_BAD_GATEWAY, f"Claude (Pro planas) klaida: {exc}") from exc
         except anthropic.APIError as exc:
             message = getattr(exc, "message", str(exc))
             log.write("claude_error", text=body.text, error=type(exc).__name__, message=message)
