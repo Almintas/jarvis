@@ -7,6 +7,7 @@ todėl testai ir serveris veikia ir be jų.
 from __future__ import annotations
 
 import queue
+from collections import deque
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -76,6 +77,56 @@ class Endpointer:
         if not self.frames:
             return np.zeros(0, dtype=np.int16)
         return np.concatenate(self.frames)
+
+
+class Segmenter:
+    """Nuolat klausosi ir išskiria atskiras frazes (kalba iki tylos) – pažadinimui žodžiu „Jarvis“."""
+
+    def __init__(self, silence_ms: int = 700, max_s: float = 12.0, min_speech_ms: int = 240,
+                 ratio: float = 3.0, min_level: float = 300.0, preroll_frames: int = 4):
+        self.silence_ms = silence_ms
+        self.max_frames = int(max_s * 1000 / FRAME_MS)
+        self.min_speech_frames = max(1, min_speech_ms // FRAME_MS)
+        self.ratio = ratio
+        self.min_level = min_level
+        self.noise = 100.0
+        self._preroll: deque[np.ndarray] = deque(maxlen=preroll_frames)
+        self.reset()
+
+    @property
+    def threshold(self) -> float:
+        return max(self.min_level, self.noise * self.ratio)
+
+    def reset(self) -> None:
+        self._frames: list[np.ndarray] = []
+        self._speech = 0
+        self._quiet_ms = 0
+
+    @property
+    def active(self) -> bool:
+        return bool(self._frames)
+
+    def feed(self, frame: np.ndarray) -> np.ndarray | None:
+        """Grąžina visą frazę, kai ji baigiasi; kitaip None."""
+        loud = rms(frame) >= self.threshold
+        if not self._frames:
+            if not loud:
+                self.noise = 0.95 * self.noise + 0.05 * rms(frame)
+                self._preroll.append(frame)
+                return None
+            self._frames = list(self._preroll)  # kad nenukirstų pirmo skiemens
+            self._preroll.clear()
+        self._frames.append(frame)
+        if loud:
+            self._speech += 1
+            self._quiet_ms = 0
+        else:
+            self._quiet_ms += FRAME_MS
+        if self._quiet_ms >= self.silence_ms or len(self._frames) >= self.max_frames:
+            audio, speech = np.concatenate(self._frames), self._speech
+            self.reset()
+            return audio if speech >= self.min_speech_frames else None
+        return None
 
 
 def _device(value: str | None):

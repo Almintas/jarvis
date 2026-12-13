@@ -433,3 +433,108 @@ def test_whisper_beam_size_is_configurable():
     stt = WhisperSTT("m", "cpu", "int8", beam_size=1, loader=lambda m, d, c: W(d))
     stt.transcribe(loud(2)[0])
     assert seen["beam_size"] == 1
+
+
+# ---------- pažadinimas vien žodžiu „Jarvis“ ----------
+
+from jarvis.voice.assistant import split_wake  # noqa: E402
+from jarvis.voice.audio import Segmenter  # noqa: E402
+
+
+@pytest.mark.parametrize("text,command", [
+    ("Jarvis, paleisk Raid.", "paleisk Raid."),
+    ("Džarvis uždaryk Raid", "uždaryk Raid"),
+    ("Hey Jarvis, kiek valandų?", "kiek valandų?"),
+    ("Labas, Jarvis.", ""),
+    ("Jarvis.", ""),
+    ("jarvisai, koks oras?", "koks oras?"),
+])
+def test_split_wake_finds_name_and_command(text, command):
+    assert split_wake(text) == command
+
+
+@pytest.mark.parametrize("text", [
+    "Paleisk Raid", "Vakar žiūrėjau filmą apie Jarvis", "Mano draugas Jarvis", "", "Pokalbis su asistentu",
+])
+def test_split_wake_ignores_other_speech(text):
+    assert split_wake(text) is None
+
+
+def test_segmenter_returns_phrase_after_silence_with_preroll():
+    seg = Segmenter(silence_ms=400, preroll_frames=2)
+    outs = [seg.feed(f) for f in quiet(5) + loud(6) + quiet(5)]
+    phrases = [o for o in outs if o is not None]
+    assert len(phrases) == 1
+    assert phrases[0].size == (2 + 6 + 5) * FRAME
+    assert [i for i, o in enumerate(outs) if o is not None] == [5 + 6 + 5 - 1]
+
+
+def test_segmenter_drops_clicks():
+    seg = Segmenter(silence_ms=400, min_speech_ms=240)
+    assert all(seg.feed(f) is None for f in loud(1) + quiet(10))
+
+
+class SeqSTT:
+    def __init__(self, *texts):
+        self.texts = list(texts)
+
+    def transcribe(self, audio):
+        return self.texts.pop(0) if self.texts else ""
+
+
+def run_name(a, frames_n=60):
+    hits = 0
+    for _ in range(frames_n):
+        hits += a.step_name()
+    return hits
+
+
+def test_name_mode_runs_command_said_in_one_go():
+    a = make(frames=loud(5) + quiet(30), stt=SeqSTT("Jarvis, paleisk Raid."))
+    assert run_name(a, 20) == 1
+    assert a.api.commands == ["paleisk Raid."]
+    assert [s[0] for s in a.api.states] == ["thinking", "speaking", "idle"]
+    assert a.speaker.played == [(48000, 24000)]  # be signalo, iškart atsakymas
+
+
+def test_name_mode_only_name_waits_for_command():
+    a = make(frames=loud(5) + quiet(12) + loud(5) + quiet(30), stt=SeqSTT("Jarvis.", "kiek valandų"))
+    assert run_name(a, 20) == 1
+    assert a.api.commands == ["kiek valandų"]
+    assert [s[0] for s in a.api.states] == ["listening", "thinking", "speaking", "idle"]
+
+
+def test_name_mode_ignores_other_talk_without_touching_hud():
+    a = make(frames=loud(5) + quiet(30), stt=SeqSTT("Vakar buvo šalta."))
+    assert run_name(a, 30) == 0
+    assert a.api.commands == [] and a.api.states == []
+
+
+def test_wake_mode_setting(monkeypatch, tmp_path):
+    monkeypatch.setenv("JARVIS_WAKE", "name")
+    assert load_voice_settings(tmp_path / "nera.env").wake_mode == "name"
+    monkeypatch.setenv("JARVIS_WAKE", "kazkas")
+    with pytest.raises(ConfigError):
+        load_voice_settings(tmp_path / "nera.env")
+
+
+def test_on_gpu_reads_real_device():
+    class M(FakeWhisper):
+        pass
+
+    def loader(model, device, compute):
+        m = M(device, fail_on_gpu=False)
+        m.model = type("C", (), {"device": "cpu"})()  # „auto“ be vaizdo plokštės
+        return m
+
+    assert WhisperSTT("m", "auto", "int8", loader=loader).on_gpu is False
+    assert WhisperSTT("m", "cpu", "int8", loader=loader).on_gpu is False
+
+
+def test_duplicate_command_from_phone_is_not_spoken_twice():
+    api = JarvisAPI(settings(), transport=httpx.MockTransport(
+        lambda r: httpx.Response(200, json={"reply": "Paleidžiu Raid, pone.", "actions": [], "duplicate": True})))
+    assert api.command("paleisk raid") is None
+    a = make(api=FakeAPI(reply=None), stt=SeqSTT("Jarvis, paleisk Raid."))
+    run_name(a, 20)
+    assert a.tts.said == [] and a.api.states[-1][0] == "idle"

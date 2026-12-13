@@ -21,7 +21,9 @@ class JarvisAPI:
             transport=transport,
         )
 
-    def command(self, text: str) -> str:
+    def command(self, text: str) -> str | None:
+        """Atsakymo tekstas, arba None, jei tą pačią komandą ką tik įvykdė kitas įrenginys (telefonas)
+        ir jis jau atsakė – tada laptopas nekartoja."""
         try:
             r = self._http.post("/command", json={"text": text})
         except httpx.HTTPError as exc:
@@ -34,7 +36,10 @@ class JarvisAPI:
             except ValueError:
                 detail = r.text
             raise ServerError(str(detail))
-        return r.json()["reply"]
+        data = r.json()
+        if data.get("duplicate"):
+            return None
+        return data["reply"]
 
     def state(self, state: str, text: str = "", duration_ms: int | None = None) -> None:
         """HUD būsena. Klaidos nutylimos: balsas turi veikti ir be atidaryto ekrano."""

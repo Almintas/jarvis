@@ -102,11 +102,13 @@ Viskas nemokama, be paskyrų ir API raktų:
 
 | Dalis | Kas naudojama | Kur veikia |
 |---|---|---|
-| Pažadinimas | [openWakeWord](https://github.com/dscripka/openWakeWord) modelis „Hey Jarvis“ | jūsų kompiuteryje, be interneto |
+| Pažadinimas | Su vaizdo plokšte: vien žodis **„Jarvis“** (Whisper nuolat atpažįsta frazes). Be jos: [openWakeWord](https://github.com/dscripka/openWakeWord) modelis „Hey Jarvis“ | jūsų kompiuteryje, be interneto |
 | Kalbos atpažinimas | [Whisper](https://github.com/SYSTRAN/faster-whisper) `large-v3-turbo`, lietuvių kalba | jūsų kompiuteryje, be interneto |
 | Atsakymo balsas | Microsoft Edge balsas `lt-LT-LeonasNeural` per [edge-tts](https://github.com/rany2/edge-tts), šiek tiek lėtesnis ir žemesnis | reikia interneto |
 
-Kaip vyksta pokalbis: sakote **„Hey Jarvis“** → pasigirsta trumpas signalas, HUD rodo *Klausausi* → sakote komandą, pvz. „paleisk Raid“ → *Galvoju* (Whisper atpažįsta, serveris vykdo arba klausia Claude) → *Kalbu* (Jarvis atsako balsu) → *Pasiruošęs*.
+Su vaizdo plokšte (`JARVIS_WAKE=auto` arba `name`) tiesiog sakykite **„Jarvis, paleisk Raid“** vienu ypu: Jarvis reaguoja tik į frazes, kurios prasideda jo vardu (galima ir „Hey Jarvis, …“, „Labas, Jarvis“). Pasakius vien „Jarvis“, pasigirsta signalas ir jis laukia komandos. Kita kalba kambaryje ignoruojama ir niekur nesiunčiama.
+
+Be vaizdo plokštės (`JARVIS_WAKE=hey`): sakote **„Hey Jarvis“** → pasigirsta trumpas signalas, HUD rodo *Klausausi* → sakote komandą, pvz. „paleisk Raid“ → *Galvoju* (Whisper atpažįsta, serveris vykdo arba klausia Claude) → *Kalbu* (Jarvis atsako balsu) → *Pasiruošęs*.
 
 ### Paleidimas
 
