@@ -199,3 +199,24 @@ def test_short_token_rejected(tmp_path, monkeypatch):
     monkeypatch.setenv("JARVIS_TOKEN", "short")
     with pytest.raises(ConfigError):
         load_settings(tmp_path / "nera.env")
+
+
+def test_claude_error_is_explained_and_logged(tmp_path, apps, log):
+    import anthropic
+    import httpx
+
+    class Broken:
+        def handle(self, text):
+            req = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
+            raise anthropic.BadRequestError(
+                "Your credit balance is too low to access the Anthropic API.",
+                response=httpx.Response(400, request=req),
+                body=None,
+            )
+
+    c = TestClient(create_app(make_settings(tmp_path), brain=Broken(), log=log))
+    r = c.post("/command", json={"text": "paleisk Raid"}, headers={"Authorization": f"Bearer {TOKEN}"})
+    assert r.status_code == 502
+    assert "kreditų" in r.json()["detail"]
+    entry = log.tail()[-1]
+    assert entry["event"] == "claude_error" and "credit balance" in entry["message"]

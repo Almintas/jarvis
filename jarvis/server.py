@@ -56,8 +56,9 @@ def create_app(settings: Settings, brain: Brain | None = None, log: ActionLog | 
         try:
             reply = b.handle(body.text)
         except anthropic.APIError as exc:
-            log.write("claude_error", text=body.text, error=type(exc).__name__)
-            raise HTTPException(status.HTTP_502_BAD_GATEWAY, "Nepavyko susisiekti su Claude") from exc
+            message = getattr(exc, "message", str(exc))
+            log.write("claude_error", text=body.text, error=type(exc).__name__, message=message)
+            raise HTTPException(status.HTTP_502_BAD_GATEWAY, _explain(exc, message)) from exc
         log.write("reply", text=body.text, reply=reply.text)
         return CommandOut(reply=reply.text, actions=reply.actions)
 
@@ -66,6 +67,18 @@ def create_app(settings: Settings, brain: Brain | None = None, log: ActionLog | 
         return log.tail(min(max(n, 1), 500))
 
     return app
+
+
+def _explain(exc: anthropic.APIError, message: str) -> str:
+    if "credit balance" in message.lower():
+        return "Anthropic paskyroje trūksta kreditų (console.anthropic.com → Billing)"
+    if isinstance(exc, anthropic.AuthenticationError):
+        return "Neteisingas ANTHROPIC_API_KEY .env faile"
+    if isinstance(exc, anthropic.RateLimitError):
+        return "Per daug užklausų Claude API, pabandykite po minutės"
+    if isinstance(exc, anthropic.APIConnectionError):
+        return "Nepavyko prisijungti prie Claude API (interneto ryšys?)"
+    return f"Claude API klaida: {message}"
 
 
 def main() -> None:
