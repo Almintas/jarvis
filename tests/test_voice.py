@@ -529,3 +529,12 @@ def test_on_gpu_reads_real_device():
 
     assert WhisperSTT("m", "auto", "int8", loader=loader).on_gpu is False
     assert WhisperSTT("m", "cpu", "int8", loader=loader).on_gpu is False
+
+
+def test_duplicate_command_from_phone_is_not_spoken_twice():
+    api = JarvisAPI(settings(), transport=httpx.MockTransport(
+        lambda r: httpx.Response(200, json={"reply": "Paleidžiu Raid, pone.", "actions": [], "duplicate": True})))
+    assert api.command("paleisk raid") is None
+    a = make(api=FakeAPI(reply=None), stt=SeqSTT("Jarvis, paleisk Raid."))
+    run_name(a, 20)
+    assert a.tts.said == [] and a.api.states[-1][0] == "idle"

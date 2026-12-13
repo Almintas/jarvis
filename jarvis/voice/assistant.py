@@ -131,6 +131,9 @@ class VoiceAssistant:
             log.warning("Serverio klaida: %s", exc)
             self.say(f"Atsiprašau, pone, nepavyko. {exc}", state="error")
             return
+        if reply is None:
+            log.info("Tą pačią komandą jau įvykdė kitas įrenginys, nekartoju")
+            return
         self.say(reply)
 
     def _finish(self) -> None:
