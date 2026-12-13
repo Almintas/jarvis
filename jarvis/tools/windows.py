@@ -33,6 +33,7 @@ APP_OWNERS = {
     "rider64.exe", "clion64.exe", "devenv.exe", "studio64.exe", "android studio.exe",
 }
 MAX_CLOSE_WINDOWS = 5
+_RUNS_ONE_COMMAND = re.compile(r"(^|\s)/c(\s|$)", re.I)
 
 
 @dataclass(frozen=True)
@@ -184,11 +185,13 @@ class WindowManager:
             pname = parent.name.lower() if parent else ""
             kids = tree.children.get(p.pid, [])
             own_console = any(c.name.lower() in CONSOLE_HOSTS for c in kids)
+            # Tikras terminalas: Windows Terminal kortelė, langas iš Explorer arba naujas langas iš kito terminalo.
+            # Procesai be gyvo tėvo (pvz. paslėpti AMD paleidėjai) ir „cmd /c programa“ – ne terminalai.
             top_level = (
                 pname in TERMINAL_APPS
                 or pname == "explorer.exe"
-                or (own_console and (parent is None or pname in SHELLS))
-            )
+                or (own_console and pname in SHELLS)
+            ) and not _RUNS_ONE_COMMAND.search(p.cmdline)
             if not top_level or any(a.name.lower() in APP_OWNERS for a in tree.ancestors(p.pid)):
                 continue
             if p.pid in protected:

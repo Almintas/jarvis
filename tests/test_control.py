@@ -213,6 +213,12 @@ def laptop_processes():
         Proc(6000, 9172, "powershell.exe", "powershell.exe"),
         Proc(6001, 6000, "conhost.exe", ""),
         Proc(7000, 4, "cmd.exe", "cmd /c mysqld", mine=False),
+        # Paslėptas AMD paleidėjas: tėvas jau baigėsi, turi conhost, bet tai ne terminalas
+        Proc(17800, 11111, "cmd.exe", 'cmd /C "C:\\Program Files\\AMD\\CNext\\CNext\\AMDRSServ.exe"'),
+        Proc(17801, 17800, "conhost.exe", ""),
+        Proc(17802, 17800, "AMDRSServ.exe", ""),
+        # cmd /c paleistas iš Explorer (pvz. .bat su programa) – irgi ne terminalas
+        Proc(18000, 1000, "cmd.exe", "cmd.exe /c start.bat"),
         Proc(7001, 7000, "conhost.exe", "", mine=False),
     ]
 
@@ -235,7 +241,7 @@ def test_close_terminals_with_confirmation_closes_busy_but_never_jarvis():
     wm, killed = manager()
     assert wm.close_terminals(include_busy=True) == "Uždariau 2 terminalus."
     assert sorted(killed) == [5000, 25992]
-    assert not {46308, 39348, 6000, 7000} & set(killed)
+    assert not {46308, 39348, 6000, 7000, 17800, 18000} & set(killed)
 
 
 def test_no_terminals_to_close():
