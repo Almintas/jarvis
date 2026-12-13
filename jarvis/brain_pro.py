@@ -64,7 +64,8 @@ class ProBrain:
             return {"content": [{"type": "text", "text": f"{app.name} paleistas."}]}
 
         async def only_jarvis_tools(name: str, _input: dict, _ctx: Any):
-            # Antras saugiklis: net jei kas nors įjungtų kitą įrankį, jis bus atmestas
+            # Antras saugiklis: kiekvienas įrankio kvietimas tikrinamas čia (allowed_tools
+            # sąmoningai nenaudojamas, kad šis patikrinimas nebūtų praleistas)
             if name == TOOL_NAME:
                 return PermissionResultAllow()
             return PermissionResultDeny(message="Šis įrankis Jarviui neleidžiamas.")
@@ -78,7 +79,6 @@ class ProBrain:
             tools=[],  # jokių Claude Code įrankių (Bash, Read, Write, ...)
             mcp_servers={"jarvis": create_sdk_mcp_server("jarvis", tools=[launch_app])},
             strict_mcp_config=True,
-            allowed_tools=[TOOL_NAME],
             can_use_tool=only_jarvis_tools,
             setting_sources=[],  # neįkeliami vartotojo/projekto nustatymai ar CLAUDE.md
             max_turns=MAX_TOOL_ROUNDS,

@@ -104,7 +104,7 @@ def test_pro_brain_is_locked_down(apps, log, fake_sdk):
     ProBrain(Recorder().launcher(apps), log).handle("labas")
     o = fake_sdk["options"]
     assert o.tools == []  # jokių Bash/Read/Write
-    assert o.allowed_tools == ["mcp__jarvis__launch_app"]
+    assert o.allowed_tools == []  # kad kiekvienas kvietimas eitų per can_use_tool
     assert o.setting_sources == []
     assert o.strict_mcp_config is True
     assert o.env["ANTHROPIC_API_KEY"] == ""  # naudojamas planas, ne API kreditai

@@ -77,7 +77,7 @@ def create_app(
             message = getattr(exc, "message", str(exc))
             log.write("claude_error", text=body.text, error=type(exc).__name__, message=message)
             raise HTTPException(status.HTTP_502_BAD_GATEWAY, _explain(exc, message)) from exc
-        log.write("reply", text=body.text, reply=reply.text)
+        log.write("reply", text=body.text, reply=reply.text, via=settings.brain)
         return CommandOut(reply=reply.text, actions=reply.actions)
 
     @app.get("/log")
