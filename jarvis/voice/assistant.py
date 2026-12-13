@@ -1,4 +1,9 @@
-"""Balso ciklas: „Hey Jarvis“ → klausausi → galvoju → kalbu → pasiruošęs.
+"""Balso ciklas: „Jarvis“ (arba „Hey Jarvis“) → klausausi → galvoju → kalbu → pasiruošęs.
+
+Du pažadinimo būdai:
+- „name“: Whisper nuolat atpažįsta frazes (per vaizdo plokštę ~1 s) ir reaguoja, kai frazė prasideda
+  žodžiu „Jarvis“. Galima iškart sakyti „Jarvis, paleisk Raid“.
+- „hey“: openWakeWord modelis „Hey Jarvis“, tada signalas ir komanda (tinka procesoriui).
 
 Visos dalys (mikrofonas, pažadinimas, atpažinimas, balsas, serveris) perduodamos iš išorės,
 todėl ciklą galima testuoti be garso plokštės ir be modelių.
@@ -7,11 +12,13 @@ todėl ciklą galima testuoti be garso plokštės ir be modelių.
 from __future__ import annotations
 
 import logging
+import re
 import time
+import unicodedata
 
 import numpy as np
 
-from .audio import Endpointer, chime
+from .audio import Endpointer, Segmenter, chime
 from .client import ServerError
 
 log = logging.getLogger("jarvis.voice")
@@ -20,9 +27,38 @@ NOT_HEARD = "Atsiprašau, pone, neišgirdau."
 STT_FAILED = "Atsiprašau, pone, nepavyko atpažinti kalbos."
 
 
+# Kaip Whisper užrašo „Jarvis“ lietuviškame tekste (be diakritikų, mažosiomis)
+WAKE_NAMES = {"jarvis", "jarvi", "jarvisai", "jarvisas", "jarvy", "dzarvis", "dzarvi", "dzervis", "zarvis",
+              "jervis", "jarviz", "dzarvisai", "charvis"}
+GREETINGS = {"hey", "hei", "ei", "ej", "labas", "sveikas", "ok", "okay", "nu", "a"}
+
+
+def _plain(word: str) -> str:
+    word = unicodedata.normalize("NFKD", word.lower())
+    return "".join(c for c in word if c.isalnum() and not unicodedata.combining(c))
+
+
+def split_wake(text: str) -> str | None:
+    """Jei frazė prasideda „Jarvis“ (galima su „hey“, „labas“ prieš), grąžina likusią komandą
+    (gali būti tuščia). Kitaip None."""
+    words = text.split()
+    for i, word in enumerate(words[:3]):
+        plain = _plain(word)
+        if plain in WAKE_NAMES:
+            if all(_plain(w) in GREETINGS for w in words[:i]):
+                rest = " ".join(words[i + 1:])
+                return re.sub(r"^[\s,.!?;:–-]+", "", rest).strip()
+            return None
+    return None
+
+
+def has_words(text: str) -> bool:
+    return any(c.isalnum() for c in text)
+
+
 class VoiceAssistant:
     def __init__(self, api, mic, wake, stt, tts, speaker, endpointer: Endpointer | None = None,
-                 decode=None):
+                 decode=None, segmenter: Segmenter | None = None):
         self.api = api
         self.mic = mic
         self.wake = wake
@@ -32,13 +68,16 @@ class VoiceAssistant:
         self.endpointer = endpointer or Endpointer()
         # MP3 -> (int16 mėginiai, dažnis). Atskirai nuo grojimo, kad HUD žinotų tikrą trukmę.
         self.decode = decode or _decode_mp3
+        self.segmenter = segmenter or Segmenter(silence_ms=self.endpointer.silence_ms,
+                                                max_s=self.endpointer.max_s)
 
     # ---- pažadinimas ----
-    def run(self) -> None:
+    def run(self, mode: str = "hey") -> None:
+        step = self.step_name if mode == "name" else self.step
         self.api.state("idle")
         while True:
             try:
-                self.step()
+                step()
             except KeyboardInterrupt:
                 raise
             except Exception:  # viena klaida neturi išjungti Jarvis – vėl laukiame „Hey Jarvis“
@@ -54,6 +93,52 @@ class VoiceAssistant:
         log.info("Išgirdau „Hey Jarvis“")
         self.turn()
         return True
+
+    def step_name(self) -> bool:
+        """Režimas „name“: apdoroja vieną kadrą; kai baigiasi frazė, tikrina, ar ji prasideda „Jarvis“."""
+        audio = self.segmenter.feed(self.mic.read())
+        if audio is None:
+            return False
+        started = time.monotonic()
+        try:
+            text = self.stt.transcribe(audio)
+        except Exception:
+            log.exception("Nepavyko atpažinti frazės")
+            return False
+        command = split_wake(text) if text else None
+        if command is None:
+            if text:
+                log.debug("Ne man (%.1f s): %s", time.monotonic() - started, text)
+            return False
+        log.info("Išgirdau per %.1f s: %s", time.monotonic() - started, text)
+        if has_words(command):
+            self.handle_text(command)  # „Jarvis, paleisk Raid“ – iškart vykdome
+        else:
+            self.turn()  # tik „Jarvis“ – signalas ir laukiame komandos
+        return True
+
+    def handle_text(self, text: str) -> None:
+        try:
+            self.api.state("thinking")
+            self.ask(text)
+        finally:
+            self._finish()
+
+    def ask(self, text: str) -> None:
+        try:
+            reply = self.api.command(text)
+        except ServerError as exc:
+            log.warning("Serverio klaida: %s", exc)
+            self.say(f"Atsiprašau, pone, nepavyko. {exc}", state="error")
+            return
+        self.say(reply)
+
+    def _finish(self) -> None:
+        self.mic.drain()
+        self.wake.reset()
+        self.endpointer.reset()
+        self.segmenter.reset()
+        self.api.state("idle")
 
     # ---- vienas pokalbis ----
     def turn(self) -> str | None:
@@ -77,19 +162,10 @@ class VoiceAssistant:
             if not text:
                 self.say(NOT_HEARD)
                 return None
-            try:
-                reply = self.api.command(text)
-            except ServerError as exc:
-                log.warning("Serverio klaida: %s", exc)
-                self.say(f"Atsiprašau, pone, nepavyko. {exc}", state="error")
-                return text
-            self.say(reply)
+            self.ask(text)
             return text
         finally:
-            self.mic.drain()
-            self.wake.reset()
-            self.endpointer.reset()
-            self.api.state("idle")
+            self._finish()
 
     def record(self) -> np.ndarray | None:
         ep = self.endpointer

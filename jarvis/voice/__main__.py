@@ -1,4 +1,4 @@
-"""python -m jarvis.voice            – laukia „Hey Jarvis“ ir klausosi komandos
+"""python -m jarvis.voice            – laukia „Jarvis“ (ar „Hey Jarvis“) ir klausosi komandos
 python -m jarvis.voice --ptt      – vietoj pažadinimo žodžio spauskite Enter (patogu išbandyti)
 python -m jarvis.voice --say "…"  – tik ištaria tekstą (išbandyti balsą)
 python -m jarvis.voice --devices  – parodo mikrofonus ir garsiakalbius
@@ -65,8 +65,12 @@ def main(argv: list[str] | None = None) -> int:
     log.info("Kraunamas Whisper modelis „%s“ (pirmą kartą atsisiunčiamas, gali užtrukti)…", vs.whisper_model)
     stt = WhisperSTT(vs.whisper_model, vs.whisper_device, vs.whisper_compute, beam_size=vs.whisper_beam)
 
+    # „name“ – Whisper nuolat klausosi žodžio „Jarvis“; tam reikia greito atpažinimo (vaizdo plokštės).
+    mode = vs.wake_mode
+    if mode == "auto":
+        mode = "name" if stt.on_gpu else "hey"
     wake = None
-    if not args.ptt:
+    if not args.ptt and mode == "hey":
         from .wake import WakeWord
 
         wake = WakeWord(vs.wake_model, vs.wake_threshold)
@@ -81,8 +85,11 @@ def main(argv: list[str] | None = None) -> int:
                     input("Spauskite Enter ir sakykite komandą (Ctrl+C – išeiti)…")
                     assistant.turn()
             else:
-                log.info("Pasiruošęs. Sakykite „Hey Jarvis“, tada komandą (Ctrl+C – išeiti).")
-                assistant.run()
+                if mode == "name":
+                    log.info("Pasiruošęs. Sakykite „Jarvis, …“, pvz. „Jarvis, paleisk Raid“ (Ctrl+C – išeiti).")
+                else:
+                    log.info("Pasiruošęs. Sakykite „Hey Jarvis“, tada komandą (Ctrl+C – išeiti).")
+                assistant.run(mode)
         except (KeyboardInterrupt, EOFError):
             print()
         finally:

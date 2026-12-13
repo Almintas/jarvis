@@ -15,7 +15,8 @@ log = logging.getLogger("jarvis.voice")
 SAMPLE_RATE = 16000
 
 # Užuomina Whisper'iui: kokie žodžiai tikėtini. Padeda teisingai užrašyti „Jarvis“ ir „Raid“.
-PROMPT = "Jarvis, paleisk Raid. Atidaryk programą. Kiek dabar valandų?"
+# Neutralus sakinys: Whisper kartais „pakartoja“ užuominą triukšme, todėl joje neturi būti komandų.
+PROMPT = "Pokalbis su asistentu Jarvis."
 
 
 def _add_cuda_dll_dirs() -> None:
@@ -57,6 +58,14 @@ class WhisperSTT:
                 self._run(np.zeros(SAMPLE_RATE // 2, dtype=np.float32))  # bandomasis atpažinimas
             except Exception as exc:  # CUDA bibliotekos paaiškėja tik pirmo atpažinimo metu
                 self._fallback_to_cpu(exc)
+
+    @property
+    def on_gpu(self) -> bool:
+        """Ar modelis iš tikrųjų veikia vaizdo plokštėje (su „auto“ ctranslate2 renkasi pats)."""
+        if self.device == "cpu":
+            return False
+        actual = getattr(getattr(self._model, "model", None), "device", None)
+        return actual == "cuda" if isinstance(actual, str) else self.device == "cuda"
 
     def _fallback_to_cpu(self, exc: Exception) -> None:
         log.warning("Whisper per vaizdo plokštę neveikia (%s). Naudoju procesorių.", exc)

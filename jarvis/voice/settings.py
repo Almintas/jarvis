@@ -19,6 +19,7 @@ class VoiceSettings:
     tts_voice: str
     tts_rate: str
     tts_pitch: str
+    wake_mode: str
     wake_model: str
     wake_threshold: float
     silence_ms: int
@@ -50,6 +51,10 @@ def load_voice_settings(env_file=None) -> VoiceSettings:
     if silence_ms < 200:
         raise ConfigError("JARVIS_SILENCE_MS turi būti bent 200.")
 
+    wake_mode = os.environ.get("JARVIS_WAKE", "auto").strip().lower()
+    if wake_mode not in ("auto", "name", "hey"):
+        raise ConfigError("JARVIS_WAKE turi būti auto, name (žodis „Jarvis“) arba hey („Hey Jarvis“).")
+
     return VoiceSettings(
         whisper_model=os.environ.get("JARVIS_WHISPER_MODEL", "large-v3-turbo").strip(),
         whisper_device=os.environ.get("JARVIS_WHISPER_DEVICE", "auto").strip(),
@@ -58,6 +63,7 @@ def load_voice_settings(env_file=None) -> VoiceSettings:
         tts_voice=os.environ.get("JARVIS_TTS_VOICE", "lt-LT-LeonasNeural").strip(),
         tts_rate=os.environ.get("JARVIS_TTS_RATE", "-5%").strip(),
         tts_pitch=os.environ.get("JARVIS_TTS_PITCH", "-4Hz").strip(),
+        wake_mode=wake_mode,
         wake_model=os.environ.get("JARVIS_WAKE_MODEL", "hey_jarvis").strip(),
         wake_threshold=threshold,
         silence_ms=silence_ms,
