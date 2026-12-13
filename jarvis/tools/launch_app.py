@@ -1,7 +1,8 @@
-"""Įrankis launch_app: paleidžia TIK programas iš leidžiamų programų sąrašo (config/apps.json).
+"""Įrankiai launch_app ir close_app: paleidžia ir uždaro TIK programas iš leidžiamų programų sąrašo
+(config/apps.json).
 
-Claude niekada neperduoda kelio ar komandos: jis tik pasirenka programos ID iš sąrašo,
-o tikra komanda imama iš konfigūracijos failo.
+Claude niekada neperduoda kelio, komandos ar proceso pavadinimo: jis tik pasirenka programos ID iš sąrašo,
+o tikra komanda ir uždaromi procesai imami iš konfigūracijos failo.
 """
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -24,6 +26,7 @@ class App:
     command: tuple[str, ...] = ()
     uri: str | None = None
     aliases: tuple[str, ...] = ()
+    processes: tuple[str, ...] = ()  # procesai, kuriuos close_app uždaro (pvz. Raid.exe)
 
 
 class AppNotAllowed(Exception):
@@ -32,6 +35,14 @@ class AppNotAllowed(Exception):
 
 class LaunchFailed(Exception):
     pass
+
+
+class CloseFailed(LaunchFailed):
+    pass
+
+
+# Tik paprastas .exe pavadinimas: jokių kelių, kabučių ar komandų
+_PROCESS_NAME = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_ .\-]*\.exe$")
 
 
 def load_allowlist(path: Path) -> dict[str, App]:
@@ -44,6 +55,10 @@ def load_allowlist(path: Path) -> dict[str, App]:
             raise ValueError(f"Programa '{app_id}': nurodykite arba 'command', arba 'uri' (ne abu).")
         if uri and ":" not in uri:
             raise ValueError(f"Programa '{app_id}': netinkamas 'uri'.")
+        processes = tuple(entry.get("processes") or ())
+        for name in processes:
+            if not _PROCESS_NAME.match(name):
+                raise ValueError(f"Programa '{app_id}': netinkamas proceso pavadinimas '{name}' (pvz. Raid.exe).")
         apps[app_id] = App(
             app_id=app_id,
             name=entry.get("name", app_id),
@@ -51,6 +66,7 @@ def load_allowlist(path: Path) -> dict[str, App]:
             command=command,
             uri=uri,
             aliases=tuple(entry.get("aliases") or ()),
+            processes=processes,
         )
     return apps
 
@@ -81,16 +97,109 @@ def _default_spawn(argv: list[str]) -> None:
     subprocess.Popen(argv, shell=False, **kwargs)
 
 
+def _run_quiet(argv: list[str]) -> subprocess.CompletedProcess:
+    kwargs: dict = {"capture_output": True, "text": True, "timeout": 15}
+    if sys.platform == "win32":
+        kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
+    return subprocess.run(argv, shell=False, **kwargs)
+
+
+def _is_running(name: str) -> bool:
+    if sys.platform == "win32":
+        out = _run_quiet(["tasklist", "/FI", f"IMAGENAME eq {name}", "/NH", "/FO", "CSV"]).stdout
+        return f'"{name.lower()}"' in out.lower()
+    return _run_quiet(["pgrep", "-xi", name]).returncode == 0
+
+
+def _default_close(names: list[str]) -> bool:
+    """Uždaro procesus pagal pavadinimą. Pirmiausia gražiai (kaip paspaudus X), po kelių sekundžių –
+    priverstinai. Grąžina True, jei bent vienas veikė."""
+    running = [n for n in names if _is_running(n)]
+    if not running:
+        return False
+    win = sys.platform == "win32"
+    for name in running:
+        _run_quiet(["taskkill", "/IM", name, "/T"] if win else ["pkill", "-xi", name])
+    for _ in range(10):
+        if not any(_is_running(n) for n in running):
+            return True
+        time.sleep(0.5)
+    for name in running:
+        _run_quiet(["taskkill", "/IM", name, "/T", "/F"] if win else ["pkill", "-9", "-xi", name])
+    return True
+
+
 class AppLauncher:
     def __init__(
         self,
         apps: dict[str, App],
         spawn: Callable[[list[str]], None] = _default_spawn,
         open_uri: Callable[[str], None] = _default_open_uri,
+        close: Callable[[list[str]], bool] = _default_close,
     ):
         self.apps = apps
         self._spawn = spawn
         self._open_uri = open_uri
+        self._close = close
+
+    @property
+    def closable(self) -> dict[str, App]:
+        return {k: a for k, a in self.apps.items() if a.processes}
+
+    def close_tool_definition(self) -> dict | None:
+        apps = self.closable
+        if not apps:
+            return None
+        listing = "\n".join(f"- {a.app_id}: {a.name}" for a in apps.values())
+        return {
+            "name": "close_app",
+            "description": (
+                "Uždaro veikiančią programą ar žaidimą vartotojo kompiuteryje. "
+                "Galima uždaryti TIK šias programas:\n" + listing + "\n"
+                "Naudok, kai vartotojas prašo uždaryti, išjungti ar baigti vieną iš šių programų. "
+                "Kitų programų uždaryti negali – tada įrankio nekviesk ir taip ir pasakyk."
+            ),
+            "strict": True,
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "app_id": {
+                        "type": "string",
+                        "enum": sorted(apps),
+                        "description": "Programos ID iš sąrašo.",
+                    }
+                },
+                "required": ["app_id"],
+                "additionalProperties": False,
+            },
+        }
+
+    def tool_definitions(self) -> list[dict]:
+        tools = [self.tool_definition()]
+        close = self.close_tool_definition()
+        if close:
+            tools.append(close)
+        return tools
+
+    def close(self, app_id: str) -> tuple[App, bool]:
+        """Grąžina (programa, ar ji veikė)."""
+        app = self.closable.get(app_id)
+        if app is None:
+            raise AppNotAllowed(f"Programos '{app_id}' uždaryti neleidžiama.")
+        try:
+            was_running = self._close(list(app.processes))
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise CloseFailed(f"Nepavyko uždaryti {app.name}: {exc}") from exc
+        return app, was_running
+
+    def run(self, tool: str, app_id: str) -> str:
+        """Vykdo launch_app arba close_app ir grąžina trumpą rezultatą Claude'ui."""
+        if tool == "launch_app":
+            return f"{self.launch(app_id).name} paleistas."
+        if tool == "close_app":
+            app, was_running = self.close(app_id)
+            return f"{app.name} uždarytas." if was_running else f"{app.name} ir taip neveikė."
+        raise AppNotAllowed(f"Nežinomas įrankis: {tool}")
 
     def tool_definition(self) -> dict:
         listing = "\n".join(f"- {a.app_id}: {a.name}. {a.description}".rstrip() for a in self.apps.values())

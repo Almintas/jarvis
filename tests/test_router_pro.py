@@ -103,14 +103,17 @@ def test_pro_brain_is_locked_down(apps, log, fake_sdk):
     fake_sdk["make_query"](None, result="Laba diena, pone.")
     ProBrain(Recorder().launcher(apps), log).handle("labas")
     o = fake_sdk["options"]
-    assert o.tools == []  # jokių Bash/Read/Write
+    assert o.tools == ["WebSearch"]  # tik paieška; jokių Bash/Read/Write
     assert o.allowed_tools == []  # kad kiekvienas kvietimas eitų per can_use_tool
     assert o.setting_sources == []
     assert o.strict_mcp_config is True
     assert o.env["ANTHROPIC_API_KEY"] == ""  # naudojamas planas, ne API kreditai
-    deny = asyncio.run(o.can_use_tool("Bash", {"command": "del *"}, None))
-    allow = asyncio.run(o.can_use_tool("mcp__jarvis__launch_app", {"app_id": "raid"}, None))
-    assert deny.behavior == "deny" and allow.behavior == "allow"
+    for name in ("Bash", "Write", "WebFetch", "Read"):
+        assert asyncio.run(o.can_use_tool(name, {}, None)).behavior == "deny"
+    assert set(fake_sdk["tools"]) == {"launch_app", "close_app"}
+    for name in ("mcp__jarvis__launch_app", "mcp__jarvis__close_app", "WebSearch"):
+        assert asyncio.run(o.can_use_tool(name, {}, None)).behavior == "allow"
+    assert "bet kokius klausimus" in o.system_prompt and "Dabar: " in o.system_prompt
 
 
 def test_pro_brain_error_becomes_502(tmp_path, apps, log, fake_sdk):
@@ -122,3 +125,24 @@ def test_pro_brain_error_becomes_502(tmp_path, apps, log, fake_sdk):
     c = TestClient(create_app(make_settings(tmp_path), brain=ProBrain(launcher, log), log=log, launcher=launcher))
     r = c.post("/command", json={"text": "labas"}, headers={"Authorization": f"Bearer {TOKEN}"})
     assert r.status_code == 502 and "/login" in r.json()["detail"]
+
+
+def test_system_prompt_has_local_date_and_time():
+    from datetime import datetime
+
+    from jarvis.brain import system_prompt
+
+    text = system_prompt(datetime(2026, 12, 13, 20, 30))
+    assert "Dabar: 2026-12-13, sekmadienis, 20:30" in text
+    assert "jokio Markdown" in text
+
+
+def test_pro_brain_closes_via_tool(apps, log, fake_sdk):
+    fake_sdk["make_query"](None, result="Uždariau, pone.")
+    rec = Recorder()
+    ProBrain(rec.launcher(apps), log).handle("baik žaidimą")
+    import asyncio as aio
+
+    out = aio.run(fake_sdk["tools"]["close_app"].handler({"app_id": "raid"}))
+    assert out["content"][0]["text"] == "Raid: Shadow Legends uždarytas."
+    assert rec.closed == [["Raid.exe"]]

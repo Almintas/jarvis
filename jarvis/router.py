@@ -1,4 +1,4 @@
-"""Žinomos komandos be AI: „paleisk Raid“ atpažįstama pagal žodžius ir vykdoma iškart.
+"""Žinomos komandos be AI: „paleisk Raid“ ir „uždaryk Raid“ atpažįstamos pagal žodžius ir vykdomos iškart.
 
 Atpažįstama tik tiksli forma „<veiksmažodis> <programa>“ (pvz., „Jarvis, paleisk Raid“).
 Visa kita („paleisk Raid ir ...“, klausimai) perduodama Claude.
@@ -16,6 +16,10 @@ from .tools.launch_app import AppLauncher, AppNotAllowed, LaunchFailed
 LAUNCH_VERBS = {
     "paleisk", "paleiskite", "paleisti", "atidaryk", "atidarykite", "atidaryti",
     "ijunk", "ijunkite", "ijungti", "startuok", "launch", "open", "start",
+}
+CLOSE_VERBS = {
+    "uzdaryk", "uzdarykite", "uzdaryti", "isjunk", "isjunkite", "isjungti",
+    "baik", "baikite", "stabdyk", "sustabdyk", "close", "quit", "exit", "kill",
 }
 FILLER = {"jarvis", "jarvi", "prasau", "pone", "man", "gal", "gali", "galetum", "galite", "please"}
 
@@ -35,22 +39,43 @@ class CommandRouter:
             for alias in (app.app_id, *app.aliases):
                 self.aliases[normalize(alias)] = app.app_id
 
-    def match(self, text: str) -> str | None:
+    def match_action(self, text: str) -> tuple[str, str] | None:
+        """Grąžina (įrankis, programos ID) arba None, jei tai ne žinoma komanda."""
         words = [w for w in normalize(text).split() if w not in FILLER]
-        if len(words) < 2 or words[0] not in LAUNCH_VERBS:
+        if len(words) < 2:
             return None
-        return self.aliases.get(" ".join(words[1:]))
+        if words[0] in LAUNCH_VERBS:
+            tool = "launch_app"
+        elif words[0] in CLOSE_VERBS:
+            tool = "close_app"
+        else:
+            return None
+        app_id = self.aliases.get(" ".join(words[1:]))
+        if app_id is None or (tool == "close_app" and app_id not in self.launcher.closable):
+            return None  # uždaryti negalima – tegul Claude mandagiai paaiškina
+        return tool, app_id
+
+    def match(self, text: str) -> str | None:
+        """Programos ID, jei tai „paleisk <programa>“."""
+        found = self.match_action(text)
+        return found[1] if found and found[0] == "launch_app" else None
 
     def handle(self, text: str) -> Reply | None:
-        app_id = self.match(text)
-        if app_id is None:
+        found = self.match_action(text)
+        if found is None:
             return None
+        tool, app_id = found
         try:
-            app = self.launcher.launch(app_id)
+            if tool == "launch_app":
+                app = self.launcher.launch(app_id)
+                reply = f"Paleidžiu {app.name}, pone."
+            else:
+                app, was_running = self.launcher.close(app_id)
+                reply = f"Uždariau {app.name}, pone." if was_running else f"{app.name} ir taip neveikia, pone."
         except (AppNotAllowed, LaunchFailed) as exc:
-            entry = {"tool": "launch_app", "app_id": app_id, "ok": False, "error": str(exc), "via": "router"}
+            entry = {"tool": tool, "app_id": app_id, "ok": False, "error": str(exc), "via": "router"}
             self.log.write("tool_call", request=text, **entry)
             return Reply(f"Atsiprašau, pone, {exc}", [entry])
-        entry = {"tool": "launch_app", "app_id": app_id, "ok": True, "via": "router"}
+        entry = {"tool": tool, "app_id": app_id, "ok": True, "via": "router"}
         self.log.write("tool_call", request=text, **entry)
-        return Reply(f"Paleidžiu {app.name}, pone.", [entry])
+        return Reply(reply, [entry])
