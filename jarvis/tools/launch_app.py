@@ -27,6 +27,7 @@ class App:
     uri: str | None = None
     aliases: tuple[str, ...] = ()
     processes: tuple[str, ...] = ()  # procesai, kuriuos close_app uždaro (pvz. Raid.exe)
+    force_close: bool = False  # uždaryti iškart priverstinai, be gražaus prašymo
 
 
 class AppNotAllowed(Exception):
@@ -67,6 +68,7 @@ def load_allowlist(path: Path) -> dict[str, App]:
             uri=uri,
             aliases=tuple(entry.get("aliases") or ()),
             processes=processes,
+            force_close=bool(entry.get("force_close", False)),
         )
     return apps
 
@@ -104,28 +106,31 @@ def _run_quiet(argv: list[str]) -> subprocess.CompletedProcess:
     return subprocess.run(argv, shell=False, **kwargs)
 
 
-def _is_running(name: str) -> bool:
+GRACEFUL_WAIT_S = 1.5
+
+
+def _kill(name: str, force: bool) -> bool:
+    """Grąžina True, jei procesas rastas (taskkill grąžina 128, kai tokio proceso nėra)."""
     if sys.platform == "win32":
-        out = _run_quiet(["tasklist", "/FI", f"IMAGENAME eq {name}", "/NH", "/FO", "CSV"]).stdout
-        return f'"{name.lower()}"' in out.lower()
-    return _run_quiet(["pgrep", "-xi", name]).returncode == 0
+        argv = ["taskkill", "/IM", name, "/T"] + (["/F"] if force else [])
+        return _run_quiet(argv).returncode != 128
+    argv = ["pkill"] + (["-9"] if force else []) + ["-xi", name]
+    return _run_quiet(argv).returncode == 0
 
 
-def _default_close(names: list[str]) -> bool:
-    """Uždaro procesus pagal pavadinimą. Pirmiausia gražiai (kaip paspaudus X), po kelių sekundžių –
-    priverstinai. Grąžina True, jei bent vienas veikė."""
-    running = [n for n in names if _is_running(n)]
-    if not running:
+def _default_close(names: list[str], force: bool = False) -> bool:
+    """Uždaro procesus pagal pavadinimą. Grąžina True, jei bent vienas veikė.
+
+    force=False: pirmiausia gražiai (kaip paspaudus X), po 1,5 s – priverstinai tiems, kurie dar veikia.
+    force=True: iškart priverstinai (žaidimai, pvz. Raid, į gražų prašymą neatsako)."""
+    if force:
+        return any([_kill(n, force=True) for n in names])
+    found = [n for n in names if _kill(n, force=False)]
+    if not found:
         return False
-    win = sys.platform == "win32"
-    for name in running:
-        _run_quiet(["taskkill", "/IM", name, "/T"] if win else ["pkill", "-xi", name])
-    for _ in range(10):
-        if not any(_is_running(n) for n in running):
-            return True
-        time.sleep(0.5)
-    for name in running:
-        _run_quiet(["taskkill", "/IM", name, "/T", "/F"] if win else ["pkill", "-9", "-xi", name])
+    time.sleep(GRACEFUL_WAIT_S)
+    for name in found:
+        _kill(name, force=True)  # jei jau užsidarė – tiesiog „nerasta“
     return True
 
 
@@ -135,7 +140,7 @@ class AppLauncher:
         apps: dict[str, App],
         spawn: Callable[[list[str]], None] = _default_spawn,
         open_uri: Callable[[str], None] = _default_open_uri,
-        close: Callable[[list[str]], bool] = _default_close,
+        close: Callable[..., bool] = _default_close,
     ):
         self.apps = apps
         self._spawn = spawn
@@ -187,7 +192,7 @@ class AppLauncher:
         if app is None:
             raise AppNotAllowed(f"Programos '{app_id}' uždaryti neleidžiama.")
         try:
-            was_running = self._close(list(app.processes))
+            was_running = self._close(list(app.processes), force=app.force_close)
         except (OSError, subprocess.SubprocessError) as exc:
             raise CloseFailed(f"Nepavyko uždaryti {app.name}: {exc}") from exc
         return app, was_running

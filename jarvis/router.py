@@ -17,6 +17,7 @@ from .tools.launch_app import AppLauncher, AppNotAllowed, LaunchFailed
 LAUNCH_VERBS = {
     "paleisk", "paleiskite", "paleisti", "atidaryk", "atidarykite", "atidaryti",
     "ijunk", "ijunkite", "ijungti", "startuok", "launch", "open", "start",
+    "faliesku", "faleisk", "paliesk",  # taip Whisper kartais užrašo „paleisk“
 }
 CLOSE_VERBS = {
     "uzdaryk", "uzdarykite", "uzdaryti", "isjunk", "isjunkite", "isjungti",
@@ -25,7 +26,7 @@ CLOSE_VERBS = {
 }
 # Kiek panašus turi būti žodis, kad atpažintume ir kreivai užrašytą („uzdarik“, „kreid“)
 FUZZY_CUTOFF = 0.75
-FILLER = {"jarvis", "jarvi", "prasau", "pone", "man", "gal", "gali", "galetum", "galite", "please"}
+FILLER = {"jarvis", "jarvi", "prasau", "pone", "man", "gal", "gali", "galetum", "galite", "please", "jau", "dabar", "greitai", "tuoj", "tuojau", "nu"}
 
 
 def normalize(text: str) -> str:
