@@ -1,0 +1,19 @@
+# Slaptažodžiai ir raktai – niekada nekelti į GitHub
+.env
+.env.*
+!.env.example
+
+# Vietinis programų sąrašas (gali turėti asmeninių kelių)
+config/apps.local.json
+
+# Žurnalai
+logs/
+*.log
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+*.egg-info/

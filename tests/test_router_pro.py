@@ -1,0 +1,124 @@
+from __future__ import annotations
+
+import asyncio
+
+import pytest
+from fastapi.testclient import TestClient
+
+from jarvis.brain_pro import ProBrain, ProBrainError
+from jarvis.router import CommandRouter, normalize
+from jarvis.server import create_app
+
+from .test_jarvis import TOKEN, FakeClaude, Recorder, make_settings
+
+
+# ---------- žinomos komandos be AI ----------
+
+@pytest.mark.parametrize("text", [
+    "paleisk Raid", "Paleisk Raidą", "Jarvis, paleisk raid!", "atidaryk Raid", "įjunk raidą, pone",
+    "paleisk raid shadow legends", "Jarvis prašau paleisk Raid",
+])
+def test_router_matches_raid(apps, log, text):
+    assert CommandRouter(Recorder().launcher(apps), log).match(text) == "raid"
+
+
+@pytest.mark.parametrize("text", [
+    "paleisk notepad", "paleisk Raid ir parašyk draugui", "kas yra Raid?", "raid", "paleisk", "",
+])
+def test_router_leaves_rest_to_claude(apps, log, text):
+    assert CommandRouter(Recorder().launcher(apps), log).match(text) is None
+
+
+def test_normalize_strips_lithuanian_letters():
+    assert normalize("Įjunk RAIDĄ!") == "ijunk raida"
+
+
+def test_server_runs_known_command_without_claude(tmp_path, apps, log):
+    rec = Recorder()
+    launcher = rec.launcher(apps)
+    claude = FakeClaude([])  # bet koks kvietimas į Claude sukeltų klaidą
+    from jarvis.brain import Brain
+
+    c = TestClient(create_app(make_settings(tmp_path), brain=Brain(claude, "m", launcher, log), log=log, launcher=launcher))
+    r = c.post("/command", json={"text": "Jarvis, paleisk Raid"}, headers={"Authorization": f"Bearer {TOKEN}"})
+    assert r.status_code == 200
+    assert r.json() == {
+        "reply": "Paleidžiu Raid: Shadow Legends, pone.",
+        "actions": [{"tool": "launch_app", "app_id": "raid", "ok": True, "via": "router"}],
+    }
+    assert len(rec.spawned) == 1 and claude.calls == []
+
+
+# ---------- Claude per Pro planą (Agent SDK) ----------
+
+@pytest.fixture
+def fake_sdk(monkeypatch):
+    """Pakeičia claude_agent_sdk.query: iškviečia launch_app įrankį ir grąžina rezultatą."""
+    import claude_agent_sdk as sdk
+
+    captured = {}
+    real_server = sdk.create_sdk_mcp_server
+
+    def capture_server(name, version="1.0.0", tools=None):
+        captured["tools"] = {t.name: t for t in tools}
+        return real_server(name, version, tools)
+
+    def make_query(app_id, result="Paleidžiu Raid, pone.", is_error=False):
+        async def fake_query(prompt, options):
+            captured["options"] = options
+            async for _ in prompt:
+                pass
+            if app_id:
+                captured["tool_result"] = await captured["tools"]["launch_app"].handler({"app_id": app_id})
+            yield sdk.ResultMessage(
+                subtype="success", duration_ms=1, duration_api_ms=1, is_error=is_error,
+                num_turns=1, session_id="s", result=result,
+            )
+        monkeypatch.setattr(sdk, "query", fake_query)
+
+    monkeypatch.setattr(sdk, "create_sdk_mcp_server", capture_server)
+    captured["make_query"] = make_query
+    return captured
+
+
+def test_pro_brain_launches_via_tool(apps, log, fake_sdk):
+    fake_sdk["make_query"]("raid")
+    rec = Recorder()
+    reply = ProBrain(rec.launcher(apps), log).handle("noriu pažaisti Raid")
+    assert reply.text == "Paleidžiu Raid, pone."
+    assert reply.actions == [{"tool": "launch_app", "app_id": "raid", "ok": True, "via": "pro"}]
+    assert len(rec.spawned) == 1
+
+
+def test_pro_brain_refuses_unlisted_app(apps, log, fake_sdk):
+    fake_sdk["make_query"]("cmd")
+    rec = Recorder()
+    reply = ProBrain(rec.launcher(apps), log).handle("paleisk cmd")
+    assert rec.spawned == []
+    assert fake_sdk["tool_result"]["is_error"] is True
+    assert reply.actions[0]["ok"] is False
+
+
+def test_pro_brain_is_locked_down(apps, log, fake_sdk):
+    fake_sdk["make_query"](None, result="Laba diena, pone.")
+    ProBrain(Recorder().launcher(apps), log).handle("labas")
+    o = fake_sdk["options"]
+    assert o.tools == []  # jokių Bash/Read/Write
+    assert o.allowed_tools == []  # kad kiekvienas kvietimas eitų per can_use_tool
+    assert o.setting_sources == []
+    assert o.strict_mcp_config is True
+    assert o.env["ANTHROPIC_API_KEY"] == ""  # naudojamas planas, ne API kreditai
+    deny = asyncio.run(o.can_use_tool("Bash", {"command": "del *"}, None))
+    allow = asyncio.run(o.can_use_tool("mcp__jarvis__launch_app", {"app_id": "raid"}, None))
+    assert deny.behavior == "deny" and allow.behavior == "allow"
+
+
+def test_pro_brain_error_becomes_502(tmp_path, apps, log, fake_sdk):
+    fake_sdk["make_query"](None, result="Not logged in · Please run /login", is_error=True)
+    rec = Recorder()
+    launcher = rec.launcher(apps)
+    with pytest.raises(ProBrainError):
+        ProBrain(launcher, log).handle("labas")
+    c = TestClient(create_app(make_settings(tmp_path), brain=ProBrain(launcher, log), log=log, launcher=launcher))
+    r = c.post("/command", json={"text": "labas"}, headers={"Authorization": f"Bearer {TOKEN}"})
+    assert r.status_code == 502 and "/login" in r.json()["detail"]
