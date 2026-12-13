@@ -2,7 +2,7 @@
 
 Asmeninis balso asistentas, kurio „smegenys“ yra Claude. Veikia Windows nešiojamajame kompiuteryje, vėliau bus valdomas ir iš Samsung S25 telefono.
 
-Šiuo metu atlikti **1 ir 2 etapai**: FastAPI serveris su slaptažodžiu ir veiksmų žurnalu, bei pirmas įrankis `launch_app`, kuriuo Claude (per tikrą tool use) paleidžia programas iš leidžiamų programų sąrašo, pvz., Raid: Shadow Legends.
+Šiuo metu atlikti **1–3 etapai**: FastAPI serveris su slaptažodžiu ir veiksmų žurnalu, įrankis `launch_app`, kuriuo Claude (per tikrą tool use) paleidžia programas iš leidžiamų programų sąrašo, pvz., Raid: Shadow Legends, ir **balsas**: sakote „Hey Jarvis“, komandą lietuviškai, o Jarvis atsako balsu.
 
 ## Kaip Jarvis supranta komandas
 
@@ -23,6 +23,7 @@ jarvis/
   action_log.py        Veiksmų žurnalas (logs/actions.jsonl)
   config.py            Nustatymai iš .env
   cli.py               Tekstinis klientas testavimui
+  voice/               Balso klientas: pažadinimas, atpažinimas, balsas
 config/apps.json       Leidžiamų programų sąrašas
 tests/                 Testai (pytest)
 ```
@@ -59,7 +60,7 @@ Jarvis turi animuotą švytintį apskritimą, kuris rodo, ką asistentas daro:
 | Būsena | Spalva | Kas vyksta |
 |---|---|---|
 | Pasiruošęs | mėlyna | Lėtai sukasi žiedai, ramiai pulsuoja branduolys |
-| Klausausi | žalsvai mėlyna | Spinduliai reaguoja į balsą (bus su balso etapu) |
+| Klausausi | žalsvai mėlyna | Jarvis įrašo jūsų komandą |
 | Galvoju | gintarinė | Žiedai sukasi greičiau, bėga „radaro“ šviesa |
 | Kalbu | šviesiai mėlyna | Spinduliai juda pagal kalbą, apačioje rodomas atsakymas |
 
@@ -93,6 +94,42 @@ Jei Raid įdiegtas per **Steam**, `raid` įrašą pakeiskite šiuo (jis yra fail
 
 Naujas programas pridėkite tuo pačiu būdu: `command` (programa ir argumentai) arba `uri`. Pakeitus failą, serverį reikia perkrauti.
 
+## Balsas
+
+Viskas nemokama, be paskyrų ir API raktų:
+
+| Dalis | Kas naudojama | Kur veikia |
+|---|---|---|
+| Pažadinimas | [openWakeWord](https://github.com/dscripka/openWakeWord) modelis „Hey Jarvis“ | jūsų kompiuteryje, be interneto |
+| Kalbos atpažinimas | [Whisper](https://github.com/SYSTRAN/faster-whisper) `large-v3-turbo`, lietuvių kalba | jūsų kompiuteryje, be interneto |
+| Atsakymo balsas | Microsoft Edge balsas `lt-LT-LeonasNeural` per [edge-tts](https://github.com/rany2/edge-tts), šiek tiek lėtesnis ir žemesnis | reikia interneto |
+
+Kaip vyksta pokalbis: sakote **„Hey Jarvis“** → pasigirsta trumpas signalas, HUD rodo *Klausausi* → sakote komandą, pvz. „paleisk Raid“ → *Galvoju* (Whisper atpažįsta, serveris vykdo arba klausia Claude) → *Kalbu* (Jarvis atsako balsu) → *Pasiruošęs*.
+
+### Paleidimas
+
+```powershell
+.venv\Scripts\activate
+pip install -r requirements-voice.txt
+python -m jarvis.voice --say "Laba diena, pone. Visos sistemos veikia."   # išbandyti balsą
+python -m jarvis.server        # pirmame lange (jei dar nepaleistas)
+python -m jarvis.voice         # antrame lange
+```
+
+Pirmą kartą atsisiunčiamas Whisper modelis (~1,6 GB) ir pažadinimo modelis (keli MB), todėl pradžia užtrunka. Vėliau viskas kraunama iš disko.
+
+- `python -m jarvis.voice --ptt` – be pažadinimo žodžio: paspaudžiate Enter ir kalbate. Patogu išbandyti atpažinimą.
+- `python -m jarvis.voice --devices` – mikrofonų ir garsiakalbių sąrašas, jei reikia ne numatytojo (`JARVIS_MIC_DEVICE`, `JARVIS_SPEAKER_DEVICE` `.env` faile).
+
+### Jei kas nors veikia ne taip
+
+- **Nepabunda nuo „Hey Jarvis“** – `.env` sumažinkite `JARVIS_WAKE_THRESHOLD` (pvz. `0.35`). Jei pabunda be reikalo – padidinkite (`0.6`). Modelis išmokytas angliškai tarti „Hey Jarvis“; dažnai suveikia ir vien nuo „Jarvis“.
+- **Per lėtai atpažįsta** – `JARVIS_WHISPER_MODEL=medium` arba `small` (greičiau, bet prasčiau supranta lietuviškai). Su NVIDIA vaizdo plokšte `large-v3-turbo` veikia greitai.
+- **Nutraukia nebaigus sakinio** – padidinkite `JARVIS_SILENCE_MS` (pvz. `1300`).
+- **Nėra interneto** – atpažinimas veikia, bet balso nebus: atsakymas tik parodomas HUD ekrane.
+
+Apie balsą: lietuviškai kalbančio britiško balso nemokamai nėra, todėl „Leonas“ yra lietuviškas vyriškas balsas, sulėtintas ir pažemintas, kad skambėtų ramiau. Kitą balsą galima išbandyti per `JARVIS_TTS_VOICE`, `JARVIS_TTS_RATE`, `JARVIS_TTS_PITCH`. Pažadinimo modelio licencija CC BY-NC-SA 4.0 (asmeniniam naudojimui tinka).
+
 ## API
 
 Visos užklausos privalo turėti antraštę `Authorization: Bearer <JARVIS_TOKEN>`, kitaip grąžinama 401 (ir bandymas užrašomas žurnale).
@@ -100,11 +137,13 @@ Visos užklausos privalo turėti antraštę `Authorization: Bearer <JARVIS_TOKEN
 | Metodas | Kelias | Ką daro |
 |---|---|---|
 | `POST` | `/command` | `{"text": "paleisk Raid"}` → `{"reply": "...", "actions": [...]}` |
+| `POST` | `/voice` | Įrašas (`Content-Type: audio/wav`, WAV 16 kHz mono 16-bit, iki 4 MB) → `{"text": "atpažinta", "reply": "...", "actions": [...]}` |
+| `POST` | `/speak` | `{"text": "..."}` → MP3 (`audio/mpeg`) su Jarvis balsu |
 | `GET` | `/health` | Patikrina, ar serveris veikia |
 | `GET` | `/log?n=50` | Paskutiniai žurnalo įrašai |
 | `GET` | `/hud` | Ekrano puslapis (vienintelis be slaptažodžio, slaptažodį klausia pats) |
 | `GET` | `/events` | Būsenų srautas HUD langui |
-| `GET`/`POST` | `/state` | Dabartinė būsena / pakeisti būseną |
+| `GET`/`POST` | `/state` | Dabartinė būsena / pakeisti būseną (`duration_ms` – kiek truks įgarsinimas) |
 
 ## Saugumas
 

@@ -26,10 +26,12 @@ class StateHub:
         self._subs: set[tuple[asyncio.AbstractEventLoop, asyncio.Queue]] = set()
         self.current: dict = {"state": "idle", "text": ""}
 
-    def publish(self, state: str, text: str = "") -> None:
+    def publish(self, state: str, text: str = "", duration_ms: int | None = None) -> None:
         if state not in STATES:
             raise ValueError(f"Nežinoma būsena: {state}")
         event = {"state": state, "text": text}
+        if duration_ms:
+            event["duration_ms"] = duration_ms  # kiek truks įgarsinimas (HUD tiek rodo „kalbu“)
         with self._lock:
             self.current = event
             subs = list(self._subs)

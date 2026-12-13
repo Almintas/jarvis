@@ -6,7 +6,8 @@ import secrets
 
 import anthropic
 from fastapi import Depends, FastAPI, HTTPException, Request, status
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 from .action_log import ActionLog
@@ -16,6 +17,8 @@ from .config import Settings, load_settings
 from .hud import HUD_FILE, STATES, StateHub
 from .router import CommandRouter
 from .tools.launch_app import AppLauncher, load_allowlist
+from .voice.assistant import NOT_HEARD
+from .voice.service import MAX_WAV_BYTES, BadAudio, VoiceService, read_wav
 
 
 class CommandIn(BaseModel):
@@ -27,9 +30,18 @@ class CommandOut(BaseModel):
     actions: list[dict]
 
 
+class VoiceOut(CommandOut):
+    text: str
+
+
+class SpeakIn(BaseModel):
+    text: str = Field(min_length=1, max_length=2000)
+
+
 class StateIn(BaseModel):
     state: str = Field(pattern="^(" + "|".join(STATES) + ")$")
     text: str = Field(default="", max_length=2000)
+    duration_ms: int | None = Field(default=None, ge=0, le=600_000)
 
 
 # Puslapis be slaptažodžio: jame nėra jokių duomenų, o slaptažodį jis klausia pats
@@ -43,8 +55,10 @@ def create_app(
     log: ActionLog | None = None,
     launcher: AppLauncher | None = None,
     hub: StateHub | None = None,
+    voice: VoiceService | None = None,
 ) -> FastAPI:
     hub = hub or StateHub()
+    voice = voice or VoiceService()
     log = log or ActionLog(settings.log_file)
     launcher = launcher or AppLauncher(load_allowlist(settings.apps_file))
     router = CommandRouter(launcher, log)
@@ -76,29 +90,71 @@ def create_app(
     def health() -> dict:
         return {"status": "ok"}
 
-    @app.post("/command", response_model=CommandOut)
-    def command(body: CommandIn, b: Brain = Depends(get_brain)) -> CommandOut:
-        log.write("command", text=body.text)
-        reply = router.handle(body.text)
+    def run_command(text: str, b) -> CommandOut:
+        log.write("command", text=text)
+        reply = router.handle(text)
         if reply is not None:
-            log.write("reply", text=body.text, reply=reply.text, via="router")
+            log.write("reply", text=text, reply=reply.text, via="router")
             hub.publish("speaking", reply.text)
             return CommandOut(reply=reply.text, actions=reply.actions)
         hub.publish("thinking")
         try:
-            reply = b.handle(body.text)
+            reply = b.handle(text)
         except ProBrainError as exc:
-            log.write("claude_error", text=body.text, error="ProBrainError", message=str(exc))
+            log.write("claude_error", text=text, error="ProBrainError", message=str(exc))
             hub.publish("error", "Claude klaida")
             raise HTTPException(status.HTTP_502_BAD_GATEWAY, f"Claude (Pro planas) klaida: {exc}") from exc
         except anthropic.APIError as exc:
             message = getattr(exc, "message", str(exc))
-            log.write("claude_error", text=body.text, error=type(exc).__name__, message=message)
+            log.write("claude_error", text=text, error=type(exc).__name__, message=message)
             hub.publish("error", _explain(exc, message))
             raise HTTPException(status.HTTP_502_BAD_GATEWAY, _explain(exc, message)) from exc
-        log.write("reply", text=body.text, reply=reply.text, via=settings.brain)
+        log.write("reply", text=text, reply=reply.text, via=settings.brain)
         hub.publish("speaking", reply.text)
         return CommandOut(reply=reply.text, actions=reply.actions)
+
+    @app.post("/command", response_model=CommandOut)
+    def command(body: CommandIn, b: Brain = Depends(get_brain)) -> CommandOut:
+        return run_command(body.text, b)
+
+    @app.post("/voice", response_model=VoiceOut)
+    async def voice_command(request: Request, b: Brain = Depends(get_brain)) -> VoiceOut:
+        """Įrašas (WAV 16 kHz mono 16-bit, Content-Type: audio/wav) -> atpažintas tekstas ir atsakymas."""
+        data = await request.body()
+        if len(data) > MAX_WAV_BYTES:
+            raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "Įrašas per ilgas")
+        try:
+            audio = read_wav(data)
+        except BadAudio as exc:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
+        hub.publish("thinking")
+        try:
+            text = await run_in_threadpool(voice.transcribe, audio)
+        except ImportError as exc:
+            hub.publish("idle")
+            raise HTTPException(
+                status.HTTP_501_NOT_IMPLEMENTED, "Balso paketai neįdiegti: pip install -r requirements-voice.txt"
+            ) from exc
+        log.write("voice", text=text, seconds=round(audio.size / 16000, 1))
+        if not text:
+            hub.publish("speaking", NOT_HEARD)
+            return VoiceOut(text="", reply=NOT_HEARD, actions=[])
+        out = await run_in_threadpool(run_command, text, b)
+        return VoiceOut(text=text, **out.model_dump())
+
+    @app.post("/speak")
+    async def speak(body: SpeakIn) -> Response:
+        """Tekstas -> MP3 su Jarvis balsu (audio/mpeg)."""
+        try:
+            mp3 = await run_in_threadpool(voice.synthesize, body.text)
+        except ImportError as exc:
+            raise HTTPException(
+                status.HTTP_501_NOT_IMPLEMENTED, "Balso paketai neįdiegti: pip install -r requirements-voice.txt"
+            ) from exc
+        except Exception as exc:  # Edge balsui reikia interneto
+            log.write("tts_error", error=type(exc).__name__, message=str(exc))
+            raise HTTPException(status.HTTP_502_BAD_GATEWAY, "Nepavyko įgarsinti (ar yra internetas?)") from exc
+        return Response(mp3, media_type="audio/mpeg")
 
     @app.get("/hud")
     def hud_page() -> FileResponse:
@@ -119,7 +175,7 @@ def create_app(
 
     @app.post("/state")
     def set_state(body: StateIn) -> dict:
-        hub.publish(body.state, body.text)
+        hub.publish(body.state, body.text, body.duration_ms)
         return hub.current
 
     @app.get("/log")

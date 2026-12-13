@@ -1,0 +1,65 @@
+"""Balso kliento nustatymai iš .env. Viskas nemokama: Whisper, Edge balsas, openWakeWord."""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+
+from dotenv import load_dotenv
+
+from ..config import ROOT, ConfigError
+
+
+@dataclass(frozen=True)
+class VoiceSettings:
+    whisper_model: str
+    whisper_device: str
+    whisper_compute: str
+    tts_voice: str
+    tts_rate: str
+    tts_pitch: str
+    wake_model: str
+    wake_threshold: float
+    silence_ms: int
+    max_record_s: float
+    input_device: str | None
+    output_device: str | None
+
+
+def _float(name: str, default: str) -> float:
+    raw = os.environ.get(name, default).strip()
+    try:
+        return float(raw)
+    except ValueError as exc:
+        raise ConfigError(f"{name} turi būti skaičius, o ne „{raw}“.") from exc
+
+
+def _device(name: str) -> str | None:
+    value = os.environ.get(name, "").strip()
+    return value or None
+
+
+def load_voice_settings(env_file=None) -> VoiceSettings:
+    load_dotenv(env_file or ROOT / ".env")
+
+    threshold = _float("JARVIS_WAKE_THRESHOLD", "0.5")
+    if not 0 < threshold < 1:
+        raise ConfigError("JARVIS_WAKE_THRESHOLD turi būti tarp 0 ir 1 (pvz. 0.5).")
+    silence_ms = int(_float("JARVIS_SILENCE_MS", "900"))
+    if silence_ms < 200:
+        raise ConfigError("JARVIS_SILENCE_MS turi būti bent 200.")
+
+    return VoiceSettings(
+        whisper_model=os.environ.get("JARVIS_WHISPER_MODEL", "large-v3-turbo").strip(),
+        whisper_device=os.environ.get("JARVIS_WHISPER_DEVICE", "auto").strip(),
+        whisper_compute=os.environ.get("JARVIS_WHISPER_COMPUTE", "int8").strip(),
+        tts_voice=os.environ.get("JARVIS_TTS_VOICE", "lt-LT-LeonasNeural").strip(),
+        tts_rate=os.environ.get("JARVIS_TTS_RATE", "-5%").strip(),
+        tts_pitch=os.environ.get("JARVIS_TTS_PITCH", "-4Hz").strip(),
+        wake_model=os.environ.get("JARVIS_WAKE_MODEL", "hey_jarvis").strip(),
+        wake_threshold=threshold,
+        silence_ms=silence_ms,
+        max_record_s=_float("JARVIS_MAX_RECORD_S", "12"),
+        input_device=_device("JARVIS_MIC_DEVICE"),
+        output_device=_device("JARVIS_SPEAKER_DEVICE"),
+    )

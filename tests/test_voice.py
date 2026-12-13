@@ -1,0 +1,326 @@
+from __future__ import annotations
+
+import json
+
+import httpx
+import numpy as np
+import pytest
+
+from jarvis.config import ConfigError, Settings
+from jarvis.voice.assistant import NOT_HEARD, VoiceAssistant
+from jarvis.voice.audio import FRAME, Endpointer, chime
+from jarvis.voice.client import JarvisAPI, ServerError
+from jarvis.voice.settings import load_voice_settings
+from jarvis.voice.stt import PROMPT, clean
+from jarvis.voice.tts import speakable
+
+from .test_jarvis import TOKEN, client  # noqa: F401  (fixture)
+
+AUTH = {"Authorization": f"Bearer {TOKEN}"}
+
+
+def quiet(n=1):
+    return [np.zeros(FRAME, dtype=np.int16) for _ in range(n)]
+
+
+def loud(n=1):
+    t = np.arange(FRAME) / 16000
+    return [(3000 * np.sin(2 * np.pi * 200 * t)).astype(np.int16) for _ in range(n)]
+
+
+# ---------- kalbos pabaigos aptikimas ----------
+
+def test_endpointer_stops_after_silence_following_speech():
+    ep = Endpointer(silence_ms=400)
+    frames = quiet(3) + loud(10) + quiet(10)
+    for i, f in enumerate(frames):
+        if ep.feed(f):
+            break
+    assert ep.heard_speech
+    assert i == 3 + 10 + 5 - 1  # 400 ms = 5 kadrai po 80 ms
+    assert ep.audio().size == (i + 1) * FRAME
+
+
+def test_endpointer_gives_up_when_nobody_speaks():
+    ep = Endpointer(wait_s=0.8)
+    stops = [ep.feed(f) for f in quiet(10)]
+    assert stops.index(True) == 9 and not ep.heard_speech
+
+
+def test_endpointer_has_hard_limit():
+    ep = Endpointer(max_s=1.6)
+    stops = [ep.feed(f) for f in loud(30)]
+    assert stops.index(True) == 19
+
+
+def test_endpointer_adapts_to_background_noise():
+    ep = Endpointer()
+    for f in loud(200):  # triukšmingas kambarys
+        ep.calibrate(f)
+    assert ep.threshold > 3000  # toks pat garsas nebelaikomas kalba
+
+
+def test_chime_is_short_int16():
+    c = chime()
+    assert c.dtype == np.int16 and 0 < c.size < 24000
+
+
+# ---------- balso ciklas ----------
+
+class FakeAPI:
+    def __init__(self, reply="Paleidžiu Raid: Shadow Legends, pone.", error=None):
+        self.reply, self.error = reply, error
+        self.states: list[tuple] = []
+        self.commands: list[str] = []
+
+    def state(self, state, text="", duration_ms=None):
+        self.states.append((state, text, duration_ms))
+
+    def command(self, text):
+        self.commands.append(text)
+        if self.error:
+            raise ServerError(self.error)
+        return self.reply
+
+
+class FakeMic:
+    def __init__(self, frames):
+        self.frames = list(frames)
+
+    def read(self):
+        return self.frames.pop(0) if self.frames else np.zeros(FRAME, dtype=np.int16)
+
+    def drain(self):
+        pass
+
+
+class FakeWake:
+    def __init__(self, hits=()):
+        self.hits = set(hits)
+        self.n = 0
+        self.resets = 0
+
+    def heard(self, frame):
+        self.n += 1
+        return self.n in self.hits
+
+    def reset(self):
+        self.resets += 1
+
+
+class FakeSTT:
+    def __init__(self, text="paleisk raid"):
+        self.text = text
+        self.calls = 0
+
+    def transcribe(self, audio):
+        self.calls += 1
+        assert audio.dtype == np.int16 and audio.size > 0
+        return self.text
+
+
+class FakeTTS:
+    def __init__(self, fail=False):
+        self.fail = fail
+        self.said: list[str] = []
+
+    def synthesize(self, text):
+        if self.fail:
+            raise OSError("nėra interneto")
+        self.said.append(text)
+        return b"mp3"
+
+
+class FakeSpeaker:
+    def __init__(self):
+        self.played = []
+
+    def play_pcm(self, samples, rate):
+        self.played.append((len(samples), rate))
+
+
+def make(api=None, frames=None, stt=None, tts=None, wake=None):
+    frames = frames if frames is not None else loud(5) + quiet(20)
+    return VoiceAssistant(
+        api or FakeAPI(), FakeMic(frames), wake or FakeWake(), stt or FakeSTT(), tts or FakeTTS(),
+        FakeSpeaker(), Endpointer(silence_ms=400),
+        decode=lambda data: (np.zeros(48000, dtype=np.int16), 24000),
+    )
+
+
+def test_turn_goes_through_hud_states_and_speaks_reply():
+    a = make()
+    assert a.turn() == "paleisk raid"
+    assert a.api.commands == ["paleisk raid"]
+    assert [s[0] for s in a.api.states] == ["listening", "thinking", "speaking", "idle"]
+    assert a.api.states[2] == ("speaking", "Paleidžiu Raid: Shadow Legends, pone.", 2000)
+    assert a.tts.said == ["Paleidžiu Raid: Shadow Legends, pone."]
+    assert a.speaker.played[-1] == (48000, 24000)
+    assert a.wake.resets == 1  # kad Jarvis neišsižadintų nuo savo balso
+
+
+def test_silence_returns_to_idle_without_asking_claude():
+    a = make(frames=quiet(200))
+    assert a.turn() is None
+    assert a.stt.calls == 0 and a.api.commands == []
+    assert [s[0] for s in a.api.states] == ["listening", "idle"]
+
+
+def test_unrecognised_speech_is_answered_politely():
+    a = make(stt=FakeSTT(""))
+    a.turn()
+    assert a.api.commands == []
+    assert a.tts.said == [NOT_HEARD]
+
+
+def test_server_error_is_spoken_and_shown():
+    a = make(api=FakeAPI(error="Claude (Pro planas) klaida: limitas"))
+    a.turn()
+    assert any(s[0] == "error" and "limitas" in s[1] for s in a.api.states)
+    assert a.api.states[-1][0] == "idle"
+
+
+def test_reply_still_shown_when_voice_fails():
+    a = make(tts=FakeTTS(fail=True))
+    a.turn()
+    assert ("speaking", "Paleidžiu Raid: Shadow Legends, pone.", None) in a.api.states
+
+
+def test_step_waits_for_wake_word():
+    a = make(frames=quiet(3) + loud(5) + quiet(20), wake=FakeWake(hits={3}))
+    assert a.step() is False and a.step() is False
+    assert a.api.commands == []
+    assert a.step() is True
+    assert a.api.commands == ["paleisk raid"]
+
+
+# ---------- serverio klientas ----------
+
+def settings():
+    return Settings(token=TOKEN, brain="pro", model="m", host="127.0.0.1", port=8765,
+                    apps_file=None, log_file=None)
+
+
+def test_api_sends_token_and_reads_reply():
+    seen = []
+
+    def handler(req: httpx.Request):
+        seen.append(req)
+        if req.url.path == "/command":
+            return httpx.Response(200, json={"reply": "Taip, pone.", "actions": []})
+        return httpx.Response(200, json={})
+
+    api = JarvisAPI(settings(), transport=httpx.MockTransport(handler))
+    assert api.command("labas") == "Taip, pone."
+    api.state("speaking", "Taip, pone.", 1500)
+    assert all(r.headers["authorization"] == f"Bearer {TOKEN}" for r in seen)
+    assert json.loads(seen[1].content) == {"state": "speaking", "text": "Taip, pone.", "duration_ms": 1500}
+
+
+def test_api_error_detail_becomes_server_error():
+    api = JarvisAPI(settings(), transport=httpx.MockTransport(
+        lambda r: httpx.Response(502, json={"detail": "Claude klaida"})))
+    with pytest.raises(ServerError, match="Claude klaida"):
+        api.command("labas")
+
+
+def test_api_state_ignores_unreachable_server():
+    def boom(req):
+        raise httpx.ConnectError("nėra")
+
+    JarvisAPI(settings(), transport=httpx.MockTransport(boom)).state("idle")
+
+
+def test_server_passes_speaking_duration_to_hud(client):  # noqa: F811
+    r = client.post("/state", json={"state": "speaking", "text": "Taip", "duration_ms": 2100}, headers=AUTH)
+    assert r.json() == {"state": "speaking", "text": "Taip", "duration_ms": 2100}
+    assert client.post("/state", json={"state": "idle", "duration_ms": -1}, headers=AUTH).status_code == 422
+
+
+# ---------- smulkmenos ----------
+
+def test_speakable_removes_markdown_and_links():
+    assert speakable("**Gerai**, pone. Žr. [čia](https://x.lt) 😀 `kodas`") == "Gerai, pone. Žr. čia kodas"
+
+
+def test_whisper_prompt_echo_is_ignored():
+    assert clean(f"  {PROMPT} ") == ""
+    assert clean(" Paleisk   Raid ") == "Paleisk Raid"
+
+
+def test_voice_settings_defaults_are_free(monkeypatch, tmp_path):
+    for k in ("JARVIS_TTS_VOICE", "JARVIS_WAKE_THRESHOLD", "JARVIS_WHISPER_MODEL"):
+        monkeypatch.delenv(k, raising=False)
+    vs = load_voice_settings(tmp_path / "nera.env")
+    assert vs.tts_voice == "lt-LT-LeonasNeural"
+    assert vs.wake_model == "hey_jarvis"
+    monkeypatch.setenv("JARVIS_WAKE_THRESHOLD", "2")
+    with pytest.raises(ConfigError):
+        load_voice_settings(tmp_path / "nera.env")
+
+
+# ---------- /voice ir /speak (telefonui) ----------
+
+import io  # noqa: E402
+import wave  # noqa: E402
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+from jarvis.brain import Brain  # noqa: E402
+from jarvis.server import create_app  # noqa: E402
+from jarvis.voice.service import VoiceService  # noqa: E402
+
+from .test_jarvis import FakeClaude, Recorder, make_settings, resp, text  # noqa: E402
+
+
+def wav(samples: np.ndarray, rate=16000, channels=1) -> bytes:
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(channels)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(samples.astype(np.int16).tobytes())
+    return buf.getvalue()
+
+
+@pytest.fixture
+def vclient(tmp_path, apps, log):
+    stt, tts = FakeSTT("paleisk raid"), FakeTTS()
+    launcher = Recorder().launcher(apps)
+    brain = Brain(FakeClaude([resp("end_turn", text("Taip, pone."))]), "m", launcher, log)
+    c = TestClient(create_app(make_settings(tmp_path), brain=brain, log=log, launcher=launcher,
+                              voice=VoiceService(stt, tts)))
+    c.stt, c.tts = stt, tts
+    return c
+
+
+def test_voice_endpoint_transcribes_and_runs_command(vclient):
+    r = vclient.post("/voice", content=wav(loud(10)[0]), headers={**AUTH, "Content-Type": "audio/wav"})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["text"] == "paleisk raid"
+    assert body["reply"].startswith("Paleidžiu")
+    assert body["actions"][0]["app_id"] == "raid"
+
+
+def test_voice_endpoint_rejects_wrong_format(vclient):
+    r = vclient.post("/voice", content=wav(loud(1)[0], rate=44100), headers=AUTH)
+    assert r.status_code == 400 and "16 kHz" in r.json()["detail"]
+    assert vclient.post("/voice", content=b"ne wav", headers=AUTH).status_code == 400
+
+
+def test_voice_endpoint_when_nothing_recognised(vclient):
+    vclient.stt.text = ""
+    r = vclient.post("/voice", content=wav(quiet(5)[0]), headers=AUTH)
+    assert r.json() == {"text": "", "reply": NOT_HEARD, "actions": []}
+
+
+def test_speak_returns_mp3(vclient):
+    r = vclient.post("/speak", json={"text": "Laba diena, pone."}, headers=AUTH)
+    assert r.status_code == 200 and r.headers["content-type"] == "audio/mpeg"
+    assert r.content == b"mp3" and vclient.tts.said == ["Laba diena, pone."]
+
+
+@pytest.mark.parametrize("path", ["/voice", "/speak"])
+def test_voice_endpoints_need_token(vclient, path):
+    assert vclient.post(path, content=b"x").status_code == 401

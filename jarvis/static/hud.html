@@ -64,7 +64,7 @@ const col = [...STATES.idle.color];      // dabartinė (sklandžiai keičiama) s
 let spin = 1, energy = 0, level = 0;      // sklandžiai kintantys dydžiai
 let externalLevel = null;                 // vėliau: tikras garso lygis iš mikrofono / TTS
 
-function setState(s, text) {
+function setState(s, text, durationMs) {
   if (!STATES[s]) return;
   state = s; stateSince = performance.now();
   const c = STATES[s].color;
@@ -72,7 +72,8 @@ function setState(s, text) {
   const r = document.getElementById("reply");
   if (text) { r.textContent = text; r.classList.add("show"); }
   else if (s === "thinking" || s === "listening") r.classList.remove("show");
-  if (s === "speaking") speakUntil = performance.now() + Math.min(12000, 1200 + (text || "").length * 55);
+  // Balso klientas praneša tikrą įrašo trukmę; be jos – spėjama pagal teksto ilgį
+  if (s === "speaking") speakUntil = performance.now() + (durationMs > 0 ? durationMs + 300 : Math.min(12000, 1200 + (text || "").length * 55));
   if (s === "error") speakUntil = performance.now() + 4000;
 }
 window.jarvisHud = { setState, setLevel: v => { externalLevel = v; } };
@@ -294,7 +295,7 @@ async function listen() {
         while ((i = buf.indexOf("\n\n")) >= 0) {
           const chunk = buf.slice(0, i); buf = buf.slice(i + 2);
           const data = chunk.split("\n").filter(l => l.startsWith("data:")).map(l => l.slice(5)).join("\n");
-          if (data) { try { const ev = JSON.parse(data); setState(ev.state, ev.text); } catch {} }
+          if (data) { try { const ev = JSON.parse(data); setState(ev.state, ev.text, ev.duration_ms); } catch {} }
         }
       }
     } catch (e) { /* bandysime vėl */ }

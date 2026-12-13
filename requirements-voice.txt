@@ -1,0 +1,7 @@
+# Balsas (3 etapas). Viskas nemokama ir be API raktų.
+-r requirements.txt
+faster-whisper>=1.1       # lietuviškos kalbos atpažinimas kompiuteryje (Whisper)
+openwakeword>=0.6         # pažadinimo žodis „Hey Jarvis“
+edge-tts>=7.0             # Microsoft Edge balsas „Leonas“ (lt-LT)
+sounddevice>=0.5          # mikrofonas ir garsiakalbiai
+miniaudio>=1.61           # MP3 dekodavimas

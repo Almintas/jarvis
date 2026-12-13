@@ -1,0 +1,100 @@
+"""python -m jarvis.voice            – laukia „Hey Jarvis“ ir klausosi komandos
+python -m jarvis.voice --ptt      – vietoj pažadinimo žodžio spauskite Enter (patogu išbandyti)
+python -m jarvis.voice --say "…"  – tik ištaria tekstą (išbandyti balsą)
+python -m jarvis.voice --devices  – parodo mikrofonus ir garsiakalbius
+"""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import sys
+
+from ..config import ConfigError, load_settings
+from .settings import load_voice_settings
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="python -m jarvis.voice", description="Jarvis balso klientas")
+    parser.add_argument("--ptt", action="store_true", help="kalbėti paspaudus Enter, be „Hey Jarvis“")
+    parser.add_argument("--say", metavar="TEKSTAS", help="tik ištarti tekstą ir baigti")
+    parser.add_argument("--devices", action="store_true", help="parodyti garso įrenginius")
+    args = parser.parse_args(argv)
+
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s  %(message)s", datefmt="%H:%M:%S")
+    log = logging.getLogger("jarvis.voice")
+
+    if args.devices:
+        import sounddevice as sd
+
+        print(sd.query_devices())
+        print("\nĮrenginio numerį ar pavadinimą įrašykite į .env: JARVIS_MIC_DEVICE / JARVIS_SPEAKER_DEVICE")
+        return 0
+
+    try:
+        vs = load_voice_settings()
+        settings = load_settings() if not args.say else None
+    except ConfigError as exc:
+        print(f"Nustatymų klaida: {exc}", file=sys.stderr)
+        return 2
+
+    from .assistant import VoiceAssistant, _decode_mp3
+    from .audio import Endpointer, Microphone, Speaker
+    from .tts import EdgeTTS
+
+    tts = EdgeTTS(vs.tts_voice, vs.tts_rate, vs.tts_pitch)
+    speaker = Speaker(vs.output_device)
+
+    if args.say:
+        samples, rate = _decode_mp3(tts.synthesize(args.say))
+        speaker.play_pcm(samples, rate)
+        return 0
+
+    from .client import JarvisAPI, ServerError
+    from .stt import WhisperSTT
+
+    api = JarvisAPI(settings)
+    try:
+        api.health()
+    except ServerError as exc:
+        print(exc, file=sys.stderr)
+        return 1
+
+    log.info("Kraunamas Whisper modelis „%s“ (pirmą kartą atsisiunčiamas, gali užtrukti)…", vs.whisper_model)
+    stt = WhisperSTT(vs.whisper_model, vs.whisper_device, vs.whisper_compute)
+
+    wake = None
+    if not args.ptt:
+        from .wake import WakeWord
+
+        wake = WakeWord(vs.wake_model, vs.wake_threshold)
+
+    endpointer = Endpointer(silence_ms=vs.silence_ms, max_s=vs.max_record_s)
+    with Microphone(vs.input_device) as mic:
+        assistant = VoiceAssistant(api, mic, wake or _NoWake(), stt, tts, speaker, endpointer)
+        try:
+            if args.ptt:
+                api.state("idle")
+                while True:
+                    input("Spauskite Enter ir sakykite komandą (Ctrl+C – išeiti)…")
+                    assistant.turn()
+            else:
+                log.info("Pasiruošęs. Sakykite „Hey Jarvis“, tada komandą (Ctrl+C – išeiti).")
+                assistant.run()
+        except (KeyboardInterrupt, EOFError):
+            print()
+        finally:
+            api.state("idle")
+    return 0
+
+
+class _NoWake:
+    def heard(self, frame) -> bool:  # noqa: ARG002
+        return False
+
+    def reset(self) -> None:
+        pass
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
