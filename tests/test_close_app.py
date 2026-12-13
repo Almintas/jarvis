@@ -47,7 +47,7 @@ def test_router_says_when_app_was_not_running(apps, log):
 def test_router_leaves_unknown_close_to_claude(apps, log):
     rec = Recorder()
     router = CommandRouter(rec.launcher(apps), log)
-    assert router.handle("uždaryk chrome") is None
+    assert router.handle("uždaryk discord") is None
     assert router.handle("išjunk kompiuterį") is None
     assert rec.closed == []
 
@@ -64,7 +64,7 @@ def test_app_without_processes_cannot_be_closed(tmp_path):
 def test_close_tool_schema_only_lists_closable_apps(apps):
     d = Recorder().launcher(apps).close_tool_definition()
     assert d["name"] == "close_app"
-    assert d["input_schema"]["properties"]["app_id"]["enum"] == ["raid"]
+    assert d["input_schema"]["properties"]["app_id"]["enum"] == ["chrome", "raid"]
     assert d["strict"] is True
 
 

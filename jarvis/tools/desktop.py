@@ -1,0 +1,247 @@
+"""Žemo lygio Windows valdymas: klavišų paspaudimai, langų sąrašas, fokusas ir gražus uždarymas.
+
+Naudojamas tik standartinis Windows API per ctypes (be papildomų mokamų ar sunkių bibliotekų).
+Įrankiai (chrome.py, media.py, windows.py) šį modulį naudoja per Desktop sąsają, todėl testuose
+jį lengva pakeisti netikru.
+"""
+
+from __future__ import annotations
+
+import sys
+import time
+from dataclasses import dataclass
+from typing import Protocol
+
+from .base import ToolError
+
+
+@dataclass(frozen=True)
+class Window:
+    hwnd: int
+    title: str
+    pid: int
+    process: str  # pvz. chrome.exe
+    minimized: bool = False
+
+
+class Desktop(Protocol):
+    def press(self, *keys: str) -> None: ...
+    def type_text(self, text: str) -> None: ...
+    def windows(self) -> list[Window]: ...
+    def foreground(self) -> Window | None: ...
+    def focus(self, hwnd: int) -> bool: ...
+    def close(self, hwnd: int) -> None: ...
+    def minimize(self, hwnd: int) -> None: ...
+    def maximize(self, hwnd: int) -> None: ...
+
+
+# Virtualūs klavišų kodai (https://learn.microsoft.com/windows/win32/inputdev/virtual-key-codes)
+VK = {
+    "ctrl": 0x11, "shift": 0x10, "alt": 0x12, "win": 0x5B,
+    "tab": 0x09, "enter": 0x0D, "esc": 0x1B, "space": 0x20, "backspace": 0x08,
+    "pageup": 0x21, "pagedown": 0x22, "end": 0x23, "home": 0x24,
+    "left": 0x25, "up": 0x26, "right": 0x27, "down": 0x28,
+    "f5": 0x74, "f11": 0x7A, "plus": 0xBB, "minus": 0xBD,
+    "volume_mute": 0xAD, "volume_down": 0xAE, "volume_up": 0xAF,
+    "media_next": 0xB0, "media_prev": 0xB1, "media_stop": 0xB2, "media_play_pause": 0xB3,
+}
+for _c in "abcdefghijklmnopqrstuvwxyz0123456789":
+    VK[_c] = ord(_c.upper())
+
+# Šiems klavišams reikia „išplėstinio“ žymeklio, kitaip Windows juos supranta kaip skaičių klaviatūrą
+EXTENDED = {"pageup", "pagedown", "end", "home", "left", "up", "right", "down", "win"} | {
+    k for k in VK if k.startswith(("volume_", "media_"))
+}
+
+
+def key_code(name: str) -> int:
+    try:
+        return VK[name]
+    except KeyError:
+        raise ToolError(f"Nežinomas klavišas: {name}") from None
+
+
+class UnsupportedDesktop:
+    """Ne Windows sistemoje: kiekvienas veiksmas paaiškina, kad veikia tik Windows."""
+
+    def _no(self, *_a, **_k):
+        raise ToolError("Šis veiksmas veikia tik Windows kompiuteryje.")
+
+    press = type_text = focus = close = minimize = maximize = _no
+
+    def windows(self) -> list[Window]:
+        return []
+
+    def foreground(self) -> Window | None:
+        return None
+
+
+def _process_name(pid: int) -> str:
+    try:
+        import psutil
+
+        return psutil.Process(pid).name()
+    except Exception:  # procesas jau baigėsi arba nėra teisių
+        return ""
+
+
+class WinDesktop:
+    """Tikras Windows valdymas per user32.dll."""
+
+    KEYEVENTF_EXTENDEDKEY = 0x0001
+    KEYEVENTF_KEYUP = 0x0002
+    KEYEVENTF_UNICODE = 0x0004
+    WM_CLOSE = 0x0010
+    SW_MINIMIZE, SW_MAXIMIZE, SW_RESTORE = 6, 3, 9
+
+    def __init__(self):
+        import ctypes
+        from ctypes import wintypes
+
+        self.ctypes = ctypes
+        self.wt = wintypes
+        self.user32 = ctypes.WinDLL("user32", use_last_error=True)
+        self.dwmapi = ctypes.WinDLL("dwmapi")
+        ulong_ptr = ctypes.c_size_t
+
+        class KEYBDINPUT(ctypes.Structure):
+            _fields_ = [("wVk", wintypes.WORD), ("wScan", wintypes.WORD), ("dwFlags", wintypes.DWORD),
+                        ("time", wintypes.DWORD), ("dwExtraInfo", ulong_ptr)]
+
+        class MOUSEINPUT(ctypes.Structure):
+            _fields_ = [("dx", wintypes.LONG), ("dy", wintypes.LONG), ("mouseData", wintypes.DWORD),
+                        ("dwFlags", wintypes.DWORD), ("time", wintypes.DWORD), ("dwExtraInfo", ulong_ptr)]
+
+        class HARDWAREINPUT(ctypes.Structure):
+            _fields_ = [("uMsg", wintypes.DWORD), ("wParamL", wintypes.WORD), ("wParamH", wintypes.WORD)]
+
+        class _U(ctypes.Union):
+            _fields_ = [("ki", KEYBDINPUT), ("mi", MOUSEINPUT), ("hi", HARDWAREINPUT)]
+
+        class INPUT(ctypes.Structure):
+            _fields_ = [("type", wintypes.DWORD), ("u", _U)]
+
+        self.KEYBDINPUT, self.INPUT = KEYBDINPUT, INPUT
+        self.user32.SendInput.argtypes = (wintypes.UINT, ctypes.POINTER(INPUT), ctypes.c_int)
+        self.user32.GetWindowTextLengthW.argtypes = (wintypes.HWND,)
+        self.user32.GetWindowTextW.argtypes = (wintypes.HWND, wintypes.LPWSTR, ctypes.c_int)
+        self.user32.GetWindowThreadProcessId.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.DWORD))
+        self.user32.GetWindowLongW.argtypes = (wintypes.HWND, ctypes.c_int)
+        self.user32.GetWindow.argtypes = (wintypes.HWND, wintypes.UINT)
+        self.user32.GetWindow.restype = wintypes.HWND
+        self.user32.GetForegroundWindow.restype = wintypes.HWND
+        self.user32.PostMessageW.argtypes = (wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+        self.user32.ShowWindow.argtypes = (wintypes.HWND, ctypes.c_int)
+        self.user32.SetForegroundWindow.argtypes = (wintypes.HWND,)
+        self.user32.IsWindowVisible.argtypes = (wintypes.HWND,)
+        self.user32.IsIconic.argtypes = (wintypes.HWND,)
+        self.user32.IsWindow.argtypes = (wintypes.HWND,)
+
+    # ---------- klaviatūra ----------
+
+    def _send(self, events: list) -> None:
+        arr = (self.INPUT * len(events))(*events)
+        self.user32.SendInput(len(events), arr, self.ctypes.sizeof(self.INPUT))
+
+    def _key(self, vk: int, up: bool, extended: bool) -> object:
+        flags = (self.KEYEVENTF_KEYUP if up else 0) | (self.KEYEVENTF_EXTENDEDKEY if extended else 0)
+        inp = self.INPUT(type=1)
+        inp.u.ki = self.KEYBDINPUT(wVk=vk, wScan=0, dwFlags=flags, time=0, dwExtraInfo=0)
+        return inp
+
+    def press(self, *keys: str) -> None:
+        """Klavišų kombinacija, pvz. press("ctrl", "t")."""
+        codes = [(key_code(k), k in EXTENDED) for k in keys]
+        down = [self._key(vk, False, ext) for vk, ext in codes]
+        up = [self._key(vk, True, ext) for vk, ext in reversed(codes)]
+        self._send(down + up)
+
+    def type_text(self, text: str) -> None:
+        events = []
+        for ch in text:
+            for up in (False, True):
+                inp = self.INPUT(type=1)
+                flags = self.KEYEVENTF_UNICODE | (self.KEYEVENTF_KEYUP if up else 0)
+                inp.u.ki = self.KEYBDINPUT(wVk=0, wScan=ord(ch), dwFlags=flags, time=0, dwExtraInfo=0)
+                events.append(inp)
+        self._send(events)
+
+    # ---------- langai ----------
+
+    def _title(self, hwnd) -> str:
+        n = self.user32.GetWindowTextLengthW(hwnd)
+        buf = self.ctypes.create_unicode_buffer(n + 1)
+        self.user32.GetWindowTextW(hwnd, buf, n + 1)
+        return buf.value
+
+    def _pid(self, hwnd) -> int:
+        pid = self.wt.DWORD()
+        self.user32.GetWindowThreadProcessId(hwnd, self.ctypes.byref(pid))
+        return pid.value
+
+    def _cloaked(self, hwnd) -> bool:
+        value = self.ctypes.c_int(0)
+        self.dwmapi.DwmGetWindowAttribute(self.wt.HWND(hwnd), 14, self.ctypes.byref(value), 4)
+        return bool(value.value)
+
+    def _window(self, hwnd) -> Window:
+        pid = self._pid(hwnd)
+        return Window(int(hwnd), self._title(hwnd), pid, _process_name(pid), bool(self.user32.IsIconic(hwnd)))
+
+    def windows(self) -> list[Window]:
+        """Matomi pagrindiniai programų langai (kaip užduočių juostoje), viršutinis pirmas."""
+        found: list[int] = []
+        proto = self.ctypes.WINFUNCTYPE(self.wt.BOOL, self.wt.HWND, self.wt.LPARAM)
+
+        def collect(hwnd, _):
+            if not self.user32.IsWindowVisible(hwnd) or self.user32.GetWindow(hwnd, 4):  # 4 = GW_OWNER
+                return True
+            if self.user32.GetWindowLongW(hwnd, -20) & 0x80:  # WS_EX_TOOLWINDOW
+                return True
+            if self.user32.GetWindowTextLengthW(hwnd) == 0 or self._cloaked(hwnd):
+                return True
+            found.append(hwnd)
+            return True
+
+        self.user32.EnumWindows(proto(collect), 0)
+        result = [self._window(h) for h in found]
+        return [w for w in result if w.title not in ("Program Manager",)]
+
+    def foreground(self) -> Window | None:
+        hwnd = self.user32.GetForegroundWindow()
+        return self._window(hwnd) if hwnd else None
+
+    def focus(self, hwnd: int) -> bool:
+        h = self.wt.HWND(hwnd)
+        if not self.user32.IsWindow(h):
+            return False
+        if self.user32.IsIconic(h):
+            self.user32.ShowWindow(h, self.SW_RESTORE)
+        # Windows leidžia perimti fokusą tik po klavišo paspaudimo: trumpai nuspaudžiame Alt
+        self._send([self._key(VK["alt"], False, False)])
+        self.user32.SetForegroundWindow(h)
+        self._send([self._key(VK["alt"], True, False)])
+        for _ in range(10):
+            if self.user32.GetForegroundWindow() == hwnd:
+                return True
+            time.sleep(0.03)
+        return self.user32.GetForegroundWindow() == hwnd
+
+    def close(self, hwnd: int) -> None:
+        # Gražus uždarymas, kaip paspaudus X: programa pati paklaus dėl neišsaugotų duomenų
+        self.user32.PostMessageW(self.wt.HWND(hwnd), self.WM_CLOSE, 0, 0)
+
+    def minimize(self, hwnd: int) -> None:
+        self.user32.ShowWindow(self.wt.HWND(hwnd), self.SW_MINIMIZE)
+
+    def maximize(self, hwnd: int) -> None:
+        self.user32.ShowWindow(self.wt.HWND(hwnd), self.SW_MAXIMIZE)
+
+
+def default_desktop() -> Desktop:
+    if sys.platform == "win32":
+        try:
+            return WinDesktop()
+        except OSError:
+            pass
+    return UnsupportedDesktop()
