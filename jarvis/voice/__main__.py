@@ -99,7 +99,10 @@ def _warm_tts(tts, settings, log) -> None:
 
     phrases = [NOT_HEARD, STT_FAILED]
     try:
-        phrases += [f"Paleidžiu {app.name}, pone." for app in load_allowlist(settings.apps_file).values()]
+        for app in load_allowlist(settings.apps_file).values():
+            phrases.append(f"Paleidžiu {app.name}, pone.")
+            if app.processes:
+                phrases.append(f"Uždariau {app.name}, pone.")
     except Exception as exc:  # programų sąrašo klaida neturi sustabdyti balso
         log.warning("Nepavyko perskaityti programų sąrašo: %s", exc)
     threading.Thread(target=tts.warm, args=(phrases,), daemon=True).start()

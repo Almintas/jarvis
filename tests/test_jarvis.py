@@ -23,9 +23,15 @@ class Recorder:
     def __init__(self):
         self.spawned: list[list[str]] = []
         self.opened: list[str] = []
+        self.closed: list[list[str]] = []
+        self.running = True  # ar uždaroma programa „veikia“
+
+    def _close(self, names: list[str]) -> bool:
+        self.closed.append(names)
+        return self.running
 
     def launcher(self, apps) -> AppLauncher:
-        return AppLauncher(apps, spawn=self.spawned.append, open_uri=self.opened.append)
+        return AppLauncher(apps, spawn=self.spawned.append, open_uri=self.opened.append, close=self._close)
 
 
 def tool_use(app_id: str, id_: str = "tu_1"):

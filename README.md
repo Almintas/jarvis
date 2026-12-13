@@ -6,8 +6,8 @@ Asmeninis balso asistentas, kurio „smegenys“ yra Claude. Veikia Windows neš
 
 ## Kaip Jarvis supranta komandas
 
-1. **Žinomos komandos be AI.** „paleisk Raid“, „Jarvis, įjunk raidą“, „atidaryk Raid“ atpažįstamos pagal žodžius (`jarvis/router.py`) ir vykdomos iškart: nemokamai, be interneto. Atpažįstama tik forma „veiksmažodis + programa“, žodžiai imami iš `aliases` lauko `config/apps.json`.
-2. **Visa kita – Claude.** Kaip jungtis, nustato `JARVIS_BRAIN` `.env` faile:
+1. **Žinomos komandos be AI.** „paleisk Raid“, „Jarvis, įjunk raidą“, „atidaryk Raid“, „uždaryk Raid“, „išjunk raidą“ atpažįstamos pagal žodžius (`jarvis/router.py`) ir vykdomos iškart: nemokamai, be interneto. Atpažįstama tik forma „veiksmažodis + programa“, žodžiai imami iš `aliases` lauko `config/apps.json`.
+2. **Visa kita – Claude.** Jarvis atsako į bet kokius klausimus (žinios, skaičiavimai, patarimai, pokalbis) trumpai, lietuviškai, be Markdown, nes atsakymas skaitomas balsu. Jis žino dabartinę datą ir laiką, o `pro` režime gali ieškoti internete (orai, naujienos). Kaip jungtis, nustato `JARVIS_BRAIN` `.env` faile:
    - `pro` (numatyta) – per jūsų Claude Pro/Max planą su [Claude Agent SDK](https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan). API kreditų nereikia, naudojami plano limitai. Reikia įdiegto Claude Code ir prisijungimo (`claude` → `/login`). Claude Code įrankiai (Bash, failai) išjungti: Claude mato tik `launch_app`.
    - `api` – per Anthropic API su `ANTHROPIC_API_KEY` (mokama pagal sunaudojimą).
 
@@ -92,6 +92,8 @@ Jei Raid įdiegtas per **Steam**, `raid` įrašą pakeiskite šiuo (jis yra fail
 "raid": { "name": "Raid: Shadow Legends", "uri": "steam://rungameid/2333480" }
 ```
 
+Uždaryti galima tik programas, kurių įraše yra `processes` (pvz. `"processes": ["Raid.exe"]`): Jarvis pirmiausia uždaro jas gražiai, o jei po 5 s dar veikia – priverstinai. Proceso pavadinimą rasite Task Manager → Details.
+
 Naujas programas pridėkite tuo pačiu būdu: `command` (programa ir argumentai) arba `uri`. Pakeitus failą, serverį reikia perkrauti.
 
 ## Balsas
@@ -160,7 +162,8 @@ Visos užklausos privalo turėti antraštę `Authorization: Bearer <JARVIS_TOKEN
 - **Pasiekiamas tik iš šio kompiuterio** (`JARVIS_HOST=127.0.0.1`). Telefono prijungimui (4 etapas) bus naudojamas Tailscale adresas, o ne `0.0.0.0`.
 - **Leidžiamų programų sąrašas.** Claude negali perduoti kelio ar komandos: įrankio schema leidžia tik programų ID iš `config/apps.json` (`enum` + `strict`), o serveris dar kartą patikrina. Programos paleidžiamos be komandinės eilutės (`shell=False`).
 - **Tikras Claude tool use**, ne tekstinės žymės.
-- **Pro režime** Claude Code paleidžiamas be jokių savo įrankių (`tools=[]`), be vartotojo/projekto nustatymų, tuščiame aplanke, o kiekvienas įrankio kvietimas dar patikrinamas (`can_use_tool`): leidžiamas tik `launch_app`.
+- **Pro režime** Claude Code paleidžiamas tik su paieška internete (`tools=["WebSearch"]`, nieko nekeičia kompiuteryje), be vartotojo/projekto nustatymų, tuščiame aplanke, o kiekvienas įrankio kvietimas dar patikrinamas (`can_use_tool`): leidžiami tik `launch_app`, `close_app` ir `WebSearch`. Bash, failų skaitymas ir rašymas, WebFetch – uždrausti.
+- **Uždaryti** galima tik `processes` lauke išvardintus procesus (tik `.exe` pavadinimai, be kelių), Claude renkasi tik programos ID.
 - **Raktai tik `.env` faile**, kuris įrašytas į `.gitignore`.
 - **Žurnalas**: kiekviena komanda, įrankio iškvietimas, atsakymas ir nepavykęs prisijungimas rašomas į `logs/actions.jsonl`.
 - Įrankių ciklas apribotas iki 5 kartų vienai komandai.

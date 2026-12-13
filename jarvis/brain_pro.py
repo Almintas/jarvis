@@ -4,7 +4,8 @@ Agent SDK paleidžia Claude Code laptope ir naudoja jo prisijungimą (`claude` �
 todėl sąnaudos skaičiuojamos iš plano limitų.
 
 Saugumas: Claude Code įprasti įrankiai (Bash, failų rašymas ir t. t.) IŠJUNGTI.
-Claude mato tik vieną įrankį – launch_app – ir jis veikia per tą patį leidžiamų programų sąrašą.
+Claude mato tik paiešką internete (WebSearch, tik skaito), launch_app ir close_app, kurie veikia per tą patį
+leidžiamų programų sąrašą.
 """
 
 from __future__ import annotations
@@ -14,10 +15,14 @@ import tempfile
 from typing import Any
 
 from .action_log import ActionLog
-from .brain import MAX_TOOL_ROUNDS, SYSTEM_PROMPT, Reply
+from .brain import MAX_TOOL_ROUNDS, Reply, system_prompt
 from .tools.launch_app import AppLauncher, AppNotAllowed, LaunchFailed
 
 TOOL_NAME = "mcp__jarvis__launch_app"
+CLOSE_TOOL_NAME = "mcp__jarvis__close_app"
+# Iš Claude Code įrankių leidžiama tik paieška internete (orai, naujienos): ji nieko nekeičia kompiuteryje
+BUILTIN_TOOLS = ["WebSearch"]
+ALLOWED_TOOLS = {TOOL_NAME, CLOSE_TOOL_NAME, *BUILTIN_TOOLS}
 
 
 class ProBrain:
@@ -46,27 +51,32 @@ class ProBrain:
         )
 
         actions: list[dict[str, Any]] = []
-        definition = self.launcher.tool_definition()
+        def make_tool(definition: dict):
+            name = definition["name"]
 
-        @tool("launch_app", definition["description"], definition["input_schema"])
-        async def launch_app(args: dict[str, Any]) -> dict[str, Any]:
-            app_id = str(args.get("app_id", ""))
-            try:
-                app = self.launcher.launch(app_id)
-            except (AppNotAllowed, LaunchFailed) as exc:
-                entry = {"tool": "launch_app", "app_id": app_id, "ok": False, "error": str(exc), "via": "pro"}
+            @tool(name, definition["description"], definition["input_schema"])
+            async def run(args: dict[str, Any]) -> dict[str, Any]:
+                app_id = str(args.get("app_id", ""))
+                try:
+                    result = self.launcher.run(name, app_id)
+                except (AppNotAllowed, LaunchFailed) as exc:
+                    entry = {"tool": name, "app_id": app_id, "ok": False, "error": str(exc), "via": "pro"}
+                    self.log.write("tool_call", request=text, **entry)
+                    actions.append(entry)
+                    return {"content": [{"type": "text", "text": str(exc)}], "is_error": True}
+                entry = {"tool": name, "app_id": app_id, "ok": True, "via": "pro"}
                 self.log.write("tool_call", request=text, **entry)
                 actions.append(entry)
-                return {"content": [{"type": "text", "text": str(exc)}], "is_error": True}
-            entry = {"tool": "launch_app", "app_id": app_id, "ok": True, "via": "pro"}
-            self.log.write("tool_call", request=text, **entry)
-            actions.append(entry)
-            return {"content": [{"type": "text", "text": f"{app.name} paleistas."}]}
+                return {"content": [{"type": "text", "text": result}]}
+
+            return run
+
+        jarvis_tools = [make_tool(d) for d in self.launcher.tool_definitions()]
 
         async def only_jarvis_tools(name: str, _input: dict, _ctx: Any):
             # Antras saugiklis: kiekvienas įrankio kvietimas tikrinamas čia (allowed_tools
             # sąmoningai nenaudojamas, kad šis patikrinimas nebūtų praleistas)
-            if name == TOOL_NAME:
+            if name in ALLOWED_TOOLS:
                 return PermissionResultAllow()
             return PermissionResultDeny(message="Šis įrankis Jarviui neleidžiamas.")
 
@@ -74,10 +84,10 @@ class ProBrain:
             yield {"type": "user", "message": {"role": "user", "content": text}}
 
         options = self.options = ClaudeAgentOptions(
-            system_prompt=SYSTEM_PROMPT,
+            system_prompt=system_prompt(),
             model=self.model,
-            tools=[],  # jokių Claude Code įrankių (Bash, Read, Write, ...)
-            mcp_servers={"jarvis": create_sdk_mcp_server("jarvis", tools=[launch_app])},
+            tools=BUILTIN_TOOLS,  # tik WebSearch; jokių Bash, Read, Write, WebFetch ...
+            mcp_servers={"jarvis": create_sdk_mcp_server("jarvis", tools=jarvis_tools)},
             strict_mcp_config=True,
             can_use_tool=only_jarvis_tools,
             setting_sources=[],  # neįkeliami vartotojo/projekto nustatymai ar CLAUDE.md

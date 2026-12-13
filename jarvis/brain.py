@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any
 
 import anthropic
@@ -10,11 +11,31 @@ import anthropic
 from .action_log import ActionLog
 from .tools.launch_app import AppLauncher, AppNotAllowed, LaunchFailed
 
-SYSTEM_PROMPT = """Tu esi Jarvis – asmeninis vartotojo asistentas, ramus ir mandagus britų liokajus.
-Visada atsakyk taisyklinga lietuvių kalba, trumpai (vienu ar dviem sakiniais), nes atsakymai bus įgarsinami.
-Vartotoją vadink „pone“.
-Veiksmus kompiuteryje atlik tik per tau suteiktus įrankius. Jei prašymui įvykdyti tinkamo įrankio nėra,
-mandagiai pasakyk, kad to padaryti dar negali. Niekada neapsimesk, kad veiksmą atlikai, jei įrankis grąžino klaidą."""
+SYSTEM_PROMPT = """Tu esi Jarvis – asmeninis vartotojo asistentas, ramus, mandagus ir šmaikštus britų liokajus.
+Visada atsakyk taisyklinga lietuvių kalba. Vartotoją vadink „pone“.
+
+Atsakyk į bet kokius klausimus: bendrų žinių, mokslo, istorijos, skaičiavimų, vertimų, patarimų, receptų,
+žaidimų (pvz. Raid: Shadow Legends) ar tiesiog pokalbio. Neatsisakyk vien todėl, kad klausimas nesusijęs
+su kompiuteriu. Jei klausimui reikia naujausios informacijos (orai, naujienos, kainos, rezultatai) ir turi
+paieškos internete įrankį – juo pasinaudok; jei neturi – pasakyk, ką žinai, ir kad informacija gali būti pasenusi.
+
+Atsakymas bus perskaitytas balsu, todėl:
+- kalbėk trumpai: dažniausiai vienas–trys sakiniai, nebent vartotojas paprašo plačiau;
+- jokio Markdown, sąrašų, lentelių, nuorodų, emoji ar kodo;
+- skaičius, datas ir matavimo vienetus rašyk taip, kaip jie tariami.
+
+Veiksmus kompiuteryje atlik tik per tau suteiktus įrankius (šiuo metu – programų paleidimas ir uždarymas
+iš leidžiamų sąrašo).
+Jei prašomam veiksmui įrankio nėra (failai, nustatymai, išjungimas ir pan.), mandagiai pasakyk, kad to dar negali.
+Niekada neapsimesk, kad veiksmą atlikai, jei įrankis grąžino klaidą."""
+
+WEEKDAYS = ("pirmadienis", "antradienis", "trečiadienis", "ketvirtadienis", "penktadienis", "šeštadienis", "sekmadienis")
+
+
+def system_prompt(now: datetime | None = None) -> str:
+    """Sistemos nurodymai su dabartine data ir laiku (Claude jų pats nežino)."""
+    now = now or datetime.now().astimezone()
+    return f"{SYSTEM_PROMPT}\n\nDabar: {now:%Y-%m-%d}, {WEEKDAYS[now.weekday()]}, {now:%H:%M} (vietos laikas)."
 
 MAX_TOOL_ROUNDS = 5
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
@@ -34,18 +55,18 @@ class Brain:
         self.log = log
 
     def _tools(self) -> list[dict]:
-        return [self.launcher.tool_definition()]
+        return self.launcher.tool_definitions()
 
     def _run_tool(self, name: str, tool_input: dict[str, Any]) -> tuple[str, bool, dict[str, Any]]:
         """Grąžina (rezultato tekstas, ar klaida, žurnalo įrašas)."""
-        if name != "launch_app":
+        if name not in ("launch_app", "close_app"):
             return f"Nežinomas įrankis: {name}", True, {"tool": name, "ok": False, "error": "unknown_tool"}
         app_id = str(tool_input.get("app_id", ""))
         try:
-            app = self.launcher.launch(app_id)
+            result = self.launcher.run(name, app_id)
         except (AppNotAllowed, LaunchFailed) as exc:
             return str(exc), True, {"tool": name, "app_id": app_id, "ok": False, "error": str(exc)}
-        return f"{app.name} paleistas.", False, {"tool": name, "app_id": app_id, "ok": True}
+        return result, False, {"tool": name, "app_id": app_id, "ok": True}
 
     def handle(self, text: str) -> Reply:
         messages: list[dict[str, Any]] = [{"role": "user", "content": text}]
@@ -55,7 +76,7 @@ class Brain:
             response = self.client.beta.messages.create(
                 model=self.model,
                 max_tokens=4096,
-                system=SYSTEM_PROMPT,
+                system=system_prompt(),
                 tools=self._tools(),
                 messages=messages,
                 output_config={"effort": "low"},
