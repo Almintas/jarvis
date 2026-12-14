@@ -26,6 +26,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
+from .camera import CameraError, grab_frames  # noqa: F401  (CameraError – seniems importams)
 from .lt import clock, plain
 from .tools.base import Tool, ToolError, tool
 
@@ -36,10 +37,6 @@ KEEP_PHOTOS = 60
 # Jei išjungiant apsaugą kompiuteriu naudotasi per tiek sekundžių, pridedama nuotrauka
 DISARM_PHOTO_IF_ACTIVE_S = 60
 PHOTO_NAME = re.compile(r"^[0-9]{8}-[0-9]{6}-[a-z0-9]{1,12}\.jpg$")
-
-
-class CameraError(Exception):
-    pass
 
 
 # ---------- tikri Windows veiksmai ----------
@@ -96,37 +93,16 @@ def _lock() -> None:
 
 def _camera_photos(index: int = 0, shots: int = 2, gap_s: float = 1.5) -> list[bytes]:
     """Kelios JPEG nuotraukos iš internetinės kameros (OpenCV)."""
-    try:
-        import cv2
-    except ImportError as exc:
-        raise CameraError("Neįdiegtas OpenCV: pip install -r requirements.txt") from exc
-    backend = cv2.CAP_DSHOW if sys.platform == "win32" else cv2.CAP_ANY
-    cap = cv2.VideoCapture(index, backend)
-    if not cap.isOpened():
-        cap.release()
-        raise CameraError("Kamera nepasiekiama (išjungta ar naudojama kitos programos)")
-    try:
-        cap.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
-        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
-        out: list[bytes] = []
-        # Pirmi kadrai būna tamsūs, kol kamera prisitaiko prie šviesos
-        next_shot = time.monotonic() + 1.2
-        deadline = next_shot + shots * gap_s + 3
-        while len(out) < shots and time.monotonic() < deadline:
-            ok, frame = cap.read()
-            if not ok:
-                time.sleep(0.05)
-                continue
-            if time.monotonic() >= next_shot:
-                ok, jpg = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 85])
-                if ok:
-                    out.append(jpg.tobytes())
-                next_shot = time.monotonic() + gap_s
-        if not out:
-            raise CameraError("Kamera negrąžino vaizdo")
-        return out
-    finally:
-        cap.release()
+    import cv2
+
+    out: list[bytes] = []
+    for frame in grab_frames(index, shots, gap_s):
+        ok, jpg = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 85])
+        if ok:
+            out.append(jpg.tobytes())
+    if not out:
+        raise CameraError("Kamera negrąžino vaizdo")
+    return out
 
 
 def _screen_photo() -> bytes | None:

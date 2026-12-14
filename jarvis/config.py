@@ -62,6 +62,12 @@ class Settings:
     guard_delay_s: int = 30
     guard_lock: bool = True
     camera_index: int = 0
+    # Charakteris: 0 – be juokelių, 1 – saikingai, 2 – daugiau; vardas šauksmininku pasisveikinimams
+    humor: int = 1
+    owner_name: str = ""
+    # Veido atpažinimas: pasisveikinti, kai savininkas prisėda po tiek minučių nebuvimo
+    face_greet: bool = True
+    greet_away_min: int = 10
 
 
 def _path(value: str) -> Path:
@@ -123,6 +129,10 @@ def load_settings(env_file: Path | None = None) -> Settings:
         guard_delay_s=_int("JARVIS_GUARD_DELAY", 30),
         guard_lock=os.environ.get("JARVIS_GUARD_LOCK", "1").strip().lower() not in ("0", "false", "ne"),
         camera_index=_int("JARVIS_CAMERA", 0),
+        humor=min(_int("JARVIS_HUMOR", 1), 2),
+        owner_name=os.environ.get("JARVIS_OWNER_NAME", "").strip(),
+        face_greet=os.environ.get("JARVIS_FACE_GREET", "1").strip().lower() not in ("0", "false", "ne"),
+        greet_away_min=max(_int("JARVIS_GREET_AWAY", 10), 1),
     )
 
 
