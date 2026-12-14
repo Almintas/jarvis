@@ -11,6 +11,7 @@ Galimi žingsniai (vienas raktas kiekviename):
   {"youtube": "lofi hip hop"}   paleisti YouTube vaizdo įrašą
   {"spotify": "Imagine Dragons"} atidaryti Spotify paiešką
   {"volume": 30}                nustatyti garsą (0–100)
+  {"media": "pause"}            sustabdyti muziką ar vaizdo įrašą ("play" – tęsti)
   {"notifications": false}      nutildyti (false) arba įjungti (true) Windows pranešimus
   {"close_terminals": true}     uždaryti tuščius terminalus
   {"wait": 2}                   palaukti kelias sekundes (iki 10), pvz. kol pasileidžia programa
@@ -36,6 +37,7 @@ STEP_TOOLS: dict[str, tuple[str, Callable[[Any], dict[str, Any]]]] = {
     "youtube": ("youtube_play", lambda v: {"query": str(v)}),
     "spotify": ("spotify_search", lambda v: {"query": str(v)}),
     "volume": ("media_control", lambda v: {"action": "set_volume", "amount": int(v)}),
+    "media": ("media_control", lambda v: {"action": str(v), "amount": 0}),
     "notifications": ("notifications", lambda v: {"enabled": bool(v)}),
     "close_terminals": ("close_terminals", lambda v: {"include_busy": False}),
 }
@@ -118,6 +120,8 @@ class Routines:
                     raise ValueError(f"Rutina '{r.routine_id}': programos '{value}' nėra apps.json sąraše.")
                 if key == "close" and value not in launcher.closable:
                     raise ValueError(f"Rutina '{r.routine_id}': programos '{value}' uždaryti negalima (apps.json be 'processes').")
+                if key == "media" and value not in ("pause", "play"):
+                    raise ValueError(f"Rutina '{r.routine_id}': media turi būti „pause“ arba „play“.")
                 if key == "volume" and not (isinstance(value, int) and 0 <= value <= 100):
                     raise ValueError(f"Rutina '{r.routine_id}': garsas turi būti skaičius 0–100.")
 
@@ -201,6 +205,7 @@ def _describe(key: str, value: Any) -> str:
         "youtube": f"YouTube {value}",
         "spotify": f"Spotify {value}",
         "volume": f"garsas {value}",
+        "media": "muzika sustabdyta" if value == "pause" else "muzika tęsiama",
         "notifications": "pranešimai įjungti" if value else "pranešimai nutildyti",
         "close_terminals": "tušti terminalai uždaryti",
     }[key]

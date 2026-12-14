@@ -285,8 +285,13 @@ def test_close_and_focus_window_by_name():
 @pytest.mark.parametrize(
     "phrase, expected",
     [
-        ("Pauzė.", ("media_control", {"action": "play_pause", "amount": 0})),
-        ("Jarvis, sustabdyk muziką", ("media_control", {"action": "play_pause", "amount": 0})),
+        ("Pauzė.", ("media_control", {"action": "pause", "amount": 0})),
+        ("Jarvis, sustabdyk muziką", ("media_control", {"action": "pause", "amount": 0})),
+        ("išjunk muziką", ("media_control", {"action": "pause", "amount": 0})),
+        ("Jarvis, paleisk muziką", ("media_control", {"action": "play", "amount": 0})),
+        ("tęsk", ("media_control", {"action": "play", "amount": 0})),
+        ("Išjunk pranešimus", ("notifications", {"enabled": False})),
+        ("įjunk pranešimus", ("notifications", {"enabled": True})),
         ("Kita daina", ("media_control", {"action": "next", "amount": 0})),
         ("Garsiau", ("media_control", {"action": "volume_up", "amount": 10})),
         ("tyliau prašau", ("media_control", {"action": "volume_down", "amount": 10})),
@@ -317,7 +322,7 @@ def test_quick_commands(sites, phrase, expected):
 
 @pytest.mark.parametrize(
     "phrase",
-    ["Kas yra YouTube įkūrėjas?", "Kokie šiandien orai?", "Papasakok anekdotą", "paleisk muziką", "Kiek valandų?"],
+    ["Kas yra YouTube įkūrėjas?", "Kokie šiandien orai?", "Papasakok anekdotą", "Kiek valandų?"],
 )
 def test_questions_still_go_to_claude(sites, phrase):
     assert QuickCommands(sites).match(phrase) is None
@@ -340,7 +345,7 @@ def test_router_runs_quick_commands_without_ai(apps, log, sites):
     assert reply.actions == [{"tool": "youtube_play", "query": "believer", "ok": True, "via": "router"}]
     assert router.handle("uždaryk terminalus").text.startswith("Uždariau 1 terminalą.")
     assert killed == [25992]
-    assert router.handle("pauzė").text == "Gerai."
+    assert router.handle("pauzė").text == "Sustabdžiau."
     # programos vis dar atpažįstamos pirmiausia
     assert router.handle("paleisk raid").text == "Paleidžiu Raid: Shadow Legends."
     assert router.handle("uždaryk chrome").text == "Uždariau Chrome."
@@ -409,18 +414,34 @@ def test_pro_brain_tools_are_allowed(apps, log, sites, fake_sdk):
 
 
 @pytest.mark.parametrize(
-    "phrase",
+    "phrase, action",
     [
-        "paleisti jo YouTube vaizdu įrašą.",
-        "paleisk vaizdo įrašą",
-        "tęsk dabartinį vaizdo įrašą",
-        "susitabdyk vaidrėšą.",
-        "sustabdyk vaizdo įrašą",
-        "pristabdyk YouTube",
+        ("paleisti jo YouTube vaizdu įrašą.", "play"),
+        ("paleisk vaizdo įrašą", "play"),
+        ("tęsk dabartinį vaizdo įrašą", "play"),
+        ("susitabdyk vaidrėšą.", "pause"),
+        ("sustabdyk vaizdo įrašą", "pause"),
+        ("pristabdyk YouTube", "pause"),
     ],
 )
-def test_same_video_means_pause_or_resume_not_new_search(sites, phrase):
-    assert QuickCommands(sites).match(phrase) == ("media_control", {"action": "play_pause", "amount": 0})
+def test_same_video_means_pause_or_resume_not_new_search(sites, phrase, action):
+    assert QuickCommands(sites).match(phrase) == ("media_control", {"action": action, "amount": 0})
+
+
+def test_pause_never_resumes():
+    # Be Windows medijos sesijų „sustabdyk“ spaudžia Stop, o ne Play/Pause (kuris paleistų sustabdytą muziką)
+    d = FakeDesktop()
+    m = MediaControl(d, sessions=lambda action: False)
+    assert m.act("pause") == "Sustabdžiau."
+    assert m.act("play") == "Tęsiu."
+    assert d.keys == [("media_stop",), ("media_play_pause",)]
+    # Kai Windows sesijos veikia, klavišai nespaudžiami
+    asked = []
+    d.keys.clear()
+    m = MediaControl(d, sessions=lambda action: asked.append(action) or True)
+    m.act("pause")
+    m.act("pause")
+    assert asked == ["pause", "pause"] and d.keys == []
 
 
 def test_video_about_something_is_still_a_search(sites):
