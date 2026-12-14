@@ -218,22 +218,62 @@ const TAU = Math.PI * 2;
 // Pseudo-atsitiktinis, bet stabilus „triukšmas“
 const noise = (x) => (Math.sin(x * 1.7) + Math.sin(x * 3.1 + 1.3) * 0.6 + Math.sin(x * 7.3 + 2.1) * 0.3) / 1.9;
 
-function ring(r, w, a, glow = 8) {
-  ctx.beginPath(); ctx.arc(0, 0, r, 0, TAU);
-  ctx.lineWidth = w; ctx.strokeStyle = rgba(a); ctx.shadowBlur = glow; ctx.stroke();
+// x – piešimo kontekstas: ekranas arba talpyklos drobė
+function ring(x, r, w, a, glow = 8) {
+  x.beginPath(); x.arc(0, 0, r, 0, TAU);
+  x.lineWidth = w; x.strokeStyle = rgba(a); x.shadowBlur = glow; x.stroke();
 }
-function arc(r, a0, a1, w, a, glow = 10) {
-  ctx.beginPath(); ctx.arc(0, 0, r, a0, a1);
-  ctx.lineWidth = w; ctx.strokeStyle = rgba(a); ctx.shadowBlur = glow; ctx.stroke();
+function arc(x, r, a0, a1, w, a, glow = 10) {
+  x.beginPath(); x.arc(0, 0, r, a0, a1);
+  x.lineWidth = w; x.strokeStyle = rgba(a); x.shadowBlur = glow; x.stroke();
 }
-function ticks(r, n, len, w, a, every = 0, longLen = 0) {
-  ctx.beginPath();
+// n brūkšnelių aplink apskritimą (len < 0 – į vidų); skip: praleisti kas skip-tąjį (juos piešia kita, ilgesnė skalė)
+function ticks(x, r, n, len, w, a, glow = 4, skip = 0) {
+  x.beginPath();
   for (let i = 0; i < n; i++) {
-    const t = (i / n) * TAU, L = every && i % every === 0 ? longLen : len;
-    const c = Math.cos(t), s = Math.sin(t);
-    ctx.moveTo(c * r, s * r); ctx.lineTo(c * (r + L), s * (r + L));
+    if (skip && i % skip === 0) continue;
+    const t = (i / n) * TAU, c = Math.cos(t), s = Math.sin(t);
+    x.moveTo(c * r, s * r); x.lineTo(c * (r + len), s * (r + len));
   }
-  ctx.lineWidth = w; ctx.strokeStyle = rgba(a); ctx.shadowBlur = 4; ctx.stroke();
+  x.lineWidth = w; x.strokeStyle = rgba(a); x.shadowBlur = glow; x.stroke();
+}
+function radial(x, a, r0, r1) { const c = Math.cos(a), s = Math.sin(a); x.moveTo(c * r0, s * r0); x.lineTo(c * r1, s * r1); }
+const clamp01 = (v) => Math.max(0, Math.min(1, v));
+const pad3 = (v) => String(Math.round(v)).padStart(3, "0");
+
+// Nekintančios dalys (skalės, rėmai) nupiešiamos vieną kartą į atskirą drobę ir kas kadrą tik pasukamos.
+// Perpiešiama tik pasikeitus dydžiui ar spalvai – taip švytėjimas (shadowBlur) nekainuoja kiekviename kadre.
+const sprites = new Map();
+function sprite(name, half, draw) {
+  const key = `${Math.round(half)}|${DPR}|${col[0] >> 3},${col[1] >> 3},${col[2] >> 3}`;
+  let s = sprites.get(name);
+  if (!s) { s = { cv: document.createElement("canvas"), key: "", half }; sprites.set(name, s); }
+  if (s.key !== key) {
+    s.key = key; s.half = half;
+    const px = Math.ceil(half * 2 * DPR);
+    s.cv.width = s.cv.height = px;
+    const x = s.cv.getContext("2d");
+    x.setTransform(DPR, 0, 0, DPR, px / 2, px / 2);
+    x.globalCompositeOperation = "lighter"; x.shadowColor = rgba(0.9); x.lineCap = "butt";
+    draw(x);
+  }
+  return s;
+}
+function blit(s, angle = 0, alpha = 1) {
+  ctx.save(); ctx.shadowBlur = 0; ctx.globalAlpha = alpha;
+  if (angle) ctx.rotate(angle);
+  ctx.drawImage(s.cv, -s.half, -s.half, s.half * 2, s.half * 2);
+  ctx.restore();
+}
+const FONT = 'Bahnschrift, "Segoe UI", sans-serif';
+function spaced(x, px) { if ("letterSpacing" in x) x.letterSpacing = `${px}px`; return "letterSpacing" in x ? px : 0; }
+
+// Celių žiedas
+const CELLS = 64;
+function cellPath(x, i, r0, r1) {
+  const a0 = (i + 0.12) / CELLS * TAU, a1 = (i + 0.88) / CELLS * TAU;
+  x.moveTo(Math.cos(a0) * r1, Math.sin(a0) * r1);
+  x.arc(0, 0, r1, a0, a1); x.arc(0, 0, r0, a1, a0, true); x.closePath();
 }
 
 let last = performance.now(), rot = 0;
@@ -261,6 +301,7 @@ function frame(now) {
 
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   ctx.globalCompositeOperation = "source-over";
+  ctx.globalAlpha = 1;
   ctx.shadowBlur = 0;
   ctx.fillStyle = "#02060a"; ctx.fillRect(0, 0, W, H);
 
@@ -276,68 +317,147 @@ function frame(now) {
   ctx.shadowColor = rgba(0.9);
   ctx.lineCap = "butt";
 
-  // 1. Išorinis plonas žiedas su laipsnių skale
-  ctx.save(); ctx.rotate(rot * 0.05);
-  ring(R * 1.0, 1, 0.35, 4);
-  ticks(R * 1.0, 180, R * 0.012, 1, 0.35, 15, R * 0.035);
-  ctx.restore();
-  ctx.save(); ctx.rotate(rot * 0.05);
-  ctx.font = `${Math.max(9, R * 0.028)}px Bahnschrift, "Segoe UI", sans-serif`;
-  ctx.fillStyle = rgba(0.45); ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.shadowBlur = 0;
-  for (let i = 0; i < 12; i++) {
-    const a = (i / 12) * TAU;
-    ctx.save(); ctx.rotate(a); ctx.fillText(String(i * 30).padStart(3, "0"), 0, -R * 1.07); ctx.restore();
-  }
-  ctx.restore();
+  // 1. Išorinis rėmas: dvigubas žiedas, trijų lygių laipsnių skalė ir skaičiai (lėtai sukasi)
+  const heading = rot * 0.05;
+  blit(sprite("bezel", R * 1.16, (x) => {
+    ring(x, R, 1, 0.45, 4);
+    ring(x, R * 0.984, 0.6, 0.16, 0);
+    ticks(x, R, 360, R * 0.011, 0.7, 0.26, 0, 5);
+    ticks(x, R, 72, R * 0.022, 1, 0.45, 3, 6);
+    ticks(x, R, 12, R * 0.042, 1.5, 0.8, 6);
+    ticks(x, R * 0.976, 120, -R * 0.008, 0.7, 0.18, 0);
+    x.font = `${Math.max(9, R * 0.026)}px ${FONT}`;
+    const sp = spaced(x, Math.max(1, R * 0.005));
+    x.fillStyle = rgba(0.6); x.textAlign = "center"; x.textBaseline = "middle"; x.shadowBlur = 0;
+    for (let i = 0; i < 12; i++) {
+      x.save(); x.rotate((i / 12) * TAU); x.fillText(String(i * 30).padStart(3, "0"), sp / 2, -R * 1.085); x.restore();
+    }
+  }), heading);
 
-  // 2. Segmentuoti lankai, sukasi prieš laikrodžio rodyklę
-  ctx.save(); ctx.rotate(-rot * 0.22);
-  const segs = [[0.02, 0.21], [0.27, 0.31], [0.36, 0.58], [0.64, 0.66], [0.70, 0.93]];
-  for (const [a, b] of segs) arc(R * 0.9, a * TAU, b * TAU, R * 0.018, 0.55 + energy * 0.3, 12);
-  ctx.restore();
+  // 2. Nejudantis rėmas: rodyklė viršuje ir kampiniai laikikliai
+  blit(sprite("frame", R * 1.26, (x) => {
+    x.beginPath(); x.moveTo(0, -R * 1.118); x.lineTo(-R * 0.016, -R * 1.145); x.lineTo(R * 0.016, -R * 1.145); x.closePath();
+    x.fillStyle = rgba(0.95); x.shadowBlur = 10; x.fill();
+    x.beginPath();
+    for (let q = 0; q < 4; q++) {
+      const m = Math.PI / 4 + q * Math.PI / 2;
+      x.moveTo(Math.cos(m - 0.14) * R * 1.15, Math.sin(m - 0.14) * R * 1.15);
+      x.arc(0, 0, R * 1.15, m - 0.14, m + 0.14);
+      radial(x, m - 0.14, R * 1.15, R * 1.128); radial(x, m + 0.14, R * 1.15, R * 1.128);
+    }
+    x.lineWidth = 1.1; x.strokeStyle = rgba(0.5); x.shadowBlur = 4; x.stroke();
+  }));
 
-  // 3. Brūkšniuotas žiedas
-  ctx.save(); ctx.rotate(rot * 0.35);
-  ctx.setLineDash([R * 0.006, R * 0.02]);
-  ring(R * 0.82, R * 0.03, 0.22, 0);
-  ctx.setLineDash([]);
-  ctx.restore();
+  // 3. Segmentuoti lankai su lydinčia linija ir galiniais brūkšneliais, vienas – iš blokelių (sukasi prieš laikrodžio rodyklę)
+  blit(sprite("segs", R * 0.97, (x) => {
+    const segs = [[0.02, 0.21], [0.27, 0.31], [0.36, 0.58], [0.64, 0.66]];
+    for (const [a, b] of segs) {
+      arc(x, R * 0.9, a * TAU, b * TAU, R * 0.014, 1, 12);
+      if (b - a > 0.05) arc(x, R * 0.934, (a + 0.015) * TAU, (b - 0.015) * TAU, 1, 0.45, 0);
+    }
+    x.beginPath();
+    for (const [a, b] of segs) { radial(x, a * TAU, R * 0.878, R * 0.948); radial(x, b * TAU, R * 0.878, R * 0.948); }
+    x.lineWidth = 1; x.strokeStyle = rgba(0.75); x.shadowBlur = 4; x.stroke();
+    const n = 16, a0 = 0.70, step = (0.93 - a0) / n;
+    x.beginPath();
+    for (let i = 0; i < n; i++) {
+      const s0 = (a0 + i * step) * TAU, s1 = (a0 + (i + 0.62) * step) * TAU;
+      x.moveTo(Math.cos(s0) * R * 0.9, Math.sin(s0) * R * 0.9); x.arc(0, 0, R * 0.9, s0, s1);
+    }
+    x.lineWidth = R * 0.026; x.strokeStyle = rgba(0.85); x.shadowBlur = 10; x.stroke();
+  }), -rot * 0.22, 0.6 + energy * 0.4);
 
-  // 4. Plonas vidinis žiedas + du „radaro“ lankai (greitėja galvojant)
-  ring(R * 0.74, 1.2, 0.5, 6);
-  ctx.save(); ctx.rotate(rot * 0.9);
-  arc(R * 0.70, 0, TAU * 0.12, R * 0.008, 0.9, 16);
-  arc(R * 0.70, Math.PI, Math.PI + TAU * 0.12, R * 0.008, 0.9, 16);
-  ctx.restore();
-  if (state === "thinking") {
-    ctx.save(); ctx.rotate(-rot * 1.6);
-    const sweep = ctx.createConicGradient ? ctx.createConicGradient(0, 0, 0) : null;
-    if (sweep) {
-      sweep.addColorStop(0, rgba(0)); sweep.addColorStop(0.85, rgba(0)); sweep.addColorStop(1, rgba(0.28));
-      ctx.fillStyle = sweep; ctx.shadowBlur = 0;
-      ctx.beginPath(); ctx.arc(0, 0, R * 0.74, 0, TAU); ctx.arc(0, 0, R * 0.36, 0, TAU, true); ctx.fill("evenodd");
+  // 4. Celių žiedas: tamsios celės ir per jas bėganti šviesa (greitis ir „galvų“ skaičius pagal būseną)
+  const c0 = R * 0.80, c1 = R * 0.85, cellRot = rot * 0.12;
+  blit(sprite("cells", R * 0.87, (x) => {
+    x.beginPath(); for (let i = 0; i < CELLS; i++) cellPath(x, i, c0, c1);
+    x.fillStyle = rgba(0.07); x.shadowBlur = 0; x.fill();
+    x.lineWidth = 0.8; x.strokeStyle = rgba(0.3); x.stroke();
+  }), cellRot);
+  {
+    const heads = { idle: 1, listening: 2, thinking: 3, speaking: 2, error: 1, off: 0 }[state] ?? 1;
+    const TRAIL = 9, pos = rot * 2.6;
+    ctx.save(); ctx.rotate(cellRot);
+    for (let j = 0; j < TRAIL && heads; j++) {
+      ctx.beginPath();
+      for (let h = 0; h < heads; h++) cellPath(ctx, ((Math.floor(pos) - j + h * CELLS / heads) % CELLS + CELLS) % CELLS, c0, c1);
+      ctx.fillStyle = rgba((0.75 + energy * 0.25) * Math.pow(1 - j / TRAIL, 1.6));
+      ctx.shadowBlur = j === 0 ? 14 : 0; ctx.fill();
     }
     ctx.restore();
   }
 
-  // 5. Garso spinduliai aplink branduolį
-  const N = 96, r0 = R * 0.42;
-  ctx.beginPath();
-  for (let i = 0; i < N; i++) {
-    const a = (i / N) * TAU + rot * 0.1;
-    const v = Math.max(0, 0.15 + level * (0.55 + 0.45 * noise(i * 0.7 + t * 6)) );
-    const len = R * (0.02 + 0.2 * v);
-    const c = Math.cos(a), s = Math.sin(a);
-    ctx.moveTo(c * r0, s * r0); ctx.lineTo(c * (r0 + len), s * (r0 + len));
+  // 5. Vidinis žiedas su mazgais ir smulkia skale + du „radaro“ lankai su uodega
+  blit(sprite("inner", R * 0.78, (x) => {
+    ring(x, R * 0.74, 1.2, 0.5, 6);
+    ticks(x, R * 0.745, 180, R * 0.009, 0.7, 0.22, 0);
+    x.beginPath();
+    for (let q = 0; q < 8; q++) { const a = q / 8 * TAU + TAU / 16, rr = Math.max(1.5, R * 0.005);
+      x.moveTo(Math.cos(a) * R * 0.74 + rr, Math.sin(a) * R * 0.74); x.arc(Math.cos(a) * R * 0.74, Math.sin(a) * R * 0.74, rr, 0, TAU); }
+    x.fillStyle = rgba(0.95); x.shadowBlur = 8; x.fill();
+  }));
+  blit(sprite("radar", R * 0.73, (x) => {
+    for (const b of [0, Math.PI]) {
+      arc(x, R * 0.70, b, b + TAU * 0.12, R * 0.008, 0.95, 16);
+      arc(x, R * 0.70, b - TAU * 0.07, b, R * 0.003, 0.4, 0);
+      x.beginPath(); radial(x, b + TAU * 0.12, R * 0.682, R * 0.718);
+      x.lineWidth = 1.2; x.strokeStyle = rgba(1); x.shadowBlur = 8; x.stroke();
+    }
+  }), rot * 0.9);
+  if (state === "thinking" && ctx.createConicGradient) {
+    ctx.save(); ctx.rotate(-rot * 1.6);
+    const sweep = ctx.createConicGradient(0, 0, 0);
+    sweep.addColorStop(0, rgba(0)); sweep.addColorStop(0.85, rgba(0)); sweep.addColorStop(1, rgba(0.26));
+    ctx.fillStyle = sweep; ctx.shadowBlur = 0;
+    ctx.beginPath(); ctx.arc(0, 0, R * 0.74, 0, TAU); ctx.arc(0, 0, R * 0.36, 0, TAU, true); ctx.fill("evenodd");
+    ctx.restore();
   }
-  ctx.lineWidth = Math.max(1.5, R * 0.008); ctx.strokeStyle = rgba(0.6); ctx.shadowBlur = 10; ctx.stroke();
 
-  // 6. Smulki skalė prie branduolio
-  ctx.save(); ctx.rotate(-rot * 0.15);
-  ticks(R * 0.37, 60, R * 0.015, 1, 0.5, 5, R * 0.03);
-  ctx.restore();
+  // 6. Instrumentų skalės: kairėje – garso lygis, dešinėje – apkrova
+  const GA = 0.5, gr = R * 0.664;
+  blit(sprite("gauges", R * 0.7, (x) => {
+    for (const c of [Math.PI, 0]) {
+      arc(x, gr, c - GA, c + GA, 1, 0.4, 0);
+      arc(x, gr + R * 0.014, c - GA, c + GA, R * 0.008, 0.08, 0);
+      x.beginPath();
+      for (let j = 0; j <= 20; j++) radial(x, c - GA + j / 20 * 2 * GA, gr, gr - (j % 5 ? R * 0.011 : R * 0.024));
+      x.lineWidth = 0.9; x.strokeStyle = rgba(0.45); x.shadowBlur = 0; x.stroke();
+    }
+  }));
+  const gL = clamp01(level * 1.1);
+  const gR = clamp01(0.12 + energy * 0.8 + (state === "thinking" ? 0.22 * Math.abs(Math.sin(t * 2.2)) : 0));
+  ctx.beginPath();
+  ctx.arc(0, 0, gr + R * 0.014, Math.PI - GA, Math.PI - GA + 2 * GA * gL);
+  ctx.moveTo(Math.cos(GA - 2 * GA * gR) * (gr + R * 0.014), Math.sin(GA - 2 * GA * gR) * (gr + R * 0.014));
+  ctx.arc(0, 0, gr + R * 0.014, GA - 2 * GA * gR, GA);
+  ctx.lineWidth = R * 0.008; ctx.strokeStyle = rgba(0.85); ctx.shadowBlur = 10; ctx.stroke();
 
-  // 7. Branduolys: pulsuojantis švytėjimas
+  // 7. Garso spinduliai: simetriški kaip ekvalaizeris, gradientas į ryškias viršūnėles
+  const N = 96, r0 = R * 0.42, maxLen = R * 0.2;
+  const bars = new Path2D(), tips = new Path2D();
+  for (let i = 0; i < N; i++) {
+    const m = Math.min(i, N - i);
+    const a = (i / N) * TAU - Math.PI / 2;
+    const v = Math.max(0, 0.15 + level * (0.55 + 0.45 * noise(m * 0.7 + t * 6)));
+    const len = Math.min(maxLen, R * (0.02 + 0.2 * v));
+    const c = Math.cos(a), s = Math.sin(a), e = r0 + len, tl = Math.min(len, R * 0.01);
+    bars.moveTo(c * r0, s * r0); bars.lineTo(c * (e - tl), s * (e - tl));
+    tips.moveTo(c * (e - tl), s * (e - tl)); tips.lineTo(c * e, s * e);
+  }
+  const bgr = ctx.createRadialGradient(0, 0, r0, 0, 0, r0 + maxLen);
+  bgr.addColorStop(0, rgba(0.12)); bgr.addColorStop(1, rgba(0.75));
+  ctx.lineWidth = Math.max(1.5, R * 0.0075);
+  ctx.strokeStyle = bgr; ctx.shadowBlur = 4; ctx.stroke(bars);
+  ctx.strokeStyle = rgba(1); ctx.shadowBlur = 10; ctx.stroke(tips);
+
+  // 8. Smulki skalė prie branduolio
+  blit(sprite("fine", R * 0.42, (x) => {
+    ticks(x, R * 0.37, 60, R * 0.015, 1, 0.5, 4, 5);
+    ticks(x, R * 0.37, 12, R * 0.03, 1.3, 0.75, 6);
+    ring(x, R * 0.362, 0.6, 0.22, 0);
+  }), -rot * 0.15);
+
+  // 9. Branduolys: pulsuojantis švytėjimas, segmentuotas žiedas, kryžiukas ir du šešiakampiai
   const pulse = 1 + 0.04 * Math.sin(t * (state === "idle" ? 1.6 : 3)) + level * 0.18;
   const cr = R * 0.3 * pulse;
   ctx.shadowBlur = 0;
@@ -347,30 +467,67 @@ function frame(now) {
   g.addColorStop(0.5, rgba(0.28));
   g.addColorStop(1, rgba(0));
   ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, cr * 1.6, 0, TAU); ctx.fill();
-  ring(cr * 0.62, 2, 0.8, 18);
-  // Vidinis šešiakampis (originalus motyvas)
-  ctx.save(); ctx.rotate(rot * 0.5);
+  ring(ctx, cr * 0.62, 2, 0.8, 18);
+  ctx.save(); ctx.rotate(-rot * 0.8);
   ctx.beginPath();
-  for (let i = 0; i <= 6; i++) { const a = i / 6 * TAU; ctx.lineTo(Math.cos(a) * cr * 0.42, Math.sin(a) * cr * 0.42); }
-  ctx.lineWidth = 1.2; ctx.strokeStyle = rgba(0.4); ctx.shadowBlur = 6; ctx.stroke();
+  for (let q = 0; q < 3; q++) { const a = q / 3 * TAU; ctx.moveTo(Math.cos(a) * cr * 0.76, Math.sin(a) * cr * 0.76); ctx.arc(0, 0, cr * 0.76, a, a + TAU * 0.25); }
+  ctx.lineWidth = 1.3; ctx.strokeStyle = rgba(0.6); ctx.shadowBlur = 6; ctx.stroke();
   ctx.restore();
+  ctx.beginPath();
+  for (let q = 0; q < 4; q++) radial(ctx, q * Math.PI / 2, R * 0.27, R * 0.33);
+  ctx.lineWidth = 1; ctx.strokeStyle = rgba(0.55); ctx.shadowBlur = 0; ctx.stroke();
+  for (const [sz, sp, al] of [[0.42, 0.5, 0.4], [0.3, -0.7, 0.22]]) {
+    ctx.save(); ctx.rotate(rot * sp);
+    ctx.beginPath();
+    for (let i = 0; i <= 6; i++) { const a = i / 6 * TAU; ctx.lineTo(Math.cos(a) * cr * sz, Math.sin(a) * cr * sz); }
+    ctx.lineWidth = 1.2; ctx.strokeStyle = rgba(al); ctx.shadowBlur = 6; ctx.stroke();
+    ctx.restore();
+  }
 
-  // 8. Užrašai
+  // 10. Užrašai
   ctx.globalCompositeOperation = "source-over";
-  ctx.shadowBlur = 14; ctx.shadowColor = rgba(1);
   ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  ctx.shadowBlur = 14; ctx.shadowColor = rgba(1);
   ctx.fillStyle = "rgba(240,252,255,0.95)";
-  ctx.font = `600 ${Math.max(14, R * 0.085)}px Bahnschrift, "Segoe UI", sans-serif`;
-  ctx.fillText("JARVIS", 0, 0);
-  ctx.shadowBlur = 8;
-  ctx.fillStyle = rgba(0.95);
-  ctx.font = `${Math.max(10, R * 0.04)}px Bahnschrift, "Segoe UI", sans-serif`;
+  ctx.font = `600 ${Math.max(14, R * 0.082)}px ${FONT}`;
+  let sp = spaced(ctx, R * 0.014);
+  ctx.fillText("JARVIS", sp / 2, 0);
+  // Būsena po apskritimu tarp dviejų plonų linijų
+  ctx.font = `${Math.max(10, R * 0.034)}px ${FONT}`;
+  sp = spaced(ctx, Math.max(2, R * 0.011));
   const blink = state === "thinking" ? (Math.sin(t * 8) > 0 ? "•" : " ") : "";
-  ctx.fillText(`${S.label} ${blink}`.trim(), 0, R * 1.19);
-
+  const label = `${S.label} ${blink}`.trim(), ly = R * 1.2;
+  const lw = ctx.measureText(S.label).width / 2 + R * 0.035;
+  ctx.shadowBlur = 8; ctx.fillStyle = rgba(0.95);
+  ctx.fillText(label, sp / 2, ly);
+  ctx.shadowBlur = 0; ctx.beginPath();
+  for (const s of [-1, 1]) {
+    ctx.moveTo(s * lw, ly); ctx.lineTo(s * (lw + R * 0.09), ly);
+    ctx.moveTo(s * (lw + R * 0.09), ly - R * 0.008); ctx.lineTo(s * (lw + R * 0.09), ly + R * 0.008);
+  }
+  ctx.lineWidth = 1; ctx.strokeStyle = rgba(0.5); ctx.stroke();
+  // Horizontalios gairės su rodmenimis (ilgis – kiek leidžia vieta tarp skydelių)
+  const hx = Math.max(R * 1.2, Math.min(R * 1.42, W / 2 - sideInset - 14));
+  ctx.beginPath();
+  for (const s of [-1, 1]) {
+    ctx.moveTo(s * R * 1.105, 0); ctx.lineTo(s * hx, 0);
+    ctx.moveTo(s * hx, -R * 0.014); ctx.lineTo(s * hx, R * 0.014);
+  }
+  ctx.lineWidth = 0.9; ctx.strokeStyle = rgba(0.42); ctx.stroke();
+  ctx.font = `${Math.max(9, R * 0.023)}px ${FONT}`;
+  spaced(ctx, Math.max(1, R * 0.005));
+  ctx.textBaseline = "alphabetic"; ctx.fillStyle = rgba(0.7);
+  const hdg = (((heading * 180 / Math.PI) % 360 + 360) % 360).toFixed(1).padStart(5, "0");
+  ctx.textAlign = "left"; ctx.fillText(`AUD ${pad3(gL * 100)}`, -hx, -R * 0.022);
+  ctx.textAlign = "right"; ctx.fillText(`${hdg}°`, hx, -R * 0.022);
+  ctx.textBaseline = "top"; ctx.fillStyle = rgba(0.32);
+  ctx.font = `${Math.max(8, R * 0.018)}px ${FONT}`;
+  ctx.textAlign = "left"; ctx.fillText("GARSAS", -hx, R * 0.024);
+  ctx.textAlign = "right"; ctx.fillText("KURSAS", hx, R * 0.024);
+  spaced(ctx, 0);
   // Kampų informacija
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
-  ctx.shadowBlur = 0; ctx.textAlign = "left"; ctx.fillStyle = rgba(0.45);
+  ctx.shadowBlur = 0; ctx.textAlign = "left"; ctx.textBaseline = "middle"; ctx.fillStyle = rgba(0.45);
   ctx.font = "11px Bahnschrift, 'Segoe UI', sans-serif";
   const d = new Date();
   if (!sideInset) ctx.fillText(d.toLocaleTimeString("lt-LT"), 18, 22 + topInset);
