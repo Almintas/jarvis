@@ -19,6 +19,16 @@ class Prefs(context: Context) {
         get() = sp.getString("home_devices", "{}") ?: "{}"
         set(v) = sp.edit().putString("home_devices", v).apply()
 
+    /** Pranešti kompiuteriui, kai išeinu iš namų ir grįžtu (automatizacijoms). */
+    var reportPresence: Boolean
+        get() = sp.getBoolean("report_presence", true)
+        set(v) = sp.edit().putBoolean("report_presence", v).apply()
+
+    /** Namų Wi-Fi „pirštų atspaudas“ (maršrutizatorius ir potinklis), kai paskutinį kartą atsiliepė siurblys ar TV. */
+    var homeNetwork: String
+        get() = sp.getString("home_network", "") ?: ""
+        set(v) = sp.edit().putString("home_network", v).apply()
+
     /** openWakeWord slenkstis: didesnis = rečiau suveikia per klaidą, bet reikia aiškiau ištarti. */
     var threshold: Float
         get() = sp.getFloat("threshold", 0.5f)

@@ -11,13 +11,16 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 /**
@@ -85,6 +88,10 @@ class MainActivity : AppCompatActivity() {
             else JarvisService.stop(this)
         }
         findViewById<Button>(R.id.talk).setOnClickListener { talk() }
+        homeButton(R.id.vacuumStart, "vacuum", "start", "įjunk siurblį")
+        homeButton(R.id.vacuumDock, "vacuum", "dock", "siurbly, grįžk į bazę")
+        homeButton(R.id.tvOn, "tv", "on", "įjunk televizorių")
+        homeButton(R.id.tvOff, "tv", "off", "išjunk televizorių")
 
         observeStatus()
         if (!prefs.isConfigured && !prefs.hasGeminiKey && !prefs.hasClaudeKey && savedInstanceState == null) openSettings()
@@ -100,6 +107,33 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         hud.onResume()
         findViewById<TextView>(R.id.hint).text = hintText(JarvisStatus.state.value)
+        showHomeButtons()
+    }
+
+    /** Mygtukai rodomi tik tiems įrenginiams, kurių nustatymus telefonas jau gavo iš kompiuterio. */
+    private fun showHomeButtons() {
+        val cfg = runCatching { JSONObject(prefs.homeDevices) }.getOrDefault(JSONObject())
+        val vacuum = cfg.optJSONObject("vacuum") != null
+        val tv = cfg.optJSONObject("tv") != null
+        findViewById<View>(R.id.vacuumStart).visibility = if (vacuum) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.vacuumDock).visibility = if (vacuum) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.tvOn).visibility = if (tv) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.tvOff).visibility = if (tv) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.homeRow).visibility = if (vacuum || tv) View.VISIBLE else View.GONE
+    }
+
+    private fun homeButton(id: Int, device: String, action: String, phrase: String) {
+        findViewById<Button>(id).setOnClickListener { button ->
+            button.isEnabled = false
+            lifecycleScope.launch {
+                val text = withContext(Dispatchers.IO) {
+                    runCatching { HomeRemote.run(applicationContext, prefs, device, action, phrase) }
+                        .getOrElse { "Nepavyko: ${it.message ?: "nežinoma klaida"}" }
+                }
+                button.isEnabled = true
+                Toast.makeText(this@MainActivity, text, Toast.LENGTH_LONG).show()
+            }
+        }
     }
 
     override fun onPause() {

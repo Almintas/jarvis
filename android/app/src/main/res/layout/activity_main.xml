@@ -82,6 +82,80 @@
             android:textColor="#6F97A8"
             android:textSize="13sp" />
 
+        <!-- Siurblys ir televizorius vienu paspaudimu, ir ne namie (per kompiuterį ir Tailscale) -->
+        <LinearLayout
+            android:id="@+id/homeRow"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="10dp"
+            android:orientation="horizontal"
+            android:visibility="gone">
+
+            <Button
+                android:id="@+id/vacuumStart"
+                android:layout_width="0dp"
+                android:layout_height="40dp"
+                android:layout_marginStart="3dp"
+                android:layout_marginEnd="3dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_pill"
+                android:minWidth="0dp"
+                android:paddingStart="4dp"
+                android:paddingEnd="4dp"
+                android:text="Siurbti"
+                android:textAllCaps="false"
+                android:textColor="#BFE9F7"
+                android:textSize="12sp" />
+
+            <Button
+                android:id="@+id/vacuumDock"
+                android:layout_width="0dp"
+                android:layout_height="40dp"
+                android:layout_marginStart="3dp"
+                android:layout_marginEnd="3dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_pill"
+                android:minWidth="0dp"
+                android:paddingStart="4dp"
+                android:paddingEnd="4dp"
+                android:text="Siurblys į bazę"
+                android:textAllCaps="false"
+                android:textColor="#BFE9F7"
+                android:textSize="12sp" />
+
+            <Button
+                android:id="@+id/tvOn"
+                android:layout_width="0dp"
+                android:layout_height="40dp"
+                android:layout_marginStart="3dp"
+                android:layout_marginEnd="3dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_pill"
+                android:minWidth="0dp"
+                android:paddingStart="4dp"
+                android:paddingEnd="4dp"
+                android:text="TV įjungti"
+                android:textAllCaps="false"
+                android:textColor="#BFE9F7"
+                android:textSize="12sp" />
+
+            <Button
+                android:id="@+id/tvOff"
+                android:layout_width="0dp"
+                android:layout_height="40dp"
+                android:layout_marginStart="3dp"
+                android:layout_marginEnd="3dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_pill"
+                android:minWidth="0dp"
+                android:paddingStart="4dp"
+                android:paddingEnd="4dp"
+                android:text="TV išjungti"
+                android:textAllCaps="false"
+                android:textColor="#BFE9F7"
+                android:textSize="12sp" />
+        </LinearLayout>
+
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

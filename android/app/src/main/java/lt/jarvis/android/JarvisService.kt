@@ -10,6 +10,10 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.media.AudioFormat
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaRecorder
@@ -73,6 +77,12 @@ class JarvisService : Service() {
     private var monitorTask: ScheduledFuture<*>? = null
     // Kompiuterio pranešimai telefone ir užrašų sinchronizavimas (kas 15 s, kai kompiuteris pasiekiamas)
     private var phoneSyncTask: ScheduledFuture<*>? = null
+    // Ar telefonas namie (namų Wi-Fi tinkle): automatizacijoms ir kad žinotume, ar siurblį galima valdyti tiesiogiai
+    private var presenceTask: ScheduledFuture<*>? = null
+    @Volatile private var atHome: Boolean? = null
+    @Volatile private var reportedHome: Boolean? = null
+    @Volatile private var reportedAt = 0L
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
     @Volatile private var notesSyncedAt = 0L
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -138,6 +148,54 @@ class JarvisService : Service() {
         monitorTask = monitor.scheduleWithFixedDelay({ checkLaptop() }, 30, 30, TimeUnit.SECONDS)
         phoneSyncTask?.cancel(false)
         phoneSyncTask = monitor.scheduleWithFixedDelay({ syncPhone() }, 5, 15, TimeUnit.SECONDS)
+        presenceTask?.cancel(false)
+        presenceTask = monitor.scheduleWithFixedDelay({ checkPresence() }, 10, PRESENCE_CHECK_S, TimeUnit.SECONDS)
+        watchWifi()
+    }
+
+    /** Prisijungus ar atsijungus nuo Wi-Fi buvimas namie patikrinamas iškart, nelaukiant kito karto. */
+    private fun watchWifi() {
+        val cm = getSystemService(ConnectivityManager::class.java) ?: return
+        networkCallback?.let { runCatching { cm.unregisterNetworkCallback(it) } }
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) = schedulePresence()
+            override fun onLost(network: Network) = schedulePresence()
+        }
+        try {
+            cm.registerNetworkCallback(
+                NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build(), cb,
+            )
+            networkCallback = cb
+        } catch (e: Exception) {
+            Log.w(TAG, "network callback", e)
+        }
+    }
+
+    private fun schedulePresence() {
+        if (running.get()) runCatching { monitor.schedule({ checkPresence() }, 5, TimeUnit.SECONDS) }
+    }
+
+    /**
+     * Ar telefonas namie, ir pranešimas kompiuteriui (POST /presence): pasikeitus iškart, kitaip kas 5 min.
+     * Išėjimą kompiuteris užskaito tik po kelių minučių be namų Wi-Fi, todėl trumpas dingimas nieko nepaleidžia.
+     */
+    private fun checkPresence() {
+        val isHome: Boolean = runCatching { HomePresence.check(this, prefs) }
+            .onFailure { Log.w(TAG, "presence", it) }
+            .getOrNull() ?: return
+        if (atHome != isHome) Log.i(TAG, if (isHome) "Telefonas namie" else "Telefonas ne namie")
+        atHome = isHome
+        if (!prefs.reportPresence || !laptopOnline || !prefs.isConfigured) return
+        val now = System.currentTimeMillis()
+        if (isHome == reportedHome && now - reportedAt < PRESENCE_REPORT_MS) return
+        try {
+            JarvisApi(prefs.serverUrl, prefs.token).presence(isHome)
+            reportedHome = isHome
+            reportedAt = now
+        } catch (e: Exception) {
+            // Senas serveris be /presence ar laikina klaida: bandysime kitą kartą
+            Log.w(TAG, "presence report", e)
+        }
     }
 
     /** Parodo naujus kompiuterio pranešimus ir sinchronizuoja užrašus bei sąrašus. */
@@ -193,7 +251,10 @@ class JarvisService : Service() {
         JarvisStatus.update { it.copy(laptop = online) }
         if (!changed) return
         Log.i(TAG, if (online) "Kompiuteris pasiekiamas" else "Kompiuteris nepasiekiamas: veikiu telefone")
-        if (online) serverDownUntil = 0L
+        if (online) {
+            serverDownUntil = 0L
+            reportedAt = 0L // kompiuteris vėl pasiekiamas: pranešime, ar esame namie
+        }
         // Režime „Jarvis“ vardą atpažįsta kompiuteris, todėl be jo klausomasi „Hey Jarvis“ telefone
         if (prefs.wakeMode == Prefs.WAKE_NAME && running.get()) reload.set(true)
         if (running.get() && JarvisStatus.state.value.phase == Phase.WAITING) setPhase(Phase.WAITING)
@@ -205,6 +266,12 @@ class JarvisService : Service() {
         monitorTask = null
         phoneSyncTask?.cancel(false)
         phoneSyncTask = null
+        presenceTask?.cancel(false)
+        presenceTask = null
+        networkCallback?.let { cb ->
+            runCatching { getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(cb) }
+        }
+        networkCallback = null
         audioThread?.join(2000)
         audioThread = null
         wakeLock?.takeIf { it.isHeld }?.release()
@@ -507,7 +574,13 @@ class JarvisService : Service() {
                 return prefs.followUp
             }
         }
-        // Siurblys ir televizorius tiesiai iš telefono (namų Wi-Fi), kai kompiuteris išjungtas
+        // Siurblys ir televizorius tiesiai iš telefono (namų Wi-Fi), kai kompiuteris išjungtas.
+        // Ne namie jų pasiekti negalima: pasakome kodėl, užuot laukę, kol baigsis ryšio bandymai.
+        if (atHome == false && HomeCommands.parse(command, home.vacuumName) != null) {
+            JarvisStatus.update { it.copy(reply = HomeRemote.AWAY, error = "") }
+            say(HomeRemote.AWAY, null)
+            return prefs.followUp
+        }
         home.handle(command)?.let { reply ->
             Log.i(TAG, "Namai: $command -> $reply")
             JarvisStatus.update { it.copy(reply = reply, error = "") }
@@ -828,6 +901,8 @@ class JarvisService : Service() {
         private const val TIMER_NOTIFICATION_ID = 1000
         private const val HOME_SYNC_MS = 30 * 60_000L
         private const val NOTES_SYNC_MS = 2 * 60_000L
+        private const val PRESENCE_CHECK_S = 60L
+        private const val PRESENCE_REPORT_MS = 5 * 60_000L
         // Pokalbio tęsinio laukiama ~6 s (gabalas = 80 ms); gyvas vertimas baigiasi po 5 min. tylos
         private const val FOLLOW_UP_CHUNKS = 75
         private const val INTERPRET_IDLE_CHUNKS = 5 * 60 * 1000 / 80

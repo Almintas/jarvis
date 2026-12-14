@@ -63,6 +63,10 @@ Naujas žinutes Jarvis gali perskaityti ir pats, vos jos ateina (nustatymuose �
 
 **Kompiuterio pranešimai.** Kai siurblys baigia valyti, ateina naujas laiškas, baigiasi siuntimas ar ilgas darbas kompiuteryje, telefonas parodo pranešimą (kas 15 s klausia kompiuterio per Tailscale). Išjungiama nustatymuose „Rodyti kompiuterio pranešimus“.
 
+**Siurblys ir televizorius iš bet kur.** Pagrindiniame ekrane yra mygtukai **Siurbti**, **Siurblys į bazę**, **TV įjungti** ir **TV išjungti**. Jie, kaip ir balso komandos, veikia ir ne namie: komandą įvykdo kompiuteris per Tailscale. Jei kompiuteris išjungtas, namie telefonas valdo pats, o ne namie pasako, kad be kompiuterio negali.
+
+**Automatizacijos („kai išeinu iš namų, įjunk siurblį“).** Kol Jarvis klausosi, telefonas kas minutę tikrina, ar yra namų Wi-Fi tinkle (ar jame atsiliepia siurblys ar televizorius), ir praneša tai kompiuteriui. Vietos leidimo nereikia. Išjungti: nustatymuose „Pranešti kompiuteriui, kai išeinu iš namų ir grįžtu“. Jarvio klausimams („Gal įjungti nakties režimą?“) pranešime yra mygtukai **Taip** ir **Ne**. Plačiau – [pagrindiniame README](../README.md#automatizacijos).
+
 **Užrašai ir sąrašai.** Sąrašo ženkliukas pagrindinio ekrano viršuje atidaro tuos pačius užrašus ir pirkinių sąrašą kaip kompiuteryje. Palieskite dalyką, kad išbrauktumėte, ilgai palaikykite, kad ištrintumėte. Be ryšio sąrašas matomas, o pakeitimai nusiunčiami vėliau.
 
 **Leidimai** (Nustatymai → „Telefono valdymas“):
@@ -125,6 +129,9 @@ app/src/main/java/lt/jarvis/android/
   PhoneBrain.kt         telefono režimas: komandos be rakto -> Claude (jei raktas) -> Gemini (jei raktas)
   HomeCommands.kt       siurblio ir televizoriaus komandų atpažinimas (be AI)
   HomeDevices.kt        siurblys (Miio.kt, UDP) ir LG televizorius (webOS WebSocket, NetCast, Wake-on-LAN) be kompiuterio
+  HomePresence.kt       ar telefonas namie (namų Wi-Fi + atsiliepia siurblys ar TV), praneša /presence
+  HomeRemote.kt         siurblio ir TV mygtukai: per kompiuterį (/home/...) arba tiesiogiai namie
+  OfferReceiver.kt      „Taip“ / „Ne“ automatizacijos pranešime (/automations/offers/...)
   PhoneTools.kt         telefono režimas be rakto: laikas, orai (Open-Meteo), laikmačiai ir priminimai
   GeminiBrain.kt        telefono režimas: nemokamas Gemini API su įrankiais (orai, laikmatis)
   PhoneCommands.kt      telefono valdymo komandų atpažinimas (grynas Kotlin, testai src/test)

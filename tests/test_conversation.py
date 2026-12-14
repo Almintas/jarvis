@@ -275,6 +275,21 @@ def test_follow_up_off_returns_to_waiting():
     assert a.api.commands == ["koks oras?"]
 
 
+def test_question_announcement_listens_for_answer():
+    a = assistant(loud(5) + quiet(40), SeqSTT("taip"), ChatAPI("Nakties režimas įjungtas."))
+    a.announcements.put("Jau 22 valanda. Gal įjungti nakties režimą?")
+    assert a.announce_pending() is True
+    assert a.api.commands == ["taip"]
+    assert a.api.states[-1][0] == "idle"
+
+
+def test_plain_announcement_does_not_listen():
+    a = assistant(loud(5) + quiet(40), SeqSTT("taip"))
+    a.announcements.put("Primenu: išjungti orkaitę.")
+    a.announce_pending()
+    assert a.api.commands == [] and a.stt.calls == 0
+
+
 def test_goodbye_ends_conversation_without_reply():
     frames = loud(5) + quiet(10) + loud(5) + quiet(40)
     a = assistant(frames, SeqSTT("Jarvis, koks oras?", "Ačiū!"))

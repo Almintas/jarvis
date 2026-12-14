@@ -1,0 +1,20 @@
+{
+  "_comment": "Automatizacijos: Jarvis pats atlieka komandą, kai kas nors įvyksta. 'when': {\"event\": \"leave_home\"} (išėjai iš namų – telefonas paliko namų Wi-Fi), {\"event\": \"arrive_home\"} (grįžai) arba {\"time\": \"22:00\", \"days\": \"kasdien\"} (days: kasdien, darbo dienomis, savaitgaliais arba [\"pirmadienis\", \"penktadienis\"]). 'do' – veiksmai iš eilės: {\"command\": \"įjunk siurblį\"} (bet kuri Jarvio komanda, kaip ją sakytum balsu), {\"ask\": \"Gal įjungti nakties režimą?\", \"command\": \"nakties režimas\"} (pirma paklausia, vykdo tik po „taip“), {\"say\": \"tekstas\"} (tik pasakyti). 'only' (nebūtina): {\"between\": [\"08:00\", \"21:00\"]} – tik šiuo paros metu, {\"once_a_day\": true} – ne dažniau kaip kartą per dieną. Balsu sukurtos taisyklės saugomos data/automations.json. Pakeitus šį failą, serverį reikia perkrauti.",
+  "automations": [
+    {
+      "id": "siurblys_isejus",
+      "name": "Siurblys, kai išeinu iš namų",
+      "enabled": true,
+      "when": {"event": "leave_home"},
+      "only": {"between": ["08:00", "21:00"], "once_a_day": true},
+      "do": [{"command": "įjunk siurblį"}]
+    },
+    {
+      "id": "nakties_pasiulymas",
+      "name": "Pasiūlyti nakties režimą",
+      "enabled": true,
+      "when": {"time": "22:00", "days": "kasdien"},
+      "do": [{"ask": "Jau 22 valanda. Gal įjungti nakties režimą?", "command": "nakties režimas"}]
+    }
+  ]
+}

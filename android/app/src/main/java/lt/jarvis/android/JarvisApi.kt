@@ -52,6 +52,24 @@ class JarvisApi(private val baseUrl: String, private val token: String) {
             readTimeoutMs = 15_000)),
     )
 
+    /** Siurblys ar televizorius per kompiuterį (veikia bet kur per Tailscale). Grąžina atsakymo tekstą. */
+    fun home(device: String, action: String): String = JSONObject(
+        String(request("POST", "/home/$device", JSONObject().put("action", action).toString().toByteArray(),
+            "application/json", readTimeoutMs = 30_000)),
+    ).optString("text")
+
+    /** Telefonas praneša, ar jis namų tinkle (automatizacijoms „kai išeinu iš namų ...“). */
+    fun presence(home: Boolean) {
+        request("POST", "/presence", JSONObject().put("home", home).toString().toByteArray(), "application/json",
+            readTimeoutMs = 15_000)
+    }
+
+    /** Atsakymas į automatizacijos pasiūlymą („Gal įjungti nakties režimą?“). */
+    fun answerOffer(offer: Long, accept: Boolean): String = JSONObject(
+        String(request("POST", "/automations/offers/$offer", JSONObject().put("accept", accept).toString().toByteArray(),
+            "application/json", readTimeoutMs = 60_000)),
+    ).optString("text")
+
     fun health() {
         request("GET", "/health", readTimeoutMs = 10_000)
     }

@@ -28,6 +28,7 @@ object PhoneAlerts {
         "morning" to "Rytinė santrauka",
         "pc_health" to "Kompiuteris",
         "security" to "Apsauga",
+        "automation" to "Automatizacija",
     )
 
     fun title(kind: String): String = TITLES[kind] ?: "Jarvis"
@@ -79,6 +80,38 @@ object PhoneAlerts {
             }
         }
         val id = BASE_ID + (item.optLong("id") % 1000).toInt()
+        // Automatizacijos klausimas („Gal įjungti nakties režimą?“): atsakyti galima tiesiai iš pranešimo
+        if (item.has("offer")) {
+            val offer = item.optLong("offer")
+            for ((label, accept) in listOf("Taip" to true, "Ne" to false)) {
+                val intent = Intent(context, OfferReceiver::class.java)
+                    .putExtra(OfferReceiver.EXTRA_OFFER, offer)
+                    .putExtra(OfferReceiver.EXTRA_ACCEPT, accept)
+                    .putExtra(OfferReceiver.EXTRA_NOTIFICATION, id)
+                val pi = PendingIntent.getBroadcast(
+                    context, id * 2 + (if (accept) 1 else 0), intent,
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                )
+                b.addAction(0, label, pi)
+            }
+        }
+        try {
+            context.getSystemService(NotificationManager::class.java).notify(id, b.build())
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Pranešimai neleidžiami", e)
+        }
+    }
+
+    /** Pakeičia pranešimą atsakymu (pvz. po „Taip“: „Nakties režimas įjungtas.“). */
+    fun replace(context: Context, id: Int, text: String) {
+        ensureChannel(context)
+        val b = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle("Jarvis")
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
         try {
             context.getSystemService(NotificationManager::class.java).notify(id, b.build())
         } catch (e: SecurityException) {

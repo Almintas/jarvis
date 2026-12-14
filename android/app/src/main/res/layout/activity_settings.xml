@@ -221,6 +221,13 @@
             android:layout_marginTop="8dp"
             android:text="Rodyti kompiuterio pranešimus (siurblys baigė, nauji laiškai, baigti darbai)" />
 
+        <Switch
+            android:id="@+id/reportPresence"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="Pranešti kompiuteriui, kai išeinu iš namų ir grįžtu (automatizacijoms, pvz. „kai išeinu, įjunk siurblį“)" />
+
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"

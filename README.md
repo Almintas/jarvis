@@ -294,6 +294,7 @@ jarvis/
   push.py              Pranešimai į telefoną (ntfy.sh, nebūtina)
   pc_health.py         Kompiuterio būklė ir įspėjimai (diskai, temperatūra, baterija, Defender, atnaujinimai)
   guard.py             Apsaugos režimas: paliestas kompiuteris -> kameros nuotrauka į telefoną
+  automations.py       Automatizacijos: išėjus, grįžus ar nustatytu laiku (config/automations.json)
   camera.py            Kamera (OpenCV): bendra apsaugai ir veido atpažinimui
   faces.py             Savininko veido atpažinimas ir pasisveikinimas prisėdus
   personality.py       Charakteris: humoras pagal nuotaiką, pasisveikinimai
@@ -474,6 +475,54 @@ Tada perkraukite Jarvis. Kiekviena frazė palyginama su jūsų balso atspaudu, i
 
 Kalbos: anglų, vokiečių, rusų, lenkų, prancūzų, ispanų, italų, portugalų, olandų, latvių, estų, suomių, švedų, norvegų, danų, čekų, ukrainiečių, turkų, japonų, kinų. Verčia nemokamai ir be rakto Google Translate (jam neveikiant – MyMemory, o jei ir tas nepasiekiamas, išverčia Claude). Vertimą taria tos kalbos Edge balsas (pvz. anglų – britas „Ryan“). Gyvo vertimo metu Whisper renkasi tik tarp lietuvių ir pasirinktos kalbos, todėl nesupainioja, kas kalba. Balsas vertimo metu netikrinamas (pašnekovas kalba kitu balsu). Telefone gyvas vertimas veikia, kai įjungtas kompiuteris, o „kaip angliškai ...“ – ir be jo.
 
+## Automatizacijos
+
+Jarvis pats atlieka veiksmus, kai išeini iš namų, grįžti arba nustatytu laiku. Viskas nemokama ir veikia jūsų kompiuteryje.
+
+| Pasakykite | Kas vyksta |
+|---|---|
+| „kai išeinu iš namų, įjunk siurblį“ | Išėjus siurblys pradeda valyti (ne dažniau kaip kartą per dieną) |
+| „kai grįžtu namo, įjunk televizorių“ | Grįžus įsijungia televizorius |
+| „kasdien 22:00 pasiūlyk nakties režimą“ | 22:00 Jarvis paklausia „Gal įjungti nakties režimą?“; atsakius „taip“ įjungia |
+| „kiekvieną penktadienį 18 val paleisk siurblį“, „darbo dienomis 7:30 pasakyk labas rytas“ | Pasirinktomis dienomis |
+| „savaitgaliais 9 ryto primink išgerti vaistus“ | Pasikartojantis priminimas |
+| „kokios automatizacijos“ | Išvardina visas |
+| „išjunk automatizaciją apie siurblį“, „įjunk automatizaciją siurblys“, „ištrink automatizaciją siurblys“ | Išjungia, vėl įjungia, ištrina |
+| „ar aš namie“ | Ką Jarvis žino iš telefono |
+
+Po komandos galima sakyti bet kurią Jarvio komandą („įjunk siurblį“, „išjunk televizorių“, „nakties režimas“, „poilsio režimas“). „Pasiūlyk“ / „paklausk ar“ – Jarvis pirma paklausia ir vykdo tik po „taip“. Sudėtingesnius prašymus („kai grįšiu, pirmiausia įjunk televizorių“) supranta Claude per įrankį `automation`.
+
+**Kaip Jarvis žino, kad išėjai.** Jarvis programėlė telefone kas minutę patikrina, ar telefonas namų Wi-Fi tinkle: ar tame tinkle atsiliepia jūsų siurblys ar televizorius. Vietos (GPS) leidimo nereikia. Išėjimas užskaitomas tik po 5 minučių be namų Wi-Fi (`JARVIS_LEAVE_AFTER`), todėl trumpas Wi-Fi dingimas siurblio nepaleidžia. Grįžimas – iškart. Reikia, kad:
+- telefone veiktų Jarvis klausymas ir Tailscale (programėlė praneša kompiuteriui per Tailscale ir iš mobiliojo interneto);
+- kompiuteris būtų įjungtas ir prie jo prijungtas siurblys arba televizorius (iš jų adresų telefonas atpažįsta namų tinklą);
+- programėlės nustatymuose įjungta „Pranešti kompiuteriui, kai išeinu iš namų ir grįžtu“ (numatyta įjungta).
+
+**Pasiūlymai** („Gal įjungti nakties režimą?“) pasakomi kompiuteryje: atsakyti galima iš karto, be „Jarvis“. Telefone ateina pranešimas su mygtukais **Taip** ir **Ne**. Pasiūlymas galioja 15 minučių.
+
+**Failas `config/automations.json`.** Ten jau yra dvi taisyklės: siurblys išėjus (tik 8–21 val., kartą per dieną) ir nakties režimo pasiūlymas 22:00. Jas galima pakeisti, išjungti (`"enabled": false`) arba pridėti savo:
+
+```json
+{
+  "id": "tv_grizus",
+  "name": "Televizorius grįžus",
+  "when": {"event": "arrive_home"},
+  "only": {"between": ["17:00", "23:00"]},
+  "do": [{"command": "įjunk televizorių"}, {"say": "Su grįžimu."}]
+}
+```
+
+`when`: `{"event": "leave_home"}`, `{"event": "arrive_home"}` arba `{"time": "22:00", "days": "darbo dienomis"}` (`kasdien`, `savaitgaliais`, `["pirmadienis", "penktadienis"]`). `do`: `{"command": "..."}`, `{"ask": "Klausimas?", "command": "..."}` arba `{"say": "..."}`. `only` (nebūtina): `between` – tik šiuo paros metu, `once_a_day` – kartą per dieną. Pakeitus failą, serverį reikia perkrauti. Balsu sukurtos taisyklės saugomos `data/automations.json`. Kiekvienas įvykdymas rašomas į žurnalą, o rezultatas ateina į telefoną („Išėjai iš namų. Siurbikas pradeda valyti.“).
+
+## Valdymas iš bet kur
+
+Siurblį ir televizorių galima valdyti ir ne namie: telefonas siunčia komandą kompiuteriui per Tailscale, o kompiuteris ją įvykdo namų tinkle. Nieko papildomai nustatyti nereikia, jei telefonas jau jungiasi prie kompiuterio (žr. [android/README.md](android/README.md)).
+
+- **Balsu**: „Jarvis, įjunk siurblį“ veikia ir kelionėje, kaip namie.
+- **Mygtukais**: pagrindiniame programėlės ekrane yra **Siurbti**, **Siurblys į bazę**, **TV įjungti**, **TV išjungti** (rodomi, kai siurblys ar televizorius prijungti). Patogu, kai garsiai kalbėti nepatogu.
+- **Iš bet kurios programos ar skripto**: `POST /home/vacuum {"action": "start"}`, `POST /home/tv {"action": "off"}`.
+
+Kompiuteris turi būti įjungtas (ne užmigęs). Jei jis išjungtas, telefonas namie siurblį ir televizorių valdo pats, o ne namie pasako, kad be kompiuterio negali, užuot ilgai bandęs prisijungti. Kad kompiuteris neužmigtų, kol esate išvykę: *Parametrai → Sistema → Maitinimas → Ekranas ir miego režimas → Užmigdyti: niekada* (kai įjungtas į elektros tinklą).
+
 ## Telefonas (Android)
 
 Samsung S25 programėlė fone klausosi „Hey Jarvis“ ir siunčia komandas šiam serveriui per Tailscale. Diegimas ir nustatymai: [android/README.md](android/README.md).
@@ -495,6 +544,10 @@ Visos užklausos privalo turėti antraštę `Authorization: Bearer <JARVIS_TOKEN
 | `GET` | `/notes` | Užrašai ir sąrašai: `{"version": 3, "notes": [...], "lists": [{"name": "pirkinių", "items": [{"text": "pienas", "done": false}]}]}` |
 | `POST` | `/notes/ops` | Telefono pakeitimai: `{"ops": [{"op": "list_check", "list": "pirkinių", "text": "pienas", "done": true}]}` → nauja būsena |
 | `GET` | `/pc/health?what=all` | Kompiuterio būklė tekstu (`all`, `disk`, `temperature`, `battery`, `updates`) |
+| `POST` | `/home/vacuum`, `/home/tv` | Siurblys ar televizorius iš bet kur: `{"action": "start"}` (siurblys: `start`, `stop`, `pause`, `dock`, `status`; televizorius: `on`, `off`, `volume_up` ir kt., `value`, `amount`) → `{"ok": true, "text": "..."}` |
+| `POST` | `/presence` | Telefonas praneša, ar jis namų Wi-Fi: `{"home": false}` → `{"home": true, "leaving": true}` |
+| `GET` | `/automations` | Automatizacijos ir ar žmogus namie |
+| `POST` | `/automations/offers/<id>` | Atsakymas į pasiūlymą („Gal įjungti nakties režimą?“): `{"accept": true}` → `{"text": "..."}` |
 | `GET` | `/security` | Apsaugos būsena ir įvykiai su nuotraukų adresais |
 | `POST` | `/security/arm`, `/security/disarm` | Įjungti / išjungti apsaugą |
 | `GET` | `/security/photos/<vardas>.jpg` | Apsaugos nuotrauka (JPEG) |
