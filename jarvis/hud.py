@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import threading
+import time
 from pathlib import Path
 
 STATES = ("idle", "listening", "thinking", "speaking", "error")
@@ -25,6 +26,7 @@ class StateHub:
         self._lock = threading.Lock()
         self._subs: set[tuple[asyncio.AbstractEventLoop, asyncio.Queue]] = set()
         self.current: dict = {"state": "idle", "text": ""}
+        self.changed_at = time.monotonic()  # kada paskutinį kartą keitėsi būsena (prižiūrėtojui: ar galima perkrauti)
 
     def publish(self, state: str, text: str = "", duration_ms: int | None = None) -> None:
         if state not in STATES:
@@ -34,6 +36,7 @@ class StateHub:
             event["duration_ms"] = duration_ms  # kiek truks įgarsinimas (HUD tiek rodo „kalbu“)
         with self._lock:
             self.current = event
+            self.changed_at = time.monotonic()
             subs = list(self._subs)
         for loop, queue in subs:
             try:

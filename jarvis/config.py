@@ -71,6 +71,12 @@ class Settings:
     # Veido atpažinimas: pasisveikinti, kai savininkas prisėda po tiek minučių nebuvimo
     face_greet: bool = True
     greet_away_min: int = 10
+    # Atsarginės kopijos (užšifruotos): privati GitHub saugykla ir/arba aplankas (OneDrive), kas kiek valandų
+    backup_repo: str = ""
+    backup_token: str = ""
+    backup_password: str = ""
+    backup_dir: str = ""
+    backup_hours: int = 24
 
 
 def _path(value: str) -> Path:
@@ -138,6 +144,11 @@ def load_settings(env_file: Path | None = None) -> Settings:
         owner_name=os.environ.get("JARVIS_OWNER_NAME", "").strip(),
         face_greet=os.environ.get("JARVIS_FACE_GREET", "1").strip().lower() not in ("0", "false", "ne"),
         greet_away_min=max(_int("JARVIS_GREET_AWAY", 10), 1),
+        backup_repo=os.environ.get("JARVIS_BACKUP_REPO", "").strip(),
+        backup_token=os.environ.get("JARVIS_BACKUP_TOKEN", "").strip(),
+        backup_password=os.environ.get("JARVIS_BACKUP_PASSWORD", "").strip(),
+        backup_dir=os.environ.get("JARVIS_BACKUP_DIR", "").strip(),
+        backup_hours=_int("JARVIS_BACKUP_HOURS", 24),
     )
 
 

@@ -299,6 +299,10 @@ jarvis/
   faces.py             Savininko veido atpažinimas ir pasisveikinimas prisėdus
   personality.py       Charakteris: humoras pagal nuotaiką, pasisveikinimai
   config.py            Nustatymai iš .env
+  run.py               Prižiūrėtojas: serveris + balsas viename lange, perleidimas nulūžus, savaiminis atnaujinimas
+  updater.py           Atnaujinimas iš GitHub: git pull, paketai, testai, grąžinimas nepavykus
+  backup.py            Užšifruotos atsarginės kopijos (GitHub ar OneDrive) ir atkūrimas
+jarvis.bat             Paleidžia viską (python -m jarvis.run)
   cli.py               Tekstinis klientas testavimui
   voice/               Balso klientas: pažadinimas, atpažinimas, balsas
   tools/screen.py      Ekrano matymas („kas parašyta ekrane“)
@@ -331,6 +335,66 @@ tests/                 Testai (pytest)
    python -m jarvis.cli "paleisk Raid"
    ```
    Raid turėtų pasileisti, o Jarvis atsakyti lietuviškai. Be argumento `python -m jarvis.cli` veikia kaip pokalbis.
+
+## Savaiminis atnaujinimas
+
+Paleiskite Jarvį per **`jarvis.bat`** (dukart spustelėkite arba `.\jarvis.bat`). Vienas langas „JARVIS - neuzdaryti“ paleidžia ir serverį, ir balso klientą (atskirai `python -m jarvis.server` / `jarvis.voice` leisti nebereikia), o jei kuris nulūžta, paleidžia iš naujo.
+
+Kas valandą (`JARVIS_UPDATE_CHECK`) Jarvis patikrina GitHub, kaip ir telefono programėlė. Radęs naują versiją:
+
+1. palaukia, kol bent 2 min. (`JARVIS_UPDATE_IDLE`) nieko nedaro: nekalba, negalvoja, niekas su juo nebendrauja, todėl pokalbio niekada nenutraukia;
+2. pasiima kodą (`git pull`, tik `main` šakoje), o jei pasikeitė `requirements*.txt`, įdiegia paketus;
+3. paleidžia testus (jei įdiegtas `pytest`: `pip install -r requirements-dev.txt`);
+4. perkrauna serverį ir balso klientą ir patikrina, ar naujas serveris atsako;
+5. praneša balsu ir telefone: „Atsinaujinau: 3 nauji pakeitimai.“
+
+Jei testai nepraeina, paketai neįsidiegia ar naujas serveris nepasileidžia, Jarvis **grąžina ankstesnę versiją**, praneša apie tai ir tos versijos daugiau nebebando (bandys tik dar naujesnę). Jei laptope ranka pakeisti Jarvio failai ar esate kitoje šakoje, Jarvis nieko neliečia.
+
+| Komanda | Kas vyksta |
+|---|---|
+| „Jarvis, atsinaujink“, „atnaujink save“, „ar yra Jarvio atnaujinimų“ | Patikrina iškart ir atsinaujina, kai baigsite kalbėti |
+| „kokia tavo versija“ | Versija ir kada paskutinį kartą atsinaujino |
+
+**Kad Jarvis pasileistų kartu su Windows**, PowerShell lange Jarvio aplanke paleiskite (vieną kartą):
+
+```powershell
+$s = (New-Object -ComObject WScript.Shell).CreateShortcut("$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Startup\Jarvis.lnk")
+$s.TargetPath = "$PWD\jarvis.bat"; $s.WorkingDirectory = "$PWD"; $s.WindowStyle = 7; $s.Save()
+```
+
+(`WindowStyle = 7` – langas paleidžiamas sumažintas.) Atšaukti: ištrinkite `Jarvis.lnk` iš `shell:startup` aplanko.
+
+## Atsarginės kopijos
+
+Jarvis kasdien (`JARVIS_BACKUP_HOURS`, tik jei kas pasikeitė) išsaugo **užrašus, sąrašus, atmintį, priminimus, automatizacijas, televizoriaus raktą, veido ir balso atspaudus**, `config/*.json` ir `.env`. Viskas supakuojama ir **užšifruojama jūsų slaptažodžiu** (AES-256), tad net jei kas gautų failą, nieko neperskaitytų. Apsaugos nuotraukos ir atsisiųsti modeliai nekopijuojami. Nemokamai, du būdai (galima abu):
+
+**A. Privati GitHub saugykla (rekomenduoju: matosi visos ankstesnės versijos).**
+1. [github.com/new](https://github.com/new): pavadinimas `jarvis-backup`, pažymėkite **Private**, *Create repository*.
+2. [github.com/settings/personal-access-tokens/new](https://github.com/settings/personal-access-tokens/new): *Repository access → Only select repositories → jarvis-backup*, *Permissions → Contents → Read and write*, galiojimas – kiek norite (pvz. metai). Nukopijuokite raktą.
+3. `.env` faile:
+   ```
+   JARVIS_BACKUP_PASSWORD=<sugalvotas ilgas slaptažodis>
+   JARVIS_BACKUP_REPO=https://github.com/<jūsų vardas>/jarvis-backup
+   JARVIS_BACKUP_TOKEN=<raktas>
+   ```
+
+**B. OneDrive aplankas** (Windows jau turi, 5 GB nemokamai): `.env` faile `JARVIS_BACKUP_DIR=%OneDrive%\Jarvis` ir `JARVIS_BACKUP_PASSWORD`. Laikomos paskutinės 30 kopijų.
+
+**Slaptažodį užsirašykite kitur** (pvz. slaptažodžių tvarkyklėje telefone): be jo kopijos atkurti neįmanoma.
+
+Perkraukite Jarvį ir sakykite „**padaryk atsarginę kopiją**“. „**Kada buvo atsarginė kopija?**“ pasako, kada paskutinė ir ar nebuvo klaidų. Jei kopija nepavyksta, Jarvis praneša (ne dažniau nei kartą per parą).
+
+**Atkūrimas** (pvz. naujame kompiuteryje ar sugadinus failus). Uždarykite Jarvio langą ir Jarvio aplanke:
+
+```powershell
+python -m jarvis.backup list              # visos versijos
+python -m jarvis.backup restore           # naujausia
+python -m jarvis.backup restore 3f2a9c1   # konkreti versija iš sąrašo
+python -m jarvis.backup restore --no-env  # neperrašyti .env
+python -m jarvis.backup restore --file C:\kelias\jarvis-backup-20261214-0900.jrvb
+```
+
+Naujame kompiuteryje, kol dar nėra `.env`, Jarvis paklaus saugyklos adreso, rakto ir slaptažodžio. Prieš atkurdamas, esamus failus jis išsaugo į `backups/pre-restore-*.zip`, tad atkūrimą galima atšaukti. Kopiją dabar: `python -m jarvis.backup now`.
 
 ## Ekranas (HUD)
 
@@ -556,6 +620,7 @@ Visos užklausos privalo turėti antraštę `Authorization: Bearer <JARVIS_TOKEN
 | `POST` | `/security/arm`, `/security/disarm` | Įjungti / išjungti apsaugą |
 | `GET` | `/security/photos/<vardas>.jpg` | Apsaugos nuotrauka (JPEG) |
 | `GET` | `/health` | Patikrina, ar serveris veikia |
+| `GET` | `/activity` | Ar Jarvis dabar užsiėmęs: `{"busy": false, "idle_s": 312.5}` (prižiūrėtojas neperkrauna vidury pokalbio) |
 | `GET` | `/log?n=50` | Paskutiniai žurnalo įrašai |
 | `GET` | `/hud` | Ekrano puslapis (vienintelis be slaptažodžio, slaptažodį klausia pats) |
 | `GET` | `/events` | Būsenų srautas HUD langui |
