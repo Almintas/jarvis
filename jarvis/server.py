@@ -25,6 +25,7 @@ from .router import CommandRouter
 from .tools import build_toolbox
 from .tools.base import Toolbox
 from .tools.launch_app import AppLauncher, load_allowlist
+from .vacuum import Vacuum
 from .voice.assistant import NOT_HEARD, has_words, split_wake
 from .voice.service import MAX_WAV_BYTES, BadAudio, VoiceService, read_wav
 
@@ -116,6 +117,7 @@ def create_app(
     toolbox: Toolbox | None = None,
     daily: Daily | None = None,
     google: Google | None = None,
+    vacuum: Vacuum | None = None,
 ) -> FastAPI:
     hub = hub or StateHub()
     guard = DuplicateGuard()
@@ -137,6 +139,12 @@ def create_app(
         toolbox.extra.setdefault(t.name, t)
     router = CommandRouter(launcher, log, toolbox, QuickCommands(toolbox.sites, toolbox.matchers))
     router.daily = daily
+    # Xiaomi siurblys: „įjunk siurblį“, „siurbly, grįžk į bazę“ (neprijungtas – pasako, ką nustatyti)
+    vacuum = vacuum or Vacuum(settings.vacuum_ip, settings.vacuum_token, settings.vacuum_name,
+                              settings.data_dir or settings.log_file.parent / "data")
+    vacuum_tool = vacuum.tool()
+    toolbox.extra.setdefault(vacuum_tool.name, vacuum_tool)
+    router.home = vacuum
     if brain is None:
         if settings.brain == "api":
             brain = Brain(anthropic.Anthropic(), settings.model, launcher, log, toolbox)

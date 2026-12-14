@@ -225,7 +225,7 @@ def test_new_mail_announced_after_first_check(calendar):
     google.tick()  # pirmas patikrinimas tik įsimena
     assert ann.since(0)["items"] == []
     g.imap.mails[4] = raw_mail("Ona <ona@b.lt>", "Sveiki")
-    google._last_mail_check = 0
+    google._last_mail_check = None
     google.tick()
     assert [i["text"] for i in ann.since(0)["items"]] == ["Naujas laiškas nuo Ona: Sveiki."]
 
