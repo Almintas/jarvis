@@ -14,7 +14,9 @@ from ..config import ROOT
 log = logging.getLogger("jarvis.voice")
 
 CACHE_DIR = ROOT / "cache" / "tts"
-CACHE_MAX_CHARS = 200  # trumpi, dažnai kartojami atsakymai („Paleidžiu Raid.“)
+CACHE_MAX_CHARS = 200
+# Padidinti pakeitus efektą (fx.py): seni įrašai kompiuteryje ir telefone tada perkuriami
+FX_VERSION = 2  # trumpi, dažnai kartojami atsakymai („Paleidžiu Raid.“)
 
 
 class EdgeTTS:
@@ -39,7 +41,7 @@ class EdgeTTS:
     @property
     def voice_id(self) -> str:
         """Balso „parašas“: pasikeitus balsui ar efektui, klientai išmeta senus įrašus."""
-        return f"{self.voice}|{self.rate}|{self.pitch}|fx={self.fx}"
+        return f"{self.voice}|{self.rate}|{self.pitch}|fx={self.fx}|v{FX_VERSION}"
 
     def _edge(self, text: str, voice: str | None = None) -> bytes:
         import edge_tts
@@ -54,7 +56,7 @@ class EdgeTTS:
         if self.cache_dir is None or len(text) > CACHE_MAX_CHARS:
             return None
         voice = voice or self.voice
-        key = hashlib.sha256(f"{voice}|{self.rate}|{self.pitch}|fx={self.fx}|{text}".encode()).hexdigest()[:32]
+        key = hashlib.sha256(f"{voice}|{self.rate}|{self.pitch}|fx={self.fx}|v{FX_VERSION}|{text}".encode()).hexdigest()[:32]
         return self.cache_dir / f"{key}.mp3"
 
     def synthesize(self, text: str, lang: str | None = None) -> bytes:
