@@ -419,3 +419,36 @@ def test_git_token_not_in_argv():
     assert env["GIT_TERMINAL_PROMPT"] == "0"
     assert "ghp_secret" not in env["GIT_CONFIG_VALUE_0"]  # base64
     assert bk._hide("fatal ghp_secret", "ghp_secret") == "fatal ***"
+
+
+def _run_once(sup):
+    sup.sleep = lambda s: (_ for _ in ()).throw(KeyboardInterrupt())  # pirmas tick'as baigia darbą
+    return sup.run()
+
+
+def test_supervisor_opens_hud_once_on_start(tmp_path):
+    sup, http, now = make_sup(tmp_path, "naujausia")
+    opened = []
+    sup.open_hud = lambda: opened.append(1)
+    assert _run_once(sup) == 0
+    assert opened == [1]
+
+
+def test_supervisor_does_not_reopen_hud_after_self_update(tmp_path):
+    sup, http, now = make_sup(tmp_path, "naujausia")
+    sup.updater.save_state(announce="Atsinaujinau.")
+    opened = []
+    sup.open_hud = lambda: opened.append(1)
+    _run_once(sup)
+    assert opened == [] and http.notes == ["Atsinaujinau."]
+
+
+def test_hud_opener_uses_edge_app_window_with_token_in_fragment():
+    from jarvis.run import hud_opener
+
+    calls = []
+    hud_opener("http://127.0.0.1:8765/", "a&b c", popen=calls.append, edge=lambda: "C:/Edge/msedge.exe")()
+    assert calls == [["C:/Edge/msedge.exe", "--app=http://127.0.0.1:8765/hud#token=a%26b%20c"]]
+    opened = []
+    hud_opener("http://127.0.0.1:8765", "t", popen=calls.append, edge=lambda: None, browser=opened.append)()
+    assert opened == ["http://127.0.0.1:8765/hud#token=t"]
