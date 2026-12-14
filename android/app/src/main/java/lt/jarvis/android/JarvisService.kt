@@ -236,7 +236,8 @@ class JarvisService : Service() {
             JarvisStatus.update { it.copy(error = "", score = 0f) }
             while (running.get() && !reload.get()) {
                 if (!readChunk(recorder, chunk)) break
-                interpretLang?.let { lang ->
+                val lang = interpretLang
+                if (lang != null) {
                     interpretLang = null
                     busy.set(true)
                     try {
