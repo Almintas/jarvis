@@ -17,9 +17,13 @@ class ReplyCache(context: Context) {
             ?.forEach { it.deleteRecursively() }
     }
 
-    fun get(text: String, fetch: (String) -> ByteArray): ByteArray {
+    fun get(text: String, fetch: (String) -> ByteArray): ByteArray = get(text, null, fetch)
+
+    /** @param lang vertimo kalba (kitas balsas, todėl ir kitas failas). */
+    fun get(text: String, lang: String?, fetch: (String) -> ByteArray): ByteArray {
         if (text.length > MAX_CHARS) return fetch(text)
-        val file = File(dir, sha1(text) + ".mp3")
+        val key = if (lang.isNullOrBlank() || lang == "lt") text else "$lang|$text"
+        val file = File(dir, sha1(key) + ".mp3")
         if (file.isFile && file.length() > 0) {
             file.setLastModified(System.currentTimeMillis())
             return file.readBytes()

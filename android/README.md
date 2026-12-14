@@ -8,6 +8,12 @@ Telefonas fone klausosi žodžio **„Jarvis“**, kaip ir kompiuteris: galima s
 - Kalbos atpažinimas (Whisper) ir balsas (Leonas) veikia jūsų kompiuterio Jarvis serveryje, per `POST /voice` ir `POST /speak`.
 - Telefonas su kompiuteriu jungiasi per **Tailscale** (privatus užšifruotas tinklas). Serveris internete neatidaromas.
 
+**Natūralus pokalbis** (plačiau – [pagrindiniame README](../README.md#natūralus-pokalbis)):
+
+- Atsakęs Jarvis dar ~6 s klausosi, todėl galima tęsti nesakant „Jarvis“ („o poryt?“). „Ačiū“ ar „viskas“ pokalbį baigia. Išjungti: ⚙ → **Pokalbis be pažadinimo**.
+- Jei kompiuteryje įrašytas jūsų balsas (`python -m jarvis.voice --enroll`), telefonas nereaguoja į televizorių ir kitus žmones (balsą tikrina kompiuteris).
+- „Kaip angliškai labas rytas“ – vertimas tos kalbos balsu (veikia ir be kompiuterio). „Vertimo režimas“ – gyvas pokalbio vertimas (kai kompiuteris įjungtas), „baik vertimą“ – pabaiga.
+
 ## Be kompiuterio (telefono režimas)
 
 Kai kompiuteris išjungtas ar nepasiekiamas, Jarvis **automatiškai** persijungia į telefono režimą:

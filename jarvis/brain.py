@@ -59,6 +59,10 @@ FALLBACK_BETA = "server-side-fallback-2026-07-01"
 class Reply:
     text: str
     actions: list[dict[str, Any]] = field(default_factory=list)
+    # Atsakymo kalba, jei ne lietuvių (vertimas ištariamas tos kalbos balsu)
+    lang: str | None = None
+    # Gyvas vertimas: kalbos kodas – pradėti, „off“ – baigti
+    interpret: str | None = None
 
 
 class Brain:

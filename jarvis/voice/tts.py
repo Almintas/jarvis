@@ -28,25 +28,32 @@ class EdgeTTS:
         self.cache_dir = cache_dir
         self._fetch = fetch or self._edge
 
-    def _edge(self, text: str) -> bytes:
+    def _edge(self, text: str, voice: str | None = None) -> bytes:
         import edge_tts
 
-        communicate = edge_tts.Communicate(text, self.voice, rate=self.rate, pitch=self.pitch)
+        if voice and voice != self.voice:  # vertimas – kitos kalbos balsu, įprastu tempu
+            communicate = edge_tts.Communicate(text, voice)
+        else:
+            communicate = edge_tts.Communicate(text, self.voice, rate=self.rate, pitch=self.pitch)
         return b"".join(c["data"] for c in communicate.stream_sync() if c["type"] == "audio")
 
-    def _cache_path(self, text: str) -> Path | None:
+    def _cache_path(self, text: str, voice: str | None = None) -> Path | None:
         if self.cache_dir is None or len(text) > CACHE_MAX_CHARS:
             return None
-        key = hashlib.sha256(f"{self.voice}|{self.rate}|{self.pitch}|{text}".encode()).hexdigest()[:32]
+        voice = voice or self.voice
+        key = hashlib.sha256(f"{voice}|{self.rate}|{self.pitch}|{text}".encode()).hexdigest()[:32]
         return self.cache_dir / f"{key}.mp3"
 
-    def synthesize(self, text: str) -> bytes:
-        """Grąžina MP3 baitus."""
+    def synthesize(self, text: str, lang: str | None = None) -> bytes:
+        """Grąžina MP3 baitus. `lang` – kitos kalbos tekstas (vertimas) ištariamas tos kalbos balsu."""
+        from ..translate import voice_for
+
         text = speakable(text)
-        path = self._cache_path(text)
+        voice = voice_for(lang) if lang and lang != "lt" else None
+        path = self._cache_path(text, voice)
         if path is not None and path.is_file():
             return path.read_bytes()
-        data = self._fetch(text)
+        data = self._fetch(text, voice) if voice else self._fetch(text)
         if path is not None and data:
             try:
                 path.parent.mkdir(parents=True, exist_ok=True)

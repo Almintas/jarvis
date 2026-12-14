@@ -60,6 +60,7 @@ class CommandRouter:
         self.quick = quick if toolbox is not None else None
         self.daily = None  # Daily (laikas, orai, priminimai, atmintis); nustato serveris
         self.home: list = []  # išmanieji namai (siurblys, televizorius); nustato serveris
+        self.translator = None  # vertėjas („kaip angliškai ...“); nustato serveris
         self.aliases: dict[str, str] = {}
         for app in launcher.apps.values():
             for alias in (app.app_id, *app.aliases):
@@ -99,6 +100,10 @@ class CommandRouter:
         return Reply(f"Atsiprašau, {result}" if is_error else str(result), [entry])
 
     def handle(self, text: str) -> Reply | None:
+        if self.translator is not None:
+            reply = self.translator.handle(text)
+            if reply is not None:
+                return reply
         found = self.match_action(text)
         if found is None:
             return self.handle_quick(text)

@@ -5,6 +5,7 @@ from __future__ import annotations
 import queue
 import threading
 import time
+from dataclasses import dataclass
 
 import httpx
 
@@ -13,6 +14,15 @@ from ..config import Settings
 
 class ServerError(RuntimeError):
     pass
+
+
+@dataclass
+class Answer:
+    """Serverio atsakymas. `lang` – kitos kalbos tekstas (vertimas), `interpret` – gyvo vertimo kalba arba „off“."""
+
+    text: str
+    lang: str | None = None
+    interpret: str | None = None
 
 
 class JarvisAPI:
@@ -25,11 +35,9 @@ class JarvisAPI:
             transport=transport,
         )
 
-    def command(self, text: str) -> str | None:
-        """Atsakymo tekstas, arba None, jei tą pačią komandą ką tik įvykdė kitas įrenginys (telefonas)
-        ir jis jau atsakė – tada laptopas nekartoja."""
+    def _post(self, path: str, body: dict) -> dict:
         try:
-            r = self._http.post("/command", json={"text": text})
+            r = self._http.post(path, json=body)
         except httpx.HTTPError as exc:
             raise ServerError("Nepavyko prisijungti prie Jarvis serverio. Ar jis paleistas?") from exc
         if r.status_code == 401:
@@ -40,10 +48,19 @@ class JarvisAPI:
             except ValueError:
                 detail = r.text
             raise ServerError(str(detail))
-        data = r.json()
+        return r.json()
+
+    def command(self, text: str) -> Answer | None:
+        """Atsakymas, arba None, jei tą pačią komandą ką tik įvykdė kitas įrenginys (telefonas)
+        ir jis jau atsakė – tada laptopas nekartoja."""
+        data = self._post("/command", {"text": text})
         if data.get("duplicate"):
             return None
-        return data["reply"]
+        return Answer(data["reply"], data.get("lang"), data.get("interpret"))
+
+    def translate(self, text: str, to: str, source: str = "auto") -> str:
+        """Vertimas (gyvo vertimo režimui)."""
+        return str(self._post("/translate", {"text": text, "to": to, "source": source})["text"])
 
     def state(self, state: str, text: str = "", duration_ms: int | None = None) -> None:
         """HUD būsena. Klaidos nutylimos: balsas turi veikti ir be atidaryto ekrano."""
