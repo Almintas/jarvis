@@ -320,6 +320,10 @@ class PcHealth:
                 self._updates = result
         return self._updates
 
+    def cached_updates(self) -> dict | None:
+        """Paskutinis žinomas atnaujinimų sąrašas (be naujos lėtos paieškos)."""
+        return self._updates
+
     # ---- atsakymai balsu ----
     def report(self, what: str = "all") -> str:
         if what == "updates":

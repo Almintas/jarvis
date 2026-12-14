@@ -32,13 +32,124 @@
     background: #061620; color: #e8fbff; }
   #login button { cursor: pointer; background: #0b3446; }
   #login p { margin: 0; color: #8fb8c8; font-size: 14px; }
+
+  /* ---------- Skydelis (HUD): orai, kalendorius, priminimai, kompiuteris, įrenginiai ---------- */
+  :root { --side: 0px; --pw: clamp(270px, 22vw, 360px); }
+  #reply { width: min(720px, calc(100vw - 2 * var(--side) - 24px)); }
+  #bar { width: min(560px, calc(100vw - 2 * var(--side) - 24px)); }
+  .col { position: fixed; top: 44px; bottom: 22px; width: var(--pw); display: none; flex-direction: column; gap: 12px;
+    z-index: 2; pointer-events: none; }
+  .col.l { left: 22px; } .col.r { right: 22px; }
+  body.panels .col { display: flex; }
+  body.panels.hidepanels .col { display: none; }
+  .card { position: relative; pointer-events: auto; padding: 12px 14px 12px; min-height: 0;
+    background: linear-gradient(180deg, rgba(6, 26, 38, .62), rgba(3, 14, 22, .5));
+    border: 1px solid color-mix(in srgb, var(--accent) 22%, transparent);
+    box-shadow: inset 0 0 24px color-mix(in srgb, var(--accent) 6%, transparent);
+    clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 14px 100%, 0 calc(100% - 14px));
+    transition: border-color .8s, box-shadow .8s; animation: cardIn .7s ease-out both; }
+  .card::before, .card::after { content: ""; position: absolute; width: 12px; height: 12px; pointer-events: none;
+    border-color: color-mix(in srgb, var(--accent) 80%, transparent); border-style: solid; transition: border-color .8s; }
+  .card::before { top: 0; left: 0; border-width: 1.5px 0 0 1.5px; }
+  .card::after { bottom: 0; right: 0; border-width: 0 1.5px 1.5px 0; }
+  .card.grow { flex: 1 1 0; overflow: hidden; }
+  .card.grow .body { overflow-y: auto; max-height: calc(100% - 22px); scrollbar-width: none; }
+  .card.grow .body::-webkit-scrollbar { display: none; }
+  @keyframes cardIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+  .card h3 { margin: 0 0 9px; display: flex; align-items: center; gap: 8px; font: 600 10.5px/1 Bahnschrift, "Segoe UI", sans-serif;
+    letter-spacing: .28em; color: color-mix(in srgb, var(--accent) 85%, white); text-transform: uppercase; }
+  .card h3::after { content: ""; flex: 1; height: 1px; background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 45%, transparent), transparent); }
+  .card h3 .n { order: 2; font-weight: 400; letter-spacing: .1em; color: #7fa9b9; }
+  .muted { color: #6f97a8; font-size: 12.5px; }
+  .warn { color: #ffb648 !important; } .bad { color: #ff6b6b !important; } .ok { color: #6dffc8; }
+  .num { font-family: Bahnschrift, "Segoe UI", sans-serif; font-variant-numeric: tabular-nums; }
+  /* Laikrodis */
+  .clock { display: flex; align-items: baseline; gap: 8px; }
+  .clock .hm { font: 300 46px/1 Bahnschrift, "Segoe UI", sans-serif; letter-spacing: .04em; color: #eafbff;
+    text-shadow: 0 0 18px color-mix(in srgb, var(--accent) 55%, transparent); }
+  .clock .s { font: 400 18px/1 Bahnschrift, sans-serif; color: color-mix(in srgb, var(--accent) 80%, white); }
+  .date { margin-top: 6px; font-size: 13px; letter-spacing: .06em; color: #a8cfdd; }
+  /* Orai */
+  .wnow { display: flex; align-items: center; gap: 12px; }
+  .wnow svg { width: 46px; height: 46px; flex: none; }
+  .wnow .t { font: 300 38px/1 Bahnschrift, sans-serif; color: #eafbff; }
+  .wnow .d { font-size: 13px; color: #bfe6f3; line-height: 1.35; }
+  .wdays { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 10px; }
+  .wdays div { text-align: center; padding: 6px 2px; border-top: 1px solid color-mix(in srgb, var(--accent) 18%, transparent); font-size: 11.5px; color: #8fb8c8; }
+  .wdays svg { width: 22px; height: 22px; display: block; margin: 3px auto; }
+  .wdays b { display: block; font-weight: 400; color: #dff6ff; font-size: 13px; }
+  .ico { fill: none; stroke: color-mix(in srgb, var(--accent) 85%, white); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round;
+    filter: drop-shadow(0 0 4px color-mix(in srgb, var(--accent) 60%, transparent)); }
+  /* Sąrašai */
+  .rows { list-style: none; margin: 0; padding: 0; }
+  .rows li { display: flex; gap: 10px; padding: 5px 0; font-size: 13.5px; line-height: 1.3; color: #dcf4fc;
+    border-bottom: 1px solid rgba(120, 200, 230, .07); }
+  .rows li:last-child { border-bottom: 0; }
+  .rows .w { flex: none; width: 52px; color: color-mix(in srgb, var(--accent) 85%, white); font-family: Bahnschrift, sans-serif; font-variant-numeric: tabular-nums; }
+  .rows .x { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .rows .sub { display: block; font-size: 11.5px; color: #7fa9b9; }
+  .day { margin: 8px 0 2px; font-size: 10px; letter-spacing: .22em; color: #6f97a8; text-transform: uppercase; }
+  .day:first-child { margin-top: 0; }
+  .soon .w, .soon .x { color: #ffd28a; }
+  /* Kompiuteris */
+  .gauges { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; text-align: center; }
+  .gauge { --v: 0; --c: var(--accent); width: 54px; height: 54px; margin: 0 auto; border-radius: 50%; position: relative;
+    background: conic-gradient(var(--c) calc(var(--v) * 1%), rgba(120, 200, 230, .1) 0);
+    -webkit-mask: radial-gradient(circle, transparent 57%, #000 59%); mask: radial-gradient(circle, transparent 57%, #000 59%);
+    transition: --v .8s; filter: drop-shadow(0 0 5px color-mix(in srgb, var(--accent) 50%, transparent)); }
+  .gwrap { position: relative; }
+  .gwrap .gv { position: absolute; top: 0; left: 0; right: 0; height: 54px; display: flex; align-items: center; justify-content: center;
+    font: 400 14px/1 Bahnschrift, sans-serif; color: #eafbff; }
+  .gwrap .gl { margin-top: 5px; font-size: 9.5px; letter-spacing: .18em; color: #7fa9b9; }
+  .bars { margin-top: 10px; display: flex; flex-direction: column; gap: 7px; }
+  .bar .lab { display: flex; justify-content: space-between; font-size: 11.5px; color: #a8cfdd; margin-bottom: 3px; }
+  .bar .tr { height: 5px; background: repeating-linear-gradient(90deg, rgba(120, 200, 230, .12) 0 6px, transparent 6px 8px); }
+  .bar .fl { height: 100%; background: repeating-linear-gradient(90deg, var(--accent) 0 6px, transparent 6px 8px);
+    filter: drop-shadow(0 0 3px var(--accent)); transition: width .8s; }
+  .bar.warn .fl { background: repeating-linear-gradient(90deg, #ffb648 0 6px, transparent 6px 8px); filter: drop-shadow(0 0 3px #ffb648); }
+  .flags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .flag { font-size: 10.5px; letter-spacing: .08em; padding: 3px 8px; border: 1px solid rgba(120, 200, 230, .25); color: #a8cfdd; border-radius: 2px; }
+  .flag.warn { border-color: rgba(255, 182, 72, .5); } .flag.bad { border-color: rgba(255, 107, 107, .6); }
+  /* Įrenginiai */
+  .dev { display: flex; align-items: center; gap: 10px; padding: 7px 0; border-bottom: 1px solid rgba(120, 200, 230, .07); }
+  .dev:last-child { border-bottom: 0; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: #3c5664; }
+  .dot.on { background: #6dffc8; box-shadow: 0 0 8px #6dffc8; } .dot.busy { background: var(--accent); box-shadow: 0 0 8px var(--accent); animation: blink 1.2s infinite; }
+  .dot.alarm { background: #ff6b6b; box-shadow: 0 0 8px #ff6b6b; }
+  @keyframes blink { 50% { opacity: .35; } }
+  .dev .nm { flex: 1; min-width: 0; font-size: 13.5px; color: #dcf4fc; }
+  .dev .nm small { display: block; font-size: 11.5px; color: #7fa9b9; }
+  .dev button { font: 10.5px Bahnschrift, "Segoe UI", sans-serif; letter-spacing: .1em; color: #cfefff; cursor: pointer; padding: 4px 8px;
+    background: rgba(6, 30, 44, .7); border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); border-radius: 2px; }
+  .dev button:hover { border-color: var(--accent); box-shadow: 0 0 10px color-mix(in srgb, var(--accent) 45%, transparent); }
+  .lname { margin: 8px 0 3px; font-size: 11.5px; letter-spacing: .12em; color: color-mix(in srgb, var(--accent) 80%, white); text-transform: uppercase; }
+  .lname:first-child { margin-top: 0; }
+  .items { margin: 0; padding: 0 0 0 2px; list-style: none; font-size: 13px; color: #dcf4fc; }
+  .items li::before { content: "▸ "; color: color-mix(in srgb, var(--accent) 70%, transparent); }
+  body.panels #toggle { display: block; }
+  #toggle { display: none; position: fixed; top: 12px; left: 50%; transform: translateX(-50%); z-index: 3; background: none; border: 0;
+    color: #4f7584; font: 10px Bahnschrift, sans-serif; letter-spacing: .25em; cursor: pointer; opacity: .6; }
+  #toggle:hover { opacity: 1; color: var(--accent); }
   /* Android programėlė: tik animacija, būsenas ir mygtukus valdo pati programėlė */
-  .app #bar, .app #login, .app #conn { display: none !important; }
+  .app #bar, .app #login, .app #conn, .app .col, .app #toggle { display: none !important; }
   .app #reply { bottom: 24vh; }
 </style>
 </head>
 <body>
 <canvas id="hud"></canvas>
+<button id="toggle" title="Rodyti / slėpti skydelius (klavišas H)">SKYDELIAI</button>
+<aside class="col l">
+  <section class="card"><div class="clock"><span class="hm num" id="hm">--:--</span><span class="s num" id="ss">--</span></div>
+    <div class="date" id="dt"></div></section>
+  <section class="card" id="cWeather"><h3>Orai</h3><div class="body muted">Kraunama…</div></section>
+  <section class="card grow" id="cCal"><h3>Kalendorius</h3><div class="body muted">Kraunama…</div></section>
+  <section class="card" id="cRem"><h3>Priminimai</h3><div class="body muted">Kraunama…</div></section>
+</aside>
+<aside class="col r">
+  <section class="card" id="cPc"><h3>Kompiuteris</h3><div class="body muted">Kraunama…</div></section>
+  <section class="card" id="cDev"><h3>Įrenginiai</h3><div class="body muted">Kraunama…</div></section>
+  <section class="card grow" id="cNotes"><h3>Užrašai</h3><div class="body muted">Kraunama…</div></section>
+</aside>
 <div id="conn">NEPRISIJUNGTA</div>
 <div id="reply"></div>
 <form id="bar" autocomplete="off"><input id="cmd" placeholder="Rašykite komandą ir spauskite Enter…" maxlength="2000"></form>
@@ -65,6 +176,7 @@ let state = "idle";
 let stateSince = performance.now();
 let speakUntil = 0;
 let restState = "idle";
+let sideInset = 0;                        // skydelių plotis iš šonų (apskritimas telpa tarp jų)
 let topInset = 0;                         // programėlėje: būsenos juostos aukštis (kad laikrodis neliptų po ja)                   // į ką grįžtama po „kalbu“ / „klaida“ (programėlėje gali būti „off“)
 const col = [...STATES.idle.color];      // dabartinė (sklandžiai keičiama) spalva
 let spin = 1, energy = 0, level = 0;      // sklandžiai kintantys dydžiai
@@ -153,7 +265,7 @@ function frame(now) {
   ctx.fillStyle = "#02060a"; ctx.fillRect(0, 0, W, H);
 
   // Fono vinjetė
-  const R = Math.min(W * 0.36, H * 0.33);
+  const R = Math.min(sideInset ? (W - 2 * sideInset) / 2.45 : W * 0.36, H * 0.33);
   const cx = W / 2, cy = H * 0.43;
   const bg = ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.max(W, H) * 0.7);
   bg.addColorStop(0, rgba(0.10)); bg.addColorStop(0.45, rgba(0.025)); bg.addColorStop(1, "rgba(0,0,0,0)");
@@ -261,8 +373,8 @@ function frame(now) {
   ctx.shadowBlur = 0; ctx.textAlign = "left"; ctx.fillStyle = rgba(0.45);
   ctx.font = "11px Bahnschrift, 'Segoe UI', sans-serif";
   const d = new Date();
-  ctx.fillText(d.toLocaleTimeString("lt-LT"), 18, 22 + topInset);
-  ctx.fillText(d.toLocaleDateString("lt-LT"), 18, 38 + topInset);
+  if (!sideInset) ctx.fillText(d.toLocaleTimeString("lt-LT"), 18, 22 + topInset);
+  if (!sideInset) ctx.fillText(d.toLocaleDateString("lt-LT"), 18, 38 + topInset);
 
   requestAnimationFrame(frame);
 }
@@ -296,7 +408,7 @@ async function listen() {
       const res = await fetch("/events", { headers: { Authorization: `Bearer ${token}` } });
       if (res.status === 401) { conn.textContent = "NETEISINGAS SLAPTAŽODIS"; conn.className = ""; listening = false; askToken(); return; }
       if (!res.ok || !res.body) throw new Error(res.status);
-      conn.textContent = "PRISIJUNGTA"; conn.className = "on";
+      conn.textContent = "PRISIJUNGTA"; conn.className = "on"; loadData();
       const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
       let buf = "";
       for (;;) {
@@ -307,7 +419,7 @@ async function listen() {
         while ((i = buf.indexOf("\n\n")) >= 0) {
           const chunk = buf.slice(0, i); buf = buf.slice(i + 2);
           const data = chunk.split("\n").filter(l => l.startsWith("data:")).map(l => l.slice(5)).join("\n");
-          if (data) { try { const ev = JSON.parse(data); setState(ev.state, ev.text, ev.duration_ms); } catch {} }
+          if (data) { try { const ev = JSON.parse(data); setState(ev.state, ev.text, ev.duration_ms); if (ev.state === "speaking") refreshSoon(); } catch {} }
         }
       }
     } catch (e) { /* bandysime vėl */ }
@@ -316,11 +428,7 @@ async function listen() {
   }
 }
 
-document.getElementById("bar").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const input = document.getElementById("cmd");
-  const text = input.value.trim(); if (!text) return;
-  input.value = "";
+async function sendCommand(text) {
   if (demo) { setState("thinking"); setTimeout(() => setState("speaking", `Demonstracija: „${text}“`), 1500); return; }
   try {
     const res = await fetch("/command", { method: "POST",
@@ -329,6 +437,14 @@ document.getElementById("bar").addEventListener("submit", async (e) => {
     if (res.status === 401) askToken();
     // Būsenas (galvoju / kalbu / klaida) atsiunčia serveris per /events
   } catch { setState("error", "Nepavyko pasiekti serverio"); }
+}
+
+document.getElementById("bar").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const input = document.getElementById("cmd");
+  const text = input.value.trim(); if (!text) return;
+  input.value = "";
+  sendCommand(text);
 });
 
 // Klavišai 1–4 rodo būsenas (patogu derinant)
@@ -338,8 +454,256 @@ addEventListener("keydown", (e) => {
   if (map[e.key]) setState(map[e.key], map[e.key] === "speaking" ? "Raid paleistas." : undefined);
 });
 
+// ---------------------------------------------------------------------------
+//  Skydeliai: orai, kalendorius, priminimai, kompiuteris, įrenginiai, užrašai
+//  Rodomi plačiame ekrane (ne programėlėje). Slėpti: klavišas H arba /hud#nopanels
+// ---------------------------------------------------------------------------
+const panelsWanted = !inApp && !params.has("nopanels");
+let panelsHidden = localStorage.getItem("jarvis_panels_hidden") === "1";
+function layoutPanels() {
+  const on = panelsWanted && innerWidth >= 1000 && innerHeight >= 560;
+  document.body.classList.toggle("panels", on);
+  document.body.classList.toggle("hidepanels", panelsHidden);
+  const col = document.querySelector(".col.l");
+  sideInset = on && !panelsHidden ? col.getBoundingClientRect().width + 34 : 0;
+  document.documentElement.style.setProperty("--side", sideInset + "px");
+}
+addEventListener("resize", layoutPanels);
+function togglePanels() {
+  panelsHidden = !panelsHidden;
+  localStorage.setItem("jarvis_panels_hidden", panelsHidden ? "1" : "0");
+  layoutPanels();
+}
+document.getElementById("toggle").addEventListener("click", togglePanels);
+addEventListener("keydown", (e) => { if (e.target.tagName !== "INPUT" && (e.key === "h" || e.key === "H")) togglePanels(); });
+layoutPanels();
+
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const $ = (id) => document.getElementById(id);
+const pad = (n) => String(n).padStart(2, "0");
+const hhmm = (d) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+const deg = (v) => v == null ? "–" : `${Math.round(v)}°`;
+const WEEKDAYS = ["sekmadienis", "pirmadienis", "antradienis", "trečiadienis", "ketvirtadienis", "penktadienis", "šeštadienis"];
+const WD_SHORT = ["Sk", "Pr", "An", "Tr", "Kt", "Pn", "Št"];
+const MONTHS = ["sausio", "vasario", "kovo", "balandžio", "gegužės", "birželio", "liepos", "rugpjūčio", "rugsėjo", "spalio", "lapkričio", "gruodžio"];
+const dayDiff = (d) => { const a = new Date(); a.setHours(0, 0, 0, 0); const b = new Date(d); b.setHours(0, 0, 0, 0); return Math.round((b - a) / 864e5); };
+const dayName = (d) => { const n = dayDiff(d); return n === 0 ? "Šiandien" : n === 1 ? "Rytoj" : n === 2 ? "Poryt" : `${WEEKDAYS[d.getDay()]}, ${MONTHS[d.getMonth()]} ${d.getDate()} d.`; };
+
+function setBody(id, html) { const el = $(id).querySelector(".body"); el.className = "body"; el.innerHTML = html; }
+function setMuted(id, text) { const el = $(id).querySelector(".body"); el.className = "body muted"; el.textContent = text; }
+function setCount(id, n) {
+  const h = $(id).querySelector("h3"); let s = h.querySelector(".n");
+  if (!s) { s = document.createElement("span"); s.className = "n num"; h.appendChild(s); }
+  s.textContent = n ? String(n).padStart(2, "0") : "";
+}
+
+// Laikrodis kas sekundę
+function tickClock() {
+  const d = new Date();
+  $("hm").textContent = hhmm(d); $("ss").textContent = pad(d.getSeconds());
+  const wd = WEEKDAYS[d.getDay()];
+  $("dt").textContent = `${wd[0].toUpperCase() + wd.slice(1)}, ${d.getFullYear()} m. ${MONTHS[d.getMonth()]} ${d.getDate()} d.`;
+}
+setInterval(tickClock, 1000); tickClock();
+
+// Orų piktogramos (pačių pieštos linijos) pagal WMO kodą
+function wIcon(code) {
+  const sun = '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>';
+  const cloud = '<path d="M7 18h10a4 4 0 0 0 .4-8A5.5 5.5 0 0 0 6.8 9.6 4.2 4.2 0 0 0 7 18z"/>';
+  const small = '<circle cx="8" cy="8" r="3"/><path d="M8 2.5v1M2.5 8h1M4.1 4.1l.7.7M11.9 4.1l-.7.7"/><path d="M9 19h8.5a3.5 3.5 0 0 0 .3-7A4.8 4.8 0 0 0 9 11.6 3.7 3.7 0 0 0 9 19z"/>';
+  const cloudUp = '<path d="M7 14h10a4 4 0 0 0 .4-8A5.5 5.5 0 0 0 6.8 5.6 4.2 4.2 0 0 0 7 14z"/>';
+  let p;
+  if (code === 0 || code === 1) p = sun;
+  else if (code === 2) p = small;
+  else if (code === 3) p = cloud;
+  else if (code === 45 || code === 48) p = '<path d="M4 9h16M3 13h18M5 17h14"/>';
+  else if ([71, 73, 75, 77, 85, 86].includes(code)) p = cloudUp + '<path d="M8 18v3M6.6 19.5h2.8M15 18v3M13.6 19.5h2.8M11.5 17.5v2"/>';
+  else if ([95, 96, 99].includes(code)) p = cloudUp + '<path d="M12.5 15l-2 3.5h3l-2 3.5"/>';
+  else if (code != null && code >= 51) p = cloudUp + '<path d="M8 17l-1 3M12 17l-1 3M16 17l-1 3"/>';
+  else p = cloud;
+  return `<svg class="ico" viewBox="0 0 24 24">${p}</svg>`;
+}
+
+function renderWeather(w) {
+  if (!w || w.loading) return;
+  if (w.error) return setMuted("cWeather", w.error);
+  const now = w.now, days = w.days || [];
+  const labels = ["Šiandien", "Rytoj", "Poryt"];
+  let html = "";
+  if (now) html += `<div class="wnow">${wIcon(now.code)}<div class="t num">${deg(now.temp)}</div>
+    <div class="d">${esc(now.desc ? now.desc[0].toUpperCase() + now.desc.slice(1) : "")}<br>
+    <span class="muted">${esc(w.city)} · jaučiasi ${deg(now.feels)} · vėjas ${now.wind == null ? "–" : Math.round(now.wind)} m/s</span></div></div>`;
+  if (days.length) html += `<div class="wdays">${days.map((d, i) => `<div>${labels[i] || ""}${wIcon(d.code)}
+    <b class="num">${deg(d.hi)} / ${deg(d.lo)}</b>${d.rain ? `<span class="num">☂ ${d.rain}%</span>` : "&nbsp;"}</div>`).join("")}</div>`;
+  setBody("cWeather", html || '<span class="muted">Orų nėra.</span>');
+}
+
+function renderCalendar(c) {
+  if (!c || c.loading) return;
+  if (c.error) return setMuted("cCal", c.error);
+  if (!c.configured) return setMuted("cCal", "Neprijungtas. Įrašykite JARVIS_CALENDAR_ICS į .env (žr. README).");
+  const evs = c.events || [];
+  setCount("cCal", evs.length);
+  if (!evs.length) return setMuted("cCal", "Artimiausiomis dienomis nieko nėra.");
+  let html = "", lastDay = null;
+  const now = Date.now();
+  for (const ev of evs) {
+    const s = new Date(ev.start), dn = dayName(s);
+    if (dn !== lastDay) { if (lastDay !== null) html += "</ul>"; html += `<div class="day">${esc(dn)}</div><ul class="rows">`; lastDay = dn; }
+    const soon = !ev.all_day && s - now < 60 * 6e4 && s - now > -6e4 * 5;
+    html += `<li class="${soon ? "soon" : ""}"><span class="w">${ev.all_day ? "Visą d." : hhmm(s)}</span>
+      <span class="x">${esc(ev.title)}${ev.location ? `<span class="sub">${esc(ev.location)}</span>` : ""}</span></li>`;
+  }
+  setBody("cCal", html + "</ul>");
+}
+
+function relTime(d) {
+  const mins = Math.round((d - Date.now()) / 6e4);
+  if (mins < 1) return "dabar";
+  if (mins < 60) return `po ${mins} min.`;
+  const n = dayDiff(d);
+  if (n === 0) return hhmm(d);
+  if (n === 1) return `rytoj ${hhmm(d)}`;
+  return `${WD_SHORT[d.getDay()]} ${hhmm(d)}`;
+}
+
+function renderReminders(r) {
+  if (!r || r.loading) return;
+  if (r.error) return setMuted("cRem", r.error);
+  setCount("cRem", r.count);
+  if (!r.items || !r.items.length) return setMuted("cRem", "Priminimų nėra. Sakykite „Jarvis, primink…“");
+  setBody("cRem", `<ul class="rows">${r.items.map((i) => {
+    const d = new Date(i.due), soon = d - Date.now() < 15 * 6e4;
+    return `<li class="${soon ? "soon" : ""}"><span class="w" style="width:78px" data-due="${esc(i.due)}">${relTime(d)}</span>
+      <span class="x">${i.timer ? "⏱ " : ""}${esc(i.text)}</span></li>`;
+  }).join("")}</ul>`);
+}
+// „po 5 min.“ atnaujinama ir tarp užklausų
+setInterval(() => document.querySelectorAll("[data-due]").forEach((el) => { el.textContent = relTime(new Date(el.dataset.due)); }), 30000);
+
+const gb = (b) => b >= 1024 ** 4 ? `${(b / 1024 ** 4).toFixed(1)} TB` : `${Math.round(b / 1024 ** 3)} GB`;
+function gauge(label, value, text, warn) {
+  const v = value == null ? 0 : Math.max(0, Math.min(100, value));
+  const c = warn === "bad" ? "#ff6b6b" : warn === "warn" ? "#ffb648" : "var(--accent)";
+  return `<div class="gwrap"><div class="gauge" style="--v:${v};--c:${c}"></div>
+    <div class="gv num ${warn || ""}">${value == null ? "–" : text}</div><div class="gl">${label}</div></div>`;
+}
+function renderPc(p) {
+  if (!p || p.loading) return;
+  if (p.error) return setMuted("cPc", p.error);
+  const L = p.limits || {};
+  const lvl = (v, max, warnAt) => v == null ? "" : v >= max ? "bad" : v >= warnAt ? "warn" : "";
+  let html = '<div class="gauges">';
+  html += gauge("CPU", p.cpu, `${Math.round(p.cpu ?? 0)}%`, lvl(p.cpu, 95, 85));
+  html += gauge("RAM", p.ram, `${Math.round(p.ram ?? 0)}%`, lvl(p.ram, 92, 85));
+  html += gauge("CPU °C", p.cpu_temp, `${Math.round(p.cpu_temp ?? 0)}°`, lvl(p.cpu_temp, L.cpu_temp || 90, (L.cpu_temp || 90) - 12));
+  html += gauge("GPU °C", p.gpu_temp, `${Math.round(p.gpu_temp ?? 0)}°`, lvl(p.gpu_temp, L.gpu_temp || 85, (L.gpu_temp || 85) - 12));
+  html += "</div><div class=\"bars\">";
+  for (const d of p.disks || []) {
+    const used = 100 - (d.free / d.total) * 100, low = d.free < (L.disk_free_gb || 10) * 1024 ** 3;
+    html += `<div class="bar ${low ? "warn" : ""}"><div class="lab"><span>Diskas ${esc(d.drive)}</span>
+      <span class="num ${low ? "warn" : ""}">laisva ${gb(d.free)} / ${gb(d.total)}</span></div>
+      <div class="tr"><div class="fl" style="width:${used.toFixed(1)}%"></div></div></div>`;
+  }
+  html += "</div><div class=\"flags\">";
+  if (p.battery) html += `<span class="flag num ${p.battery.percent <= 15 && !p.battery.plugged ? "bad" : ""}">${p.battery.plugged ? "⚡" : "🔋"} ${p.battery.percent}%</span>`;
+  if (p.defender === true) html += '<span class="flag">Defender ✓</span>';
+  if (p.defender === false) html += '<span class="flag bad">Defender išjungtas</span>';
+  if (p.updates) html += `<span class="flag warn">Atnaujinimų: ${p.updates}</span>`;
+  if (p.reboot) html += '<span class="flag warn">Reikia perkrauti</span>';
+  html += "</div>";
+  setBody("cPc", html);
+}
+
+function renderDevices(d, g) {
+  if (!d || d.loading) return;
+  if (d.error) return setMuted("cDev", d.error);
+  let html = "";
+  const v = d.vacuum || {};
+  if (v.configured === false) html += `<div class="dev"><span class="dot"></span><span class="nm">Siurblys<small>Neprijungtas (JARVIS_VACUUM_IP ir TOKEN)</small></span></div>`;
+  else {
+    const busy = /valo|plauna|grįžta/.test(v.state || "");
+    html += `<div class="dev"><span class="dot ${!v.online ? "" : busy ? "busy" : "on"}"></span>
+      <span class="nm">${esc(v.name)}<small>${esc(v.state || "")}${v.battery != null ? ` · ${v.battery}%` : ""}</small></span>
+      ${v.online ? (busy ? '<button data-cmd="siurbly, grįžk į bazę">Į BAZĘ</button>' : '<button data-cmd="įjunk siurblį">VALYTI</button>') : ""}</div>`;
+  }
+  const t = d.tv || {};
+  if (t.configured === false) html += `<div class="dev"><span class="dot"></span><span class="nm">Televizorius<small>Neprijungtas (JARVIS_TV_IP)</small></span></div>`;
+  else html += `<div class="dev"><span class="dot ${t.online ? "on" : ""}"></span><span class="nm">Televizorius<small>${esc(t.state || "")}</small></span>
+      <button data-cmd="${t.online ? "išjunk televizorių" : "įjunk televizorių"}">${t.online ? "IŠJUNGTI" : "ĮJUNGTI"}</button></div>`;
+  if (g && !g.error && !g.loading) html += `<div class="dev"><span class="dot ${g.armed ? (g.events ? "alarm" : "busy") : ""}"></span>
+      <span class="nm">Apsauga<small>${g.armed ? (g.events ? `Įjungta · kompiuteriu naudotasi ${g.events} k.` : "Įjungta, niekas nelietė") : "Išjungta"}</small></span></div>`;
+  setBody("cDev", html);
+}
+$("cDev").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-cmd]"); if (!b) return;
+  sendCommand(b.dataset.cmd);
+});
+
+function renderNotes(n) {
+  if (!n || n.loading) return;
+  if (n.error) return setMuted("cNotes", n.error);
+  const lists = n.lists || [], notes = n.notes || [];
+  if (!lists.length && !notes.length) return setMuted("cNotes", "Tuščia. Sakykite „Jarvis, užsirašyk…“ arba „įdėk pieną į pirkinių sąrašą“.");
+  let html = "";
+  for (const l of lists) html += `<div class="lname">${esc(l.name)} sąrašas</div><ul class="items">${l.items.map((i) => `<li>${esc(i)}</li>`).join("")}
+    ${l.more ? `<li class="muted">ir dar ${l.more}</li>` : ""}</ul>`;
+  if (notes.length) html += `<div class="lname">Užrašai</div><ul class="rows">${notes.map((x) => `<li><span class="x">${esc(x.text)}</span></li>`).join("")}</ul>`;
+  setBody("cNotes", html);
+}
+
+function renderAll(data) {
+  renderWeather(data.weather); renderCalendar(data.calendar); renderReminders(data.reminders);
+  renderPc(data.pc); renderDevices(data.devices, data.guard); renderNotes(data.notes);
+}
+
+let dataTimer = null;
+async function loadData() {
+  clearTimeout(dataTimer);
+  if (!panelsWanted) return;
+  try {
+    if (demo) renderAll(demoData());
+    else {
+      const res = await fetch("/hud/data", { headers: { Authorization: `Bearer ${token}` } });
+      if (res.ok) renderAll(await res.json());
+    }
+  } catch { /* bandysime vėl */ }
+  dataTimer = setTimeout(loadData, document.hidden ? 120000 : 20000);
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) loadData(); });
+// Po atsakymo („įjunk siurblį“, „primink…“) skydelis atsinaujina greičiau
+let followUps = [];
+function refreshSoon() {
+  followUps.forEach(clearTimeout);
+  followUps = [setTimeout(loadData, 1500), setTimeout(loadData, 8000)];
+}
+
+function demoData() {
+  const at = (min) => new Date(Date.now() + min * 6e4).toISOString();
+  const today = (h, m) => { const d = new Date(); d.setHours(h, m, 0, 0); return d.toISOString(); };
+  const tomorrow = (h, m) => { const d = new Date(); d.setDate(d.getDate() + 1); d.setHours(h, m, 0, 0); return d.toISOString(); };
+  return {
+    weather: { city: "Vilnius", now: { temp: -3.4, feels: -8, wind: 4.2, code: 71, desc: "silpnas sniegas" },
+      days: [{ lo: -6, hi: -2, code: 71, rain: 60 }, { lo: -8, hi: -4, code: 2, rain: 10 }, { lo: -5, hi: 0, code: 3, rain: 0 }] },
+    calendar: { configured: true, events: [
+      { start: at(40), end: at(100), title: "Susitikimas su komanda", all_day: false, location: "Teams" },
+      { start: today(19, 0), end: today(20, 0), title: "Sporto salė", all_day: false, location: "" },
+      { start: tomorrow(0, 0), end: tomorrow(23, 59), title: "Mamos gimtadienis", all_day: true, location: "" },
+      { start: tomorrow(10, 30), end: tomorrow(11, 0), title: "Dantų gydytojas", all_day: false, location: "Žirmūnų g. 12" }] },
+    reminders: { count: 3, items: [{ due: at(9), text: "Ištraukti picą iš orkaitės", timer: true },
+      { due: today(21, 0), text: "Paskambinti Tomui", timer: false }, { due: tomorrow(8, 0), text: "Nusipirkti dovaną", timer: false }] },
+    notes: { lists: [{ name: "Pirkinių", items: ["pienas", "duona", "kiaušiniai", "kava"], more: 0 }],
+      notes: [{ text: "Wi-Fi slaptažodis svečiams ant šaldytuvo" }, { text: "Idėja: Jarvis su kamera" }] },
+    pc: { cpu: 23, ram: 61, cpu_temp: 58, gpu_temp: 47, battery: { percent: 84, plugged: true }, defender: true, updates: 2, reboot: false,
+      disks: [{ drive: "C", free: 112 * 1024 ** 3, total: 476 * 1024 ** 3 }, { drive: "D", free: 8 * 1024 ** 3, total: 931 * 1024 ** 3 }],
+      limits: { cpu_temp: 90, gpu_temp: 85, disk_free_gb: 10 } },
+    devices: { vacuum: { name: "Siurbikas", online: true, state: "kraunasi bazėje", battery: 100 }, tv: { online: false, state: "išjungtas" } },
+    guard: { armed: false, events: 0 },
+  };
+}
+
 if (inApp) { /* būsenas siunčia Android programėlė per window.jarvisHud.setState */ }
-else if (demo) { conn.textContent = "DEMO"; }
+else if (demo) { conn.textContent = "DEMO"; if (panelsWanted) loadData(); }
 else if (token) listen(); else askToken();
 </script>
 </body>
