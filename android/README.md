@@ -33,6 +33,33 @@ Ką telefonas moka be kompiuterio:
 
 Laikmačius skaičiuoja Jarvis paslauga: kol klausymas įjungtas, telefonas pyptels ir pasakys priminimą. Išjungus klausymą, laikmačiai dingsta.
 
+## Telefono valdymas balsu
+
+Veikia ir kai kompiuteris įjungtas, ir be jo, nemokamai (be jokio AI rakto): komandas atpažįsta pats telefonas.
+
+| Pasakykite | Ką daro |
+|---|---|
+| „paskambink mamai“, „skambink Jonui Petraičiui“, „surink 861234567“ | paklausia „Skambinti: Mama?“, po „taip“ skambina |
+| „parašyk mamai, kad vėluosiu“, „nusiųsk žinutę Jonui: būsiu po 10 min“ | paklausia, po „taip“ siunčia SMS |
+| „perskaityk žinutes“, „kas man rašė?“ | perskaito naujas Messenger, Discord, WhatsApp, SMS ir kt. žinutes |
+| „atsakyk jam, kad būsiu po valandos“ | atsako į paskutinę perskaitytą žinutę (per pranešimo „Atsakyti“), paklausęs |
+| „įjunk / išjunk žibintuvėlį“ | žibintuvėlis |
+| „pažadink septintą“, „žadintuvas 6:30“, „pažadink pusę aštuonių“ | žadintuvas laikrodžio programoje |
+| „atidaryk telefone Spotify“, „garsiau telefone“, „garsą 40 procentų“ | programos ir garsumas |
+
+Kontaktų vardai atpažįstami ir naudininku („tėčiui“ → Tėtis, „Kęstučiui“ → Kęstutis). Į klausimą „Skambinti?“ atsakykite iš karto, be „Jarvis“: „taip“ arba „ne“.
+
+Kai kompiuteris įjungtas, „atidaryk“, „paleisk“ ir garsumas be žodžio „telefone“ valdo kompiuterį (pvz. „paleisk Raid“), o skambučiai, SMS, žinutės, žibintuvėlis ir žadintuvas visada vykdomi telefone.
+
+Naujas žinutes Jarvis gali perskaityti ir pats, vos jos ateina (nustatymuose „Naujas žinutes perskaityti balsu iš karto“).
+
+**Leidimai** (Nustatymai → „Telefono valdymas“):
+1. **Leisti skambinti, siųsti SMS ir matyti kontaktus**.
+2. **Leisti skaityti žinutes**: sąraše įjunkite „Jarvis žinutės“.
+3. **Leisti atidaryti programas ir žadintuvą** („Rodyti virš kitų programų“). Be šio leidimo Jarvis parodo pranešimą, kurį palietus programa atsidaro.
+
+Android 13+ ne iš Play parduotuvės įdiegtoms programoms 2 ir 3 leidimus gali rodyti kaip „Ribojamas nustatymas“. Tada: Nustatymai → Programos → Jarvis → ⋮ (viršuje dešinėje) → **Leisti ribojamus nustatymus**, ir bandykite dar kartą.
+
 ## 1. Kompiuteris: leisti telefonui pasiekti serverį
 
 1. Įdiekite [Tailscale](https://tailscale.com/download) kompiuteryje ir telefone (Play parduotuvėje „Tailscale“), abiejuose prisijunkite ta pačia paskyra. Nemokama.
@@ -86,6 +113,9 @@ app/src/main/java/lt/jarvis/android/
   PhoneBrain.kt         telefono režimas: komandos be rakto -> Claude (jei raktas) -> Gemini (jei raktas)
   PhoneTools.kt         telefono režimas be rakto: laikas, orai (Open-Meteo), laikmačiai ir priminimai
   GeminiBrain.kt        telefono režimas: nemokamas Gemini API su įrankiais (orai, laikmatis)
+  PhoneCommands.kt      telefono valdymo komandų atpažinimas (grynas Kotlin, testai src/test)
+  PhoneControl.kt       skambučiai, SMS, programos, žibintuvėlis, žadintuvas, garsumas, patvirtinimas
+  MessageNotifications.kt  Messenger/Discord/SMS pranešimų skaitymas ir atsakymas (NotificationListenerService)
   PhoneRecognizer.kt    telefono režimas: Android SpeechRecognizer (lt-LT)
   PhoneSpeech.kt        telefono režimas: Android TextToSpeech
   MainActivity.kt       HUD ekranas (jarvis/static/hud.html, įdedamas surinkimo metu)
@@ -94,6 +124,8 @@ app/src/main/java/lt/jarvis/android/
 ```
 
 APK surenka GitHub Actions (`.github/workflows/android.yml`): kiekvienam PR jis prisegamas kaip artefaktas, o po sujungimo į `main` paskelbiamas leidime `android-latest`. Vietoje: Android Studio arba `./gradlew assembleRelease` (`android/` aplanke, reikia Android SDK ir JDK 17). Modeliai atsisiunčiami surinkimo metu ir patikrinami pagal SHA-256.
+
+Komandų atpažinimo testai: `./gradlew testReleaseUnitTest` (paleidžia ir CI).
 
 `WakeWordDetector` rezultatai sutikrinti su originaliu `openwakeword` Python paketu: tikimybės sutampa.
 
