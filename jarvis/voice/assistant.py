@@ -116,10 +116,18 @@ class VoiceAssistant:
         """Ištaria laukiančius priminimus (tarp komandų, kad nesikirstų su pokalbiu)."""
         if self.announcements.empty():
             return False
+        last = ""
         try:
             self.speaker.play_pcm(chime(rising=True), 24000)
             while not self.announcements.empty():
-                self.say(self.announcements.get_nowait())
+                last = self.announcements.get_nowait()
+                self.say(last)
+            # Automatizacijos klausimas („Gal įjungti nakties režimą?“): atsakyti galima be „Jarvis“
+            if last.rstrip().endswith("?") and self.followup_s > 0:
+                answer = self.listen_follow_up()
+                # „Gerai“ čia reiškia sutikimą, o ne pokalbio pabaigą
+                if answer and (not is_goodbye(answer) or answer.lower().startswith("gerai")):
+                    self.converse(answer)
         except queue.Empty:
             pass
         finally:

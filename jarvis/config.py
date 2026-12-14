@@ -62,6 +62,9 @@ class Settings:
     guard_delay_s: int = 30
     guard_lock: bool = True
     camera_index: int = 0
+    # Automatizacijos („kai išeinu iš namų, įjunk siurblį“) ir po kiek minučių be namų Wi-Fi laikoma, kad išėjai
+    automations_file: Path = ROOT / "config" / "automations.json"
+    leave_after_min: int = 5
 
 
 def _path(value: str) -> Path:
@@ -123,6 +126,8 @@ def load_settings(env_file: Path | None = None) -> Settings:
         guard_delay_s=_int("JARVIS_GUARD_DELAY", 30),
         guard_lock=os.environ.get("JARVIS_GUARD_LOCK", "1").strip().lower() not in ("0", "false", "ne"),
         camera_index=_int("JARVIS_CAMERA", 0),
+        automations_file=_path(os.environ.get("JARVIS_AUTOMATIONS_FILE", "config/automations.json")),
+        leave_after_min=_int("JARVIS_LEAVE_AFTER", 5),
     )
 
 

@@ -61,6 +61,7 @@ class CommandRouter:
         self.daily = None  # Daily (laikas, orai, priminimai, atmintis); nustato serveris
         self.home: list = []  # išmanieji namai (siurblys, televizorius); nustato serveris
         self.translator = None  # vertėjas („kaip angliškai ...“); nustato serveris
+        self.automations = None  # automatizacijos („kai išeinu iš namų, įjunk siurblį“); nustato serveris
         self.aliases: dict[str, str] = {}
         for app in launcher.apps.values():
             for alias in (app.app_id, *app.aliases):
@@ -107,9 +108,24 @@ class CommandRouter:
             reply = self.translator.handle(text)
             if reply is not None:
                 return reply
+        if self.automations is not None:
+            # Pirmiau už siurblį ir kt.: „kai išeinu iš namų, įjunk siurblį“ – taisyklė, o ne komanda dabar
+            answer = self.automations.handle(text)
+            if answer is not None:
+                entry = {"tool": "automation", "ok": True, "via": "router"}
+                self.log.write("tool_call", request=text, **entry)
+                return Reply(answer, [entry])
         found = self.match_action(text)
         if found is None:
-            return self.handle_quick(text)
+            reply = self.handle_quick(text)
+            if reply is None and self.automations is not None:
+                # „Taip“ į „Gal įjungti nakties režimą?“ (jei nelaukia kompiuterio išjungimo patvirtinimas)
+                answer = self.automations.handle_answer(text)
+                if answer is not None:
+                    entry = {"tool": "automation_offer", "ok": True, "via": "router"}
+                    self.log.write("tool_call", request=text, **entry)
+                    return Reply(answer, [entry])
+            return reply
         tool, app_id = found
         try:
             if tool == "launch_app":

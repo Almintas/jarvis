@@ -2,6 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Ar telefonas namų Wi-Fi tinkle (automatizacijoms „kai išeinu iš namų“); vietos leidimo nereikia -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
@@ -81,6 +83,11 @@
                 <action android:name="android.service.quicksettings.action.QS_TILE" />
             </intent-filter>
         </service>
+
+        <!-- Automatizacijos pasiūlymo („Gal įjungti nakties režimą?“) mygtukai „Taip“ / „Ne“ -->
+        <receiver
+            android:name=".OfferReceiver"
+            android:exported="false" />
 
         <!-- Žinučių (Messenger, Discord ir kt.) skaitymas: įjungiama Android nustatymuose -->
         <service

@@ -205,11 +205,14 @@ class Announcer:
         # Kas dar gauna kiekvieną pranešimą (pvz. ntfy.sh siuntėjas telefonui); kviečiama su įrašu
         self.listeners: list[Callable[[dict], None]] = []
 
-    def add(self, text: str, kind: str = "reminder", image: str | None = None) -> dict:
+    def add(self, text: str, kind: str = "reminder", image: str | None = None, offer: int | None = None) -> dict:
         with self._lock:
             item = {"id": self._next, "text": text, "kind": kind, "at": self.clock()}
             if image:
                 item["image"] = image
+            if offer is not None:
+                # Pasiūlymas („Gal įjungti nakties režimą?“): telefonas rodo mygtukus „Taip“ ir „Ne“
+                item["offer"] = offer
             self._next += 1
             self._items = [i for i in self._items if self.clock() - i["at"] <= self.KEEP_S] + [item]
         for listener in list(self.listeners):

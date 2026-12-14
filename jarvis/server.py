@@ -14,6 +14,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from pydantic import BaseModel, Field
 
 from .action_log import ActionLog
+from .automations import Automations
 from .brain import Brain
 from .brain_pro import ProBrain, ProBrainError
 from .config import Settings, load_settings
@@ -103,6 +104,21 @@ class NotesOpsIn(BaseModel):
     ops: list[dict] = Field(default_factory=list, max_length=200)
 
 
+class PresenceIn(BaseModel):
+    # Telefonas namų Wi-Fi tinkle (true) ar ne (false)
+    home: bool
+
+
+class OfferIn(BaseModel):
+    accept: bool
+
+
+class HomeIn(BaseModel):
+    action: str = Field(pattern="^[a-z_]{1,20}$")
+    value: str = Field(default="", max_length=200)
+    amount: int = Field(default=0, ge=0, le=100)
+
+
 class StateIn(BaseModel):
     state: str = Field(pattern="^(" + "|".join(STATES) + ")$")
     text: str = Field(default="", max_length=2000)
@@ -170,6 +186,7 @@ def create_app(
     translator: Translator | None = None,
     health: PcHealth | None = None,
     guard: Guard | None = None,
+    automations: Automations | None = None,
 ) -> FastAPI:
     hub = hub or StateHub()
     dup_guard = DuplicateGuard()
@@ -232,6 +249,23 @@ def create_app(
         brain.context = lambda: daily.context() + "\n\n" + notes.context()
     except AttributeError:
         pass
+
+    # Automatizacijos: „kai išeinu iš namų, įjunk siurblį“, „kasdien 22:00 pasiūlyk nakties režimą“.
+    # Komandos vykdomos taip pat, kaip pasakytos balsu (be AI, o jei neatpažintos – per Claude).
+    def run_automation_command(text: str) -> str:
+        log.write("automation_command", text=text)
+        reply = router.handle(text)
+        if reply is None:
+            reply = brain.handle(text)
+        return reply.text
+
+    automations = automations or Automations(
+        data_dir / "automations.json", daily.announcer, config_path=settings.automations_file, log=log,
+        leave_delay_s=settings.leave_after_min * 60,
+    )
+    automations.execute = run_automation_command
+    router.automations = automations
+    toolbox.extra.setdefault("automation", automations.tool())
     daily.scheduler.start()
     vacuum_watch.start()
     jobs.start()
@@ -239,6 +273,7 @@ def create_app(
         daily.google.start()
     health.start()
     guard.start()
+    automations.start()
 
     # Jokių /docs ar /openapi.json: serveris neatskleidžia savo struktūros be slaptažodžio
     app = FastAPI(title="Jarvis", docs_url=None, redoc_url=None, openapi_url=None)
@@ -470,6 +505,46 @@ def create_app(
         """Siurblio ir televizoriaus nustatymai telefonui, kad jis juos valdytų ir be kompiuterio (namų Wi-Fi)."""
         return {"vacuum": vacuum.export(), "tv": tv.export()}
 
+    devices = {"vacuum": vacuum, "tv": tv}
+
+    @app.post("/home/{device}")
+    def home_control(device: str, body: HomeIn) -> dict:
+        """Siurblys ar televizorius iš bet kur (telefonas per Tailscale): kompiuteris valdo juos namų tinkle."""
+        if device not in devices:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Įrenginiai: vacuum, tv")
+        args: dict = {"action": body.action}
+        if device == "tv":
+            args.update(value=body.value, amount=body.amount)
+        name = "vacuum" if device == "vacuum" else "lg_tv"
+        try:
+            text = toolbox.run(name, args)
+        except ToolError as exc:
+            log.write("home_control", device=device, action=body.action, ok=False, error=str(exc))
+            return {"ok": False, "text": f"Atsiprašau, {exc}"}
+        log.write("home_control", device=device, action=body.action, ok=True)
+        return {"ok": True, "text": str(text)}
+
+    @app.post("/presence")
+    def presence(body: PresenceIn, request: Request) -> dict:
+        """Telefonas praneša, ar jis namų Wi-Fi tinkle: iš to Jarvis žino, kada išeini ir grįžti."""
+        before = automations.presence.home
+        state = automations.report_presence(body.home)
+        if before != state["home"] or state["leaving"]:
+            log.write("presence_report", home=body.home, source=source_of(request))
+        return state
+
+    @app.get("/automations")
+    def automations_list() -> dict:
+        return {"rules": [{**r.to_json(), "source": r.source} for r in automations.rules],
+                "presence": automations.presence_state(), "text": automations.listing()}
+
+    @app.post("/automations/offers/{offer_id}")
+    def automation_offer(offer_id: int, body: OfferIn) -> dict:
+        """„Taip“ / „Ne“ mygtukas telefono pranešime „Gal įjungti nakties režimą?“."""
+        text = automations.answer_offer(offer_id, body.accept)
+        hub.publish("speaking", text)
+        return {"text": text}
+
     @app.get("/pc/health")
     def pc_health(what: str = "all") -> dict:
         """Kompiuterio būklė tekstu (telefonui): what = all, disk, temperature, battery, updates."""
@@ -513,6 +588,7 @@ def create_app(
     app.state.jobs = jobs
     app.state.health = health
     app.state.guard = guard
+    app.state.automations = automations
     return app
 
 
