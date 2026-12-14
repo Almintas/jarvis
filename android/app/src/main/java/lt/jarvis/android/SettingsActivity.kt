@@ -70,6 +70,9 @@ class SettingsActivity : AppCompatActivity() {
         city.setText(prefs.city)
         speak.isChecked = prefs.speakReplies
         speak.setOnCheckedChangeListener { _, on -> prefs.speakReplies = on }
+        val followUp = findViewById<Switch>(R.id.followUp)
+        followUp.isChecked = prefs.followUp
+        followUp.setOnCheckedChangeListener { _, on -> prefs.followUp = on }
 
         wakeMode.check(if (prefs.wakeMode == Prefs.WAKE_HEY) R.id.wakeHey else R.id.wakeName)
         heyOptions.visibility = if (prefs.wakeMode == Prefs.WAKE_HEY) View.VISIBLE else View.GONE

@@ -24,12 +24,11 @@ class PhoneSpeech(context: Context) {
     }
 
     /** Pasako tekstą ir laukia, kol baigs. Grąžina false, jei balsas neveikia. */
-    fun speakBlocking(text: String): Boolean {
+    fun speakBlocking(text: String, locale: Locale = Locale("lt", "LT")): Boolean {
         if (!ready.await(5, TimeUnit.SECONDS) || !ok) return false
-        val lt = Locale("lt", "LT")
-        val lang = tts.setLanguage(lt)
+        val lang = tts.setLanguage(locale)
         if (lang == TextToSpeech.LANG_MISSING_DATA || lang == TextToSpeech.LANG_NOT_SUPPORTED) {
-            Log.w(TAG, "Lietuvių balso nėra ($lang), kalbama numatytuoju")
+            Log.w(TAG, "Balso kalbai $locale nėra ($lang), kalbama numatytuoju")
         }
         tts.setSpeechRate(0.95f)
         tts.setPitch(0.9f)

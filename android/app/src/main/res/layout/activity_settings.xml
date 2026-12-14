@@ -285,6 +285,13 @@
             android:layout_marginTop="16dp"
             android:text="Atsakyti balsu telefone" />
 
+        <Switch
+            android:id="@+id/followUp"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="Pokalbis be pažadinimo: po atsakymo dar kelias sekundes klausytis" />
+
         <Button
             android:id="@+id/battery"
             android:layout_width="match_parent"

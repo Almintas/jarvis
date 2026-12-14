@@ -326,6 +326,7 @@ python -m jarvis.voice         # antrame lange
 Pirmą kartą atsisiunčiamas Whisper modelis (~1,6 GB) ir pažadinimo modelis (keli MB), todėl pradžia užtrunka. Vėliau viskas kraunama iš disko.
 
 - `python -m jarvis.voice --ptt` – be pažadinimo žodžio: paspaudžiate Enter ir kalbate. Patogu išbandyti atpažinimą.
+- `python -m jarvis.voice --enroll` – įrašyti savo balsą, kad Jarvis reaguotų tik į jus (žr. [Natūralus pokalbis](#natūralus-pokalbis)).
 - `python -m jarvis.voice --devices` – mikrofonų ir garsiakalbių sąrašas, jei reikia ne numatytojo (`JARVIS_MIC_DEVICE`, `JARVIS_SPEAKER_DEVICE` `.env` faile).
 
 ### Jei kas nors veikia ne taip
@@ -350,6 +351,45 @@ Apie balsą: tikro filmo Jarvio balso nusipirkti negalima, o klonuoti jo nedarom
 
 Pakeitus `.env`, perkraukite serverį ir balso klientą. Išbandyti: `python -m jarvis.voice --say "Labas vakaras."`. Su angliškais balsais greitieji atsakymai („Paleidžiu Raid.“) kol kas lieka lietuviški. Pažadinimo modelio licencija CC BY-NC-SA 4.0 (asmeniniam naudojimui tinka).
 
+## Natūralus pokalbis
+
+### Pokalbis be pažadinimo
+
+Atsakęs Jarvis dar **6 sekundes klausosi** (HUD rodo *Klausausi*), todėl pokalbį galima tęsti nesakant „Jarvis“:
+
+> „Jarvis, koks rytoj oras?“ → „Rytoj 3 laipsniai, lis.“ → „O poryt?“ → „Poryt saulėta.“ → „Ačiū.“
+
+- „Ačiū“, „viskas“, „gerai“, „nieko“ pokalbį baigia iškart (be atsakymo, tik tylus signalas).
+- Jei nieko nesakote, Jarvis tyliai grįžta laukti „Jarvis“.
+- Trukmė: `JARVIS_FOLLOWUP_S` `.env` faile (`0` – išjungta). Telefone: ⚙ → **Pokalbis be pažadinimo**.
+
+### Reaguoja tik į jūsų balsą
+
+Įrašykite savo balsą vieną kartą (~1 min.: perskaitote 6 sakinius):
+
+```powershell
+pip install -r requirements-voice.txt
+python -m jarvis.voice --enroll
+```
+
+Tada perkraukite Jarvis. Kiekviena frazė palyginama su jūsų balso atspaudu, ir televizorius, radijas ar svečiai Jarvis nebepažadina (taip pat ir per telefoną, kai jis siunčia frazes kompiuteriui). Viskas veikia jūsų kompiuteryje, nemokamai ir be interneto: [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) su CAM++ modeliu (~30 MB, atsisiunčiamas pirmą kartą į `models/`). Balso atspaudas saugomas `data/voiceprint.npy` ir į GitHub nekeliamas.
+
+- **Jarvis kartais neišgirsta jūsų** (pvz. kalbant iš kito kambario ar per telefoną) – `.env` sumažinkite `JARVIS_SPEAKER_THRESHOLD` (pvz. `0.35`). **Reaguoja į kitus** – padidinkite (`0.55`). Žurnale matyti kiekvienos frazės panašumas („Balsas: 0.62 (riba 0.45)“).
+- Iš naujo įrašyti: vėl `--enroll`. Išjungti: `JARVIS_SPEAKER_CHECK=0` arba ištrinkite `data/voiceprint.npy`.
+- Telefonas be kompiuterio balso netikrina.
+
+### Vertėjas
+
+| Komanda (veikia be AI) | Kas vyksta |
+|---|---|
+| „kaip angliškai labas rytas“, „kaip bus vokiškai ačiū“ | Ištaria vertimą tos kalbos balsu |
+| „išversk į ispanų kalbą: kur yra stotis?“, „kaip bus labanakt itališkai“ | Tas pats |
+| „ką reiškia gemütlich“, „išversk thank you very much“ | Verčia į lietuvių |
+| „vertimo režimas“, „būk mano vertėjas vokiečių kalba“ | **Gyvas vertimas**: ką sakote lietuviškai, Jarvis pasako angliškai (ar vokiškai), o ką pašnekovas sako savo kalba, pasako lietuviškai |
+| „baik vertimą“ | Baigia gyvą vertimą (baigiasi ir po 5 min. tylos) |
+
+Kalbos: anglų, vokiečių, rusų, lenkų, prancūzų, ispanų, italų, portugalų, olandų, latvių, estų, suomių, švedų, norvegų, danų, čekų, ukrainiečių, turkų, japonų, kinų. Verčia nemokamai ir be rakto Google Translate (jam neveikiant – MyMemory, o jei ir tas nepasiekiamas, išverčia Claude). Vertimą taria tos kalbos Edge balsas (pvz. anglų – britas „Ryan“). Gyvo vertimo metu Whisper renkasi tik tarp lietuvių ir pasirinktos kalbos, todėl nesupainioja, kas kalba. Balsas vertimo metu netikrinamas (pašnekovas kalba kitu balsu). Telefone gyvas vertimas veikia, kai įjungtas kompiuteris, o „kaip angliškai ...“ – ir be jo.
+
 ## Telefonas (Android)
 
 Samsung S25 programėlė fone klausosi „Hey Jarvis“ ir siunčia komandas šiam serveriui per Tailscale. Diegimas ir nustatymai: [android/README.md](android/README.md).
@@ -360,9 +400,12 @@ Visos užklausos privalo turėti antraštę `Authorization: Bearer <JARVIS_TOKEN
 
 | Metodas | Kelias | Ką daro |
 |---|---|---|
-| `POST` | `/command` | `{"text": "paleisk Raid"}` → `{"reply": "...", "actions": [...]}` |
+| `POST` | `/command` | `{"text": "paleisk Raid"}` → `{"reply": "...", "actions": [...]}` (vertimui dar `lang`, gyvam vertimui `interpret`) |
 | `POST` | `/voice` | Įrašas (`Content-Type: audio/wav`, WAV 16 kHz mono 16-bit, iki 4 MB) → `{"text": "atpažinta", "reply": "...", "actions": [...]}` |
-| `POST` | `/speak` | `{"text": "..."}` → MP3 (`audio/mpeg`) su Jarvis balsu |
+| `POST` | `/speak` | `{"text": "...", "lang": "en"}` → MP3 (`audio/mpeg`) su Jarvis balsu (`lang` – vertimas tos kalbos balsu) |
+| `POST` | `/hear` | Frazė (WAV) → `{"text", "addressed", "command", "owner"}`: ar ji skirta Jarvis ir ar kalbėjo savininkas; `?follow_up=1` – pokalbio tęsinys be „Jarvis“ |
+| `POST` | `/translate` | `{"text": "labas", "to": "en"}` → `{"text": "hello", "lang": "en", "source": "lt"}` |
+| `POST` | `/interpret?to=en` | Gyvas vertimas: frazė (WAV) → `{"heard", "source", "text", "lang", "stop"}` |
 | `GET` | `/announcements?after=0` | Priminimai ir rytinė santrauka ištarti: `{"last_id": 5, "items": [{"id": 5, "text": "Primenu: ..."}]}` |
 | `GET` | `/pc/health?what=all` | Kompiuterio būklė tekstu (`all`, `disk`, `temperature`, `battery`, `updates`) |
 | `GET` | `/security` | Apsaugos būsena ir įvykiai su nuotraukų adresais |

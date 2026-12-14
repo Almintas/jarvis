@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
+from pathlib import Path
 
 from dotenv import load_dotenv
 
@@ -28,6 +29,10 @@ class VoiceSettings:
     max_record_s: float
     input_device: str | None
     output_device: str | None
+    followup_s: float = 6.0
+    speaker_check: bool = True
+    speaker_threshold: float = 0.45
+    voiceprint: Path | None = None
 
 
 def _float(name: str, default: str) -> float:
@@ -57,6 +62,15 @@ def load_voice_settings(env_file=None) -> VoiceSettings:
     if wake_mode not in ("auto", "name", "hey"):
         raise ConfigError("JARVIS_WAKE turi būti auto, name (žodis „Jarvis“) arba hey („Hey Jarvis“).")
 
+    followup_s = _float("JARVIS_FOLLOWUP_S", "6")
+    if not 0 <= followup_s <= 30:
+        raise ConfigError("JARVIS_FOLLOWUP_S turi būti nuo 0 (išjungta) iki 30 sekundžių.")
+    speaker_threshold = _float("JARVIS_SPEAKER_THRESHOLD", "0.45")
+    if not 0 < speaker_threshold < 1:
+        raise ConfigError("JARVIS_SPEAKER_THRESHOLD turi būti tarp 0 ir 1 (pvz. 0.45).")
+    data_dir = Path(os.environ.get("JARVIS_DATA_DIR", "data").strip() or "data")
+    if not data_dir.is_absolute():
+        data_dir = ROOT / data_dir
     # JARVIS_VOICE (leonas / ryan / thomas) – paruošti balsai; jei nenustatyta, galioja JARVIS_TTS_*
     try:
         preset = current_voice()
@@ -82,4 +96,8 @@ def load_voice_settings(env_file=None) -> VoiceSettings:
         max_record_s=_float("JARVIS_MAX_RECORD_S", "12"),
         input_device=_device("JARVIS_MIC_DEVICE"),
         output_device=_device("JARVIS_SPEAKER_DEVICE"),
+        followup_s=followup_s,
+        speaker_check=os.environ.get("JARVIS_SPEAKER_CHECK", "1").strip().lower() not in ("0", "false", "no", "ne", "off"),
+        speaker_threshold=speaker_threshold,
+        voiceprint=data_dir / "voiceprint.npy",
     )

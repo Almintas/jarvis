@@ -10,7 +10,7 @@ import kotlin.math.sqrt
  * Po „Hey Jarvis“ renka komandos garsą, kol žmogus nutyla.
  * Kalba atpažįstama pagal garsumą (RMS), lyginant su aplinkos triukšmu prieš pažadinimą.
  */
-class CommandRecorder(noiseFloor: Double) {
+class CommandRecorder(noiseFloor: Double, private val noSpeechChunks: Int = NO_SPEECH_CHUNKS) {
     private val pcm = ByteArrayOutputStream()
     private val speechLevel = max(noiseFloor * 3.0, MIN_SPEECH_RMS)
     private var chunks = 0
@@ -35,7 +35,7 @@ class CommandRecorder(noiseFloor: Double) {
         return when {
             speechChunks >= MIN_SPEECH_CHUNKS && silentAfterSpeech >= END_SILENCE_CHUNKS -> Result.DONE
             chunks >= MAX_CHUNKS -> if (speechChunks >= MIN_SPEECH_CHUNKS) Result.DONE else Result.NOTHING_HEARD
-            speechChunks == 0 && chunks >= NO_SPEECH_CHUNKS -> Result.NOTHING_HEARD
+            speechChunks == 0 && chunks >= noSpeechChunks -> Result.NOTHING_HEARD
             else -> Result.CONTINUE
         }
     }
@@ -45,7 +45,7 @@ class CommandRecorder(noiseFloor: Double) {
     companion object {
         // Vienas gabalas = 80 ms
         private const val END_SILENCE_CHUNKS = 11 // ~0,9 s tylos pabaigia komandą
-        private const val NO_SPEECH_CHUNKS = 50 // 4 s nieko nepasakius – atšaukiama
+        const val NO_SPEECH_CHUNKS = 50 // 4 s nieko nepasakius – atšaukiama
         private const val MAX_CHUNKS = 125 // ilgiausia komanda 10 s
         private const val MIN_SPEECH_CHUNKS = 3
         private const val MIN_SPEECH_RMS = 600.0

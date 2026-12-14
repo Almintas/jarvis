@@ -211,7 +211,7 @@ def test_api_sends_token_and_reads_reply():
         return httpx.Response(200, json={})
 
     api = JarvisAPI(settings(), transport=httpx.MockTransport(handler))
-    assert api.command("labas") == "Taip."
+    assert api.command("labas").text == "Taip."
     api.state("speaking", "Taip.", 1500)
     assert all(r.headers["authorization"] == f"Bearer {TOKEN}" for r in seen)
     assert json.loads(seen[1].content) == {"state": "speaking", "text": "Taip.", "duration_ms": 1500}
@@ -327,7 +327,7 @@ def test_hear_only_reports_whether_phrase_is_for_jarvis(vclient, said, addressed
     vclient.stt.text = said
     r = vclient.post("/hear", content=wav(loud(10)[0]), headers=AUTH)
     assert r.status_code == 200
-    assert r.json() == {"text": said, "addressed": addressed, "command": command}
+    assert r.json() == {"text": said, "addressed": addressed, "command": command, "owner": True}
     assert vclient.get("/state", headers=AUTH).json()["state"] == "idle"  # HUD nepakito, nieko nevykdė
 
 

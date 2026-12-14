@@ -61,6 +61,11 @@ class Prefs(context: Context) {
         get() = sp.getString("city", "")?.takeIf { it.isNotBlank() } ?: "Vilnius"
         set(v) = sp.edit().putString("city", v.trim()).apply()
 
+    /** Po atsakymo dar kelias sekundes klausytis tęsinio, nesakant „Jarvis“. */
+    var followUp: Boolean
+        get() = sp.getBoolean("follow_up", true)
+        set(v) = sp.edit().putBoolean("follow_up", v).apply()
+
     /** Naujas žinutes (Messenger, Discord ir kt.) perskaityti balsu iš karto, kai jos ateina. */
     var announceMessages: Boolean
         get() = sp.getBoolean("announce_messages", true)

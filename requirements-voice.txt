@@ -5,4 +5,5 @@ openwakeword>=0.6         # pažadinimo žodis „Hey Jarvis“
 edge-tts>=7.0             # Microsoft Edge balsas „Leonas“ (lt-LT)
 sounddevice>=0.5          # mikrofonas ir garsiakalbiai
 miniaudio>=1.61           # MP3 dekodavimas
+sherpa-onnx>=1.10        # balso atpažinimas: reaguoja tik į savininko balsą (CAM++ modelis, ~30 MB)
 lameenc>=1.7              # MP3 kodavimas (Jarvio balso efektams)
