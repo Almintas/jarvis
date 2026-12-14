@@ -1,0 +1,14 @@
+{
+  "_comment": "Raid pagalbininkas. 'tasks' – kasdienės užduotys („Jarvis, ką liko Raide?“, „padariau areną“, „klano bosas padarytas“); 'aliases' – kaip jas vadinate (be lietuviškų raidžių nebūtina). 'remind_at' – kada priminti, jei kas nors liko (HH:MM, tuščia – nepriminti). 'reset_utc_hour' – kada Raid prasideda nauja diena pagal UTC (numatyta 0, t. y. 2 val. nakties Lietuvos žiemos laiku; jei jūsų žaidime užduotys atsinaujina kitu metu, pakeiskite). 'about' – trumpai apie jūsų paskyrą (lygis, svarbiausi herojai, kur strigote): Claude tai naudos patarimams.",
+  "remind_at": "20:00",
+  "reset_utc_hour": 0,
+  "about": "",
+  "tasks": [
+    {"id": "dovanos", "name": "dienos dovanos", "aliases": ["dovanas", "dovanos", "dienos dovanas", "prizus", "dovana", "dienos prizus", "playtime rewards"]},
+    {"id": "kasdienes", "name": "kasdienės užduotys", "aliases": ["kasdienes uzduotis", "kasdienes", "dailies", "daily", "dienos uzduotis", "kasdienius"]},
+    {"id": "klano_bosas", "name": "klano bosas", "aliases": ["klano bosa", "klano bosas", "bosa", "clan boss", "cb", "klanu bosa"]},
+    {"id": "arena", "name": "arena", "aliases": ["arena", "arenos kovas", "arenos", "arenoje", "classic arena"]},
+    {"id": "turgus", "name": "turgus", "aliases": ["turgu", "turgus", "market", "marketa", "parduotuve", "parduotuvej"]},
+    {"id": "pozemiai", "name": "požemiai", "aliases": ["pozemius", "pozemiai", "dungeons", "dungeonus", "dungeon"]}
+  ]
+}

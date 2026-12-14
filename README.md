@@ -58,6 +58,43 @@ Kaip tai veikia ir kodėl saugu:
 - **Rytinė santrauka** pasakoma paprašius, o nustačius `JARVIS_MORNING=08:00` – kasdien tuo metu automatiškai.
 - Sudėtingesnius klausimus („ar reikės skėčio savaitgalį?“, „primink kitą pirmadienį“) supranta Claude: jis turi tuos pačius įrankius (`weather`, `set_reminder`, `remember` ir kt.).
 
+## Ekrano matymas, rutinos ir Raid pagalbininkas
+
+### Ekrano matymas
+
+Paklauskite „Jarvis, kas parašyta ekrane?“, „padėk su šia klaida“, „ką matai?“ ar „išversk, kas ekrane“. Jarvis nufotografuoja pagrindinį ekraną, parodo vaizdą Claude (per tą patį Claude Pro planą, be mokamų raktų) ir trumpai atsako balsu: pvz. kas negerai ir ką daryti. Įrankis `look_at_screen`.
+
+- Ekranas fotografuojamas **tik paprašius**, o vaizdas niekur neišsaugomas (tik nusiunčiamas Claude kartu su klausimu).
+- Vaizdas sumažinamas iki 1600 px pločio, kad būtų siunčiamas greitai. Jei yra keli monitoriai, matomas tik pagrindinis.
+- Reikia `pillow` paketo (jis jau `requirements.txt`): po atnaujinimo paleiskite `pip install -r requirements.txt`.
+
+### Rutinos
+
+Viena komanda atlieka kelis veiksmus. Numatytos trys (`config/routines.json`):
+
+| Komanda | Ką daro |
+|---|---|
+| „darbo režimas“, „dirbam“, „laikas dirbti“ | uždaro Raid, atidaro Gmail, paleidžia lofi muziką YouTube, garsas 25 |
+| „mokymosi režimas“, „laikas mokytis“ | uždaro Discord ir Raid, nutildo pranešimus, paleidžia muziką mokymuisi, garsas 20 |
+| „poilsio režimas“, „ilsimės“, „vakaro režimas“ | uždaro tuščius terminalus, vėl įjungia pranešimus, paleidžia Spotify, garsas 40 |
+
+Veikia ir „įjunk darbo režimą“, „pradėk darbo režimą“; „kokios rutinos“ jas išvardina. Savo rutiną pridėsite faile `config/routines.json`: žingsniai `launch` / `close` (programa iš `apps.json`), `website` (svetainė iš `sites.json` arba https adresas), `youtube`, `spotify`, `volume` (0–100), `notifications` (true/false), `close_terminals`, `wait` (sekundės, iki 10) ir `say` (ką pasakyti pabaigoje). Žingsniai vykdomi tais pačiais įrankiais kaip ir kitos komandos, todėl veikia tie patys saugikliai. Jei vienas žingsnis nepavyksta, kiti vis tiek atliekami, o Jarvis pasako, kas nepavyko. Pakeitus failą, serverį reikia perkrauti.
+
+### Raid: Shadow Legends pagalbininkas
+
+| Ką sakyti | Kas vyksta |
+|---|---|
+| „ką liko Raide?“, „Raid užduotys“ | kurios kasdienės užduotys dar nepadarytos |
+| „padariau areną“, „atlikau klano bosą“, „klano bosas padarytas“, „surinkau dienos dovanas“, „padariau viską Raide“ | pažymi atliktą ir pasako, kas dar liko |
+| „nepadariau arenos“ | atžymi |
+| „žaidimų režimas“ | kaip anksčiau, ir dar primena, kas Raide šiandien liko |
+| „kokį herojų kelti pirmą?“, „kaip apsirengti Kaelį?“, „kokie dabar Raid renginiai?“ | atsako Claude, pasitikrinęs internete (HellHades, AyumiLove, Plarium naujienos) |
+
+- Užduočių sąrašas, priminimo laikas ir dienos pradžia – `config/raid.json`. Numatytos užduotys: dienos dovanos, kasdienės užduotys, klano bosas, arena, turgus ir požemiai.
+- **Priminimas**: kasdien 20:00 (`remind_at`), jei dar kas nors liko, Jarvis pasako, ką reikia padaryti. Jei viskas padaryta, tyli.
+- Atliktos užduotys saugomos `data/raid.json` ir nusinulina, kai Raid prasideda nauja diena (`reset_utc_hour`, numatyta 0 val. UTC, t. y. 2 val. nakties Lietuvos žiemos laiku; jei žaidime užduotys atsinaujina kitu metu, pakeiskite).
+- Į `about` lauką galite trumpai įrašyti apie savo paskyrą (lygis, svarbiausi herojai, kur strigote): Claude tai naudos patarimams.
+
 ## Struktūra
 
 ```
@@ -75,6 +112,9 @@ jarvis/
   config.py            Nustatymai iš .env
   cli.py               Tekstinis klientas testavimui
   voice/               Balso klientas: pažadinimas, atpažinimas, balsas
+  raid.py              Raid pagalbininkas: kasdienės užduotys ir priminimas (config/raid.json)
+  tools/screen.py      Ekrano matymas („kas parašyta ekrane“)
+  tools/routines.py    Rutinos („darbo režimas“, config/routines.json)
 config/apps.json       Leidžiamų programų sąrašas
 tests/                 Testai (pytest)
 ```

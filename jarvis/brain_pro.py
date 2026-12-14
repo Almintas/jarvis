@@ -11,6 +11,7 @@ Chrome, garsas, langai, terminalai) su tomis pačiomis schemomis ir saugikliais 
 from __future__ import annotations
 
 import asyncio
+import base64
 import tempfile
 from typing import Any, Callable
 
@@ -67,7 +68,11 @@ class ProBrain:
                 entry["via"] = "pro"
                 self.log.write("tool_call", request=text, **entry)
                 actions.append(entry)
-                out: dict[str, Any] = {"content": [{"type": "text", "text": result}]}
+                out: dict[str, Any] = {"content": [{"type": "text", "text": str(result)}]}
+                image = getattr(result, "image", None)
+                if image:  # ekrano vaizdas: Claude jį pamato kaip paveikslėlį
+                    out["content"].append({"type": "image", "data": base64.b64encode(image).decode("ascii"),
+                                           "mimeType": result.media_type})
                 if is_error:
                     out["is_error"] = True
                 return out

@@ -15,6 +15,22 @@ class ToolError(Exception):
     """Įrankio klaida, kurią galima saugiai parodyti Claude'ui ir vartotojui."""
 
 
+class ToolText(str):
+    """Įrankio rezultatas su paveikslėliu (pvz. ekrano vaizdu), kurį Claude turi pamatyti.
+
+    Tai paprasta eilutė (tekstas), todėl visur, kur laukiama teksto, ji veikia kaip įprasta;
+    Claude jungtys papildomai nusiunčia `image` (JPEG baitai)."""
+
+    image: bytes | None = None
+    media_type: str = "image/jpeg"
+
+    def __new__(cls, text: str, image: bytes | None = None, media_type: str = "image/jpeg"):
+        obj = super().__new__(cls, text)
+        obj.image = image
+        obj.media_type = media_type
+        return obj
+
+
 @dataclass(frozen=True)
 class Tool:
     definition: dict
@@ -46,6 +62,12 @@ class Toolbox:
         self.launcher = launcher
         self.extra = {t.name: t for t in (extra or [])}
         self.sites = sites or {}  # svetainės greitoms komandoms („atidaryk Delfi“)
+        # Papildomi greitų komandų atpažintojai (rutinos, Raid): objektai su match(text) -> (įrankis, args) | None
+        self.matchers: list = []
+
+    def add(self, *tools: Tool) -> None:
+        for t in tools:
+            self.extra.setdefault(t.name, t)
 
     def definitions(self) -> list[dict]:
         return self.launcher.tool_definitions() + [t.definition for t in self.extra.values()]

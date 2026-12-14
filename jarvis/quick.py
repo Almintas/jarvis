@@ -140,7 +140,9 @@ def _is(word: str, options: set[str], cutoff: float = FUZZY) -> bool:
 
 
 class QuickCommands:
-    def __init__(self, sites: dict | None = None):
+    def __init__(self, sites: dict | None = None, matchers: list | None = None):
+        # Papildomi atpažintojai (rutinos, Raid užduotys): tikrinami pirmiausia
+        self.matchers = list(matchers or [])
         # svetainės pavadinimas (be lietuviškų raidžių) -> svetainės ID
         self.site_names: dict[str, str] = {}
         for site_id, site in (sites or {}).items():
@@ -152,6 +154,11 @@ class QuickCommands:
         if not words:
             return None
         phrase = " ".join(words)
+
+        for matcher in self.matchers:
+            found = matcher.match(text)
+            if found:
+                return found
 
         if phrase in PHRASES:
             return PHRASES[phrase]

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Callable
@@ -29,7 +30,10 @@ Atsakymas bus perskaitytas balsu, todėl:
 
 Veiksmus kompiuteryje atlik tik per tau suteiktus įrankius: programų paleidimas ir uždarymas iš leidžiamų sąrašo,
 Google Chrome (svetainės, paieška, YouTube, kortelės), muzika ir garsas, langai ir nereikalingi terminalai,
-Spotify, Discord, ekrano nuotrauka, kompiuterio užrakinimas, užmigdymas, išjungimas ir žaidimų režimas.
+Spotify, Discord, ekrano nuotrauka, kompiuterio užrakinimas, užmigdymas, išjungimas, žaidimų režimas ir rutinos.
+Kai vartotojas klausia apie tai, kas jo ekrane („kas parašyta ekrane“, „padėk su šia klaida“, „ką matai“,
+„išversk, kas ekrane“), kviesk look_at_screen ir atsakyk pagal tai, ką matai. Klaidą paaiškink paprastai:
+kas negerai ir ką daryti, vienu dviem sakiniais. Neperskaityk viso ekrano teksto, nebent to prašoma.
 Jei vartotojas nori dainos ar video – youtube_play, nebent jis paminėjo Spotify (tada spotify_search);
 pauzei, kitai dainai ir garsui – media_control.
 Uždarydamas terminalus pirmiausia kviesk close_terminals be include_busy; veikiančius uždaryk tik jei vartotojas
@@ -112,7 +116,8 @@ class Brain:
                 self.log.write("tool_call", request=text, **entry)
                 actions.append(entry)
                 results.append(
-                    {"type": "tool_result", "tool_use_id": block.id, "content": content, "is_error": is_error}
+                    {"type": "tool_result", "tool_use_id": block.id, "content": result_content(content),
+                     "is_error": is_error}
                 )
             messages.append({"role": "user", "content": results})
 
@@ -131,6 +136,18 @@ def run_tool(toolbox: Toolbox, name: str, tool_input: dict[str, Any]) -> tuple[s
     except (OSError, ValueError) as exc:
         return f"Nepavyko: {exc}", True, {"tool": name, **args, "ok": False, "error": str(exc)}
     return result, False, {"tool": name, **args, "ok": True}
+
+
+def result_content(result: str) -> str | list[dict[str, Any]]:
+    """Įrankio rezultatas Claude API formatu: tekstas arba tekstas + paveikslėlis (ekrano vaizdas)."""
+    image = getattr(result, "image", None)
+    if not image:
+        return str(result)
+    return [
+        {"type": "text", "text": str(result)},
+        {"type": "image", "source": {"type": "base64", "media_type": result.media_type,
+                                     "data": base64.b64encode(image).decode("ascii")}},
+    ]
 
 
 def _text_of(response: Any) -> str:

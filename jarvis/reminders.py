@@ -410,6 +410,7 @@ class Scheduler:
     def __init__(self, reminders: Reminders, morning: Callable[[], None] | None = None, interval: float = 1.0):
         self.reminders = reminders
         self.morning = morning
+        self.ticks: list[Callable[[], None]] = []  # kiti kasdieniai priminimai (pvz. Raid)
         self.interval = interval
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -418,6 +419,8 @@ class Scheduler:
         self.reminders.fire_due()
         if self.morning:
             self.morning()
+        for extra in self.ticks:
+            extra()
 
     def start(self) -> None:
         if self._thread is None:

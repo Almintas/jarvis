@@ -20,9 +20,10 @@ from .config import Settings, load_settings
 from .daily import Daily
 from .hud import HUD_FILE, STATES, StateHub
 from .quick import QuickCommands
+from .raid import RaidHelper, load_raid_config
 from .router import CommandRouter
 from .tools import build_toolbox
-from .tools.base import Toolbox
+from .tools.base import Tool, Toolbox
 from .tools.launch_app import AppLauncher, load_allowlist
 from .voice.assistant import NOT_HEARD, has_words, split_wake
 from .voice.service import MAX_WAV_BYTES, BadAudio, VoiceService, read_wav
@@ -126,7 +127,16 @@ def create_app(
                            settings.morning_at, log=log)
     for t in daily.tools():
         toolbox.extra.setdefault(t.name, t)
-    router = CommandRouter(launcher, log, toolbox, QuickCommands(toolbox.sites))
+    # Raid pagalbininkas: kasdienės užduotys, priminimas vakare ir kontekstas patarimams
+    raid = RaidHelper(load_raid_config(settings.raid_file), daily.memory.path.parent / "raid.json",
+                      daily.announcer, daily.now)
+    toolbox.add(*raid.tools())
+    toolbox.matchers.append(raid)
+    game = toolbox.extra.get("game_mode")
+    if game is not None:
+        toolbox.extra["game_mode"] = Tool(game.definition, lambda a, run=game.run: raid.after_game_mode(a, run(a)))
+    daily.scheduler.ticks.append(raid.tick)
+    router = CommandRouter(launcher, log, toolbox, QuickCommands(toolbox.sites, toolbox.matchers))
     router.daily = daily
     if brain is None:
         if settings.brain == "api":
@@ -134,7 +144,7 @@ def create_app(
         else:
             brain = ProBrain(launcher, log, settings.model, toolbox)
     try:
-        brain.context = daily.context
+        brain.context = lambda: daily.context() + "\n\n" + raid.context()
     except AttributeError:
         pass
     daily.scheduler.start()
@@ -304,6 +314,8 @@ def create_app(
 
     app.state.hub = hub
     app.state.daily = daily
+    app.state.raid = raid
+    app.state.toolbox = toolbox
     return app
 
 
