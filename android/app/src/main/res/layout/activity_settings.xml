@@ -93,7 +93,45 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
-            android:text="Kai kompiuteris išjungtas, Jarvis veikia telefone: pažadina „Hey Jarvis“, kalbą atpažįsta Android, atsako Claude ir telefono balsas. Kompiuterio valdyti tada negalima. Claude telefone reikia Anthropic API rakto (console.anthropic.com, mokama pagal naudojimą). Be rakto telefonas pasako tik laiką ir datą."
+            android:text="Kai kompiuteris išjungtas, Jarvis veikia telefone: pažadina „Hey Jarvis“, kalbą atpažįsta Android, atsako telefono balsas. Kompiuterio valdyti tada negalima. Be jokio rakto telefonas pasako laiką, datą, orus ir nustato laikmačius bei priminimus. Kitiems klausimams įveskite nemokamą Gemini raktą (aistudio.google.com → Get API key)."
+            android:textSize="13sp" />
+
+        <EditText
+            android:id="@+id/city"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="Miestas orams (numatytas Vilnius)"
+            android:importantForAutofill="no"
+            android:inputType="textCapWords" />
+
+        <EditText
+            android:id="@+id/geminiKey"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="Nemokamas Gemini raktas (AIza...)"
+            android:importantForAutofill="no"
+            android:inputType="textPassword" />
+
+        <Button
+            android:id="@+id/testGemini"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:backgroundTint="#123A57"
+            android:text="Išsaugoti ir patikrinti Gemini"
+            android:textColor="#FFFFFF" />
+
+        <TextView
+            android:id="@+id/geminiResult"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:text="Nebūtina, mokama: Anthropic API raktas (Claude protingesnis ir ieško internete, bet mokama pagal naudojimą, atskirai nuo Claude Pro). Jei įvestas, naudojamas vietoj Gemini."
             android:textSize="13sp" />
 
         <EditText

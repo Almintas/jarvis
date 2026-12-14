@@ -28,6 +28,8 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var serverUrl: EditText
     private lateinit var token: EditText
     private lateinit var anthropicKey: EditText
+    private lateinit var geminiKey: EditText
+    private lateinit var city: EditText
     private lateinit var claudeResult: TextView
     private lateinit var thresholdLabel: TextView
     private lateinit var saveResult: TextView
@@ -42,6 +44,8 @@ class SettingsActivity : AppCompatActivity() {
         serverUrl = findViewById(R.id.serverUrl)
         token = findViewById(R.id.token)
         anthropicKey = findViewById(R.id.anthropicKey)
+        geminiKey = findViewById(R.id.geminiKey)
+        city = findViewById(R.id.city)
         claudeResult = findViewById(R.id.claudeResult)
         thresholdLabel = findViewById(R.id.thresholdLabel)
         saveResult = findViewById(R.id.saveResult)
@@ -54,6 +58,8 @@ class SettingsActivity : AppCompatActivity() {
         serverUrl.setText(prefs.serverUrl)
         token.setText(prefs.token)
         anthropicKey.setText(prefs.anthropicKey)
+        geminiKey.setText(prefs.geminiKey)
+        city.setText(prefs.city)
         speak.isChecked = prefs.speakReplies
         speak.setOnCheckedChangeListener { _, on -> prefs.speakReplies = on }
 
@@ -82,6 +88,7 @@ class SettingsActivity : AppCompatActivity() {
         findViewById<Button>(R.id.back).setOnClickListener { finish() }
         findViewById<Button>(R.id.save).setOnClickListener { saveAndTest() }
         findViewById<Button>(R.id.testClaude).setOnClickListener { saveAndTestClaude() }
+        findViewById<Button>(R.id.testGemini).setOnClickListener { saveAndTestGemini() }
         battery.setOnClickListener { askBatteryExemption() }
 
         val score = findViewById<ProgressBar>(R.id.score)
@@ -108,6 +115,8 @@ class SettingsActivity : AppCompatActivity() {
         }
         val key = anthropicKey.text.toString().trim()
         if (key.isEmpty() || key.startsWith("sk-ant-")) prefs.anthropicKey = key
+        prefs.geminiKey = geminiKey.text.toString()
+        prefs.city = city.text.toString()
         super.onPause()
     }
 
@@ -150,6 +159,26 @@ class SettingsActivity : AppCompatActivity() {
                     .getOrElse { "✗ ${it.message}" }
             }
             claudeResult.text = reply
+        }
+    }
+
+    private fun saveAndTestGemini() {
+        prefs.geminiKey = geminiKey.text.toString()
+        prefs.city = city.text.toString()
+        if (!prefs.hasGeminiKey) {
+            findViewById<TextView>(R.id.geminiResult).text = "Įklijuokite raktą iš aistudio.google.com (Get API key)."
+            return
+        }
+        val result = findViewById<TextView>(R.id.geminiResult)
+        result.text = "Klausiu Gemini..."
+        lifecycleScope.launch {
+            val reply = withContext(Dispatchers.IO) {
+                runCatching {
+                    GeminiBrain(PhoneTools(prefs) { _, _ -> })
+                        .answer(prefs.geminiKey, emptyList(), "Pasisveikink vienu trumpu sakiniu.").text
+                }.getOrElse { "✗ ${it.message}" }
+            }
+            result.text = reply
         }
     }
 

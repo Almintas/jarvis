@@ -17,28 +17,37 @@ import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
 /**
- * Jarvio „smegenys“ telefone: kai kompiuteris nepasiekiamas, telefonas pats kalbasi su Claude
- * (Anthropic API su vartotojo raktu). Kompiuterio veiksmų (žaidimai, Chrome) čia nėra.
- * Laiką ir datą pasako ir be rakto.
+ * Jarvio „smegenys“ telefone, kai kompiuteris nepasiekiamas. Eilė:
+ *  1. paprastos komandos be AI ir be rakto (laikas, data, orai, laikmačiai, priminimai);
+ *  2. Claude, jei įvestas (mokamas) Anthropic API raktas;
+ *  3. Gemini, jei įvestas nemokamas Google AI Studio raktas;
+ *  4. kitaip – pasako, ką gali be rakto.
+ * Kompiuterio veiksmų (žaidimai, Chrome) čia nėra.
  */
-class PhoneBrain(private val prefs: Prefs) {
+class PhoneBrain(private val prefs: Prefs, timers: TimerScheduler = TimerScheduler { _, _ -> }) {
+    private val tools = PhoneTools(prefs, timers)
+    private val gemini = GeminiBrain(tools)
     private val history = ArrayDeque<Pair<String, String>>()
     private var lastTurnAt = 0L
 
     @Synchronized
     fun answer(text: String): String {
-        localAnswer(text)?.let { return it }
-        val key = prefs.anthropicKey
-        if (!prefs.hasClaudeKey) {
-            return "Kompiuteris išjungtas, o be Anthropic API rakto telefone galiu pasakyti tik laiką ir datą."
-        }
+        tools.quickAnswer(text)?.let { return it }
         // Pokalbis tęsiamas, jei nuo paskutinio klausimo praėjo mažiau nei 10 minučių
         if (System.currentTimeMillis() - lastTurnAt > CONVERSATION_TIMEOUT_MS) history.clear()
+        if (!prefs.hasClaudeKey) {
+            if (!prefs.hasGeminiKey) {
+                return "Kompiuteris išjungtas. Be jo galiu pasakyti laiką, orus ir nustatyti laikmatį. " +
+                    "Į kitus klausimus atsakysiu, kai nustatymuose įvesite nemokamą Gemini raktą."
+            }
+            val reply = gemini.answer(prefs.geminiKey, history.toList(), text)
+            if (reply.ok) remember(text, reply.text)
+            return reply.text
+        }
+        val key = prefs.anthropicKey
         return try {
             val reply = askClaude(client(key), text)
-            history.addLast(text to reply)
-            while (history.size > MAX_TURNS) history.removeFirst()
-            lastTurnAt = System.currentTimeMillis()
+            remember(text, reply)
             reply
         } catch (e: AnthropicServiceException) {
             Log.e(TAG, "Claude ${e.statusCode()}", e)
@@ -52,6 +61,12 @@ class PhoneBrain(private val prefs: Prefs) {
             Log.e(TAG, "Claude io", e)
             "Nepavyko prisijungti prie Claude. Ar telefone yra internetas?"
         }
+    }
+
+    private fun remember(question: String, reply: String) {
+        history.addLast(question to reply)
+        while (history.size > MAX_TURNS) history.removeFirst()
+        lastTurnAt = System.currentTimeMillis()
     }
 
     private fun askClaude(client: AnthropicClient, text: String): String {
@@ -92,13 +107,7 @@ class PhoneBrain(private val prefs: Prefs) {
         return reply.ifEmpty { "Gerai." }
     }
 
-    private fun systemPrompt(): String {
-        val now = LocalDateTime.now()
-        val weekday = WEEKDAYS[now.dayOfWeek.value - 1]
-        return SYSTEM_PROMPT +
-            "\n\nDabar: ${now.format(DateTimeFormatter.ofPattern("yyyy-MM-dd"))}, $weekday, " +
-            "${now.format(DateTimeFormatter.ofPattern("HH:mm"))} (vietos laikas)."
-    }
+    private fun systemPrompt() = systemPrompt(SYSTEM_PROMPT)
 
     companion object {
         private const val TAG = "JarvisBrain"
@@ -106,13 +115,13 @@ class PhoneBrain(private val prefs: Prefs) {
         private const val MAX_TURNS = 6
         private const val CONVERSATION_TIMEOUT_MS = 10 * 60_000L
 
-        private val WEEKDAYS = listOf(
-            "pirmadienis", "antradienis", "trečiadienis", "ketvirtadienis", "penktadienis", "šeštadienis", "sekmadienis",
-        )
-        private val MONTHS = listOf(
-            "sausio", "vasario", "kovo", "balandžio", "gegužės", "birželio",
-            "liepos", "rugpjūčio", "rugsėjo", "spalio", "lapkričio", "gruodžio",
-        )
+        fun systemPrompt(base: String): String {
+            val now = LocalDateTime.now()
+            val weekday = PhoneTools.WEEKDAYS[now.dayOfWeek.value - 1]
+            return base +
+                "\n\nDabar: ${now.format(DateTimeFormatter.ofPattern("yyyy-MM-dd"))}, $weekday, " +
+                "${now.format(DateTimeFormatter.ofPattern("HH:mm"))} (vietos laikas)."
+        }
 
         @Volatile private var cached: Pair<String, AnthropicClient>? = null
 
@@ -128,20 +137,7 @@ class PhoneBrain(private val prefs: Prefs) {
             return c
         }
 
-        /** Paprasti klausimai, į kuriuos telefonas atsako pats, be interneto. */
-        fun localAnswer(text: String, now: LocalDateTime = LocalDateTime.now()): String? {
-            val t = text.lowercase()
-            if (("kiek" in t && "valand" in t) || "koks laikas" in t || "kiek laiko" in t) {
-                return "Dabar %d:%02d.".format(now.hour, now.minute)
-            }
-            if ("kokia" in t && ("diena" in t || "data" in t || "šiandien" in t)) {
-                val weekday = WEEKDAYS[now.dayOfWeek.value - 1]
-                return "Šiandien $weekday, ${MONTHS[now.monthValue - 1]} ${now.dayOfMonth} diena."
-            }
-            return null
-        }
-
-        private const val SYSTEM_PROMPT = """Tu esi Jarvis – asmeninis vartotojo asistentas, ramus, mandagus ir šmaikštus britų liokajus.
+        const val SYSTEM_PROMPT = """Tu esi Jarvis – asmeninis vartotojo asistentas, ramus, mandagus ir šmaikštus britų liokajus.
 Visada atsakyk taisyklinga lietuvių kalba. Nesikreipk į vartotoją „pone“ ar kitais titulais, kalbėk tiesiai.
 
 Dabar veiki vartotojo telefone, nes jo kompiuteris išjungtas arba nepasiekiamas.
