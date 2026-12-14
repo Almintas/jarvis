@@ -17,3 +17,4 @@ winrt-runtime>=3.0; sys_platform == "win32"
 winrt-Windows.Media.Control>=3.0; sys_platform == "win32"
 winrt-Windows.Foundation>=3.0; sys_platform == "win32"
 winrt-Windows.Foundation.Collections>=3.0; sys_platform == "win32"
+truststore>=0.10        # HTTPS per Windows sertifikatus (antivirusines, pvz. AVG, perima rysius)
