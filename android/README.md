@@ -14,12 +14,24 @@ Kai kompiuteris išjungtas ar nepasiekiamas, Jarvis **automatiškai** persijungi
 
 - pažadinimas – **„Hey Jarvis“**, atpažįsta pats telefonas (žodį „Jarvis“ be „Hey“ atpažįsta tik kompiuteris);
 - komandą atpažįsta **Android** (Google kalbos atpažinimas, lietuviškai, reikia interneto);
-- atsako **Claude tiesiai iš telefono** (Anthropic API, su paieška internete orams ir naujienoms);
+- atsako **pats telefonas**: paprastas komandas be jokio rakto, kitus klausimus – nemokamas **Gemini** (arba mokamas Claude, jei įvestas jo raktas);
 - atsakymą pasako **telefono balsas** (Android „Teksto į kalbą“). Jei lietuviškai neskamba, telefone: *Nustatymai → Bendrasis valdymas → Teksto į kalbą → Google → įdiekite lietuvių balsą*.
 
 Kompiuterio veiksmai (Raid, Chrome, garsas, langai) šiame režime negalimi; Jarvis tai pasako. Kas 30 s telefonas patikrina kompiuterį ir, kai šis vėl pasiekiamas, grįžta prie įprasto režimo su Leono balsu.
 
-Claude telefone reikia **Anthropic API rakto** (console.anthropic.com → API Keys; mokama pagal naudojimą, atskirai nuo Claude Pro). Įveskite jį nustatymuose ir spauskite **Išsaugoti ir patikrinti Claude**. Be rakto telefonas pasako tik laiką ir datą. Programėlę galima naudoti ir visai be kompiuterio: užtenka API rakto, serverio adresą galima palikti tuščią.
+Ką telefonas moka be kompiuterio:
+
+| | Be rakto | Nemokamas Gemini raktas | Anthropic raktas (mokamas) |
+|---|---|---|---|
+| Laikas, data | ✓ | ✓ | ✓ |
+| Orai (Open-Meteo) | ✓ jūsų miestas | ✓ bet kuris miestas | ✓ per paiešką |
+| Laikmačiai ir priminimai („priminti po 20 min ...“) | ✓ | ✓ | ✓ |
+| Bet kokie klausimai ir pokalbis | – | ✓ | ✓ |
+| Naujienos, kainos (paieška internete) | – | – | ✓ |
+
+**Nemokamas Gemini raktas:** [aistudio.google.com](https://aistudio.google.com) → prisijunkite Google paskyra → **Get API key** → **Create API key**. Kortelės nereikia. Įklijuokite nustatymuose ir spauskite **Išsaugoti ir patikrinti Gemini**. Nemokamame plane Google užklausas naudoja savo produktams tobulinti, o užklausų per dieną skaičius ribotas (asmeniniam naudojimui užtenka).
+
+Laikmačius skaičiuoja Jarvis paslauga: kol klausymas įjungtas, telefonas pyptels ir pasakys priminimą. Išjungus klausymą, laikmačiai dingsta.
 
 ## 1. Kompiuteris: leisti telefonui pasiekti serverį
 
@@ -71,7 +83,9 @@ app/src/main/java/lt/jarvis/android/
   JarvisService.kt      fono paslauga: mikrofonas, pažadinimas, komanda, atsakymas
   CommandRecorder.kt    komandos įrašymas iki tylos, WAV
   JarvisApi.kt          /hear, /command, /voice, /speak, /state, /health su Bearer slaptažodžiu
-  PhoneBrain.kt         telefono režimas: Claude per Anthropic Java SDK (paieška internete, trumpa pokalbio atmintis)
+  PhoneBrain.kt         telefono režimas: komandos be rakto -> Claude (jei raktas) -> Gemini (jei raktas)
+  PhoneTools.kt         telefono režimas be rakto: laikas, orai (Open-Meteo), laikmačiai ir priminimai
+  GeminiBrain.kt        telefono režimas: nemokamas Gemini API su įrankiais (orai, laikmatis)
   PhoneRecognizer.kt    telefono režimas: Android SpeechRecognizer (lt-LT)
   PhoneSpeech.kt        telefono režimas: Android TextToSpeech
   MainActivity.kt       HUD ekranas (jarvis/static/hud.html, įdedamas surinkimo metu)

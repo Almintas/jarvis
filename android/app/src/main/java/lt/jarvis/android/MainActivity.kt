@@ -86,7 +86,7 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.talk).setOnClickListener { talk() }
 
         observeStatus()
-        if (!prefs.canRun && savedInstanceState == null) openSettings()
+        if (!prefs.isConfigured && !prefs.hasGeminiKey && !prefs.hasClaudeKey && savedInstanceState == null) openSettings()
         handleAutoStart(intent)
     }
 
@@ -146,7 +146,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun hintText(s: Status) = when {
-        !prefs.canRun -> "Įveskite serverio adresą arba Anthropic API raktą nustatymuose ⚙"
         s.phase == Phase.OFF -> "Jarvis nesiklauso"
         !s.laptop -> "Kompiuteris nepasiekiamas: Jarvis veikia telefone. Sakykite „Hey Jarvis“."
         else -> ""

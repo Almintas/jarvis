@@ -43,9 +43,25 @@ class Prefs(context: Context) {
     val hasClaudeKey: Boolean
         get() = anthropicKey.startsWith("sk-ant-")
 
-    /** Jarvis gali veikti: arba su kompiuteriu, arba vienas telefone. */
+    /** Nemokamas Google Gemini raktas (aistudio.google.com): AI telefone be mokamo Claude. */
+    var geminiKey: String
+        get() = sp.getString("gemini_key", "") ?: ""
+        set(v) = sp.edit().putString("gemini_key", v.trim()).apply()
+
+    val hasGeminiKey: Boolean
+        get() = geminiKey.length >= 30
+
+    /** Miestas orams, kai jis nepasakytas. */
+    var city: String
+        get() = sp.getString("city", "")?.takeIf { it.isNotBlank() } ?: "Vilnius"
+        set(v) = sp.edit().putString("city", v.trim()).apply()
+
+    /**
+     * Jarvis gali veikti ir be kompiuterio, ir be jokio rakto: tada telefonas atlieka
+     * paprastas komandas (laikas, orai, laikmačiai).
+     */
     val canRun: Boolean
-        get() = isConfigured || hasClaudeKey
+        get() = true
 
     companion object {
         const val WAKE_NAME = "name"

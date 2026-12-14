@@ -67,7 +67,7 @@ class JarvisService : Service() {
         super.onCreate()
         prefs = Prefs(this)
         replyCache = ReplyCache(this)
-        phoneBrain = PhoneBrain(prefs)
+        phoneBrain = PhoneBrain(prefs) { seconds, label -> scheduleTimer(seconds, label) }
         phoneRecognizer = PhoneRecognizer(this)
         createChannel()
     }
@@ -339,6 +339,35 @@ class JarvisService : Service() {
         }
     }
 
+    /**
+     * Telefono laikmatis ar priminimas. Skaičiuoja ši paslauga (ji ir taip veikia fone su wake lock),
+     * todėl išjungus klausymą laikmačiai dingsta.
+     */
+    private fun scheduleTimer(seconds: Long, label: String) {
+        monitor.schedule({
+            if (!running.get()) return@schedule
+            val text = if (label.isBlank()) "Laikmatis baigėsi." else "Primenu: $label."
+            Log.i(TAG, text)
+            runCatching {
+                ToneGenerator(AudioManager.STREAM_ALARM, 90).apply {
+                    startTone(ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD, 1200)
+                    Thread.sleep(1300)
+                    release()
+                }
+            }
+            getSystemService(NotificationManager::class.java).notify(
+                TIMER_NOTIFICATION_ID + (System.currentTimeMillis() % 1000).toInt(),
+                NotificationCompat.Builder(this, CHANNEL_ID)
+                    .setSmallIcon(R.drawable.ic_notification)
+                    .setContentTitle("Jarvis")
+                    .setContentText(text)
+                    .setAutoCancel(true)
+                    .build(),
+            )
+            if (prefs.speakReplies) speakOnPhone(text)
+        }, seconds, TimeUnit.SECONDS)
+    }
+
     private fun speakOnPhone(text: String) {
         val tts = phoneSpeech ?: PhoneSpeech(this).also { phoneSpeech = it }
         if (!tts.speakBlocking(text)) fail("Telefono balsas neveikia: patikrinkite Nustatymai → Teksto į kalbą išvestis")
@@ -499,6 +528,7 @@ class JarvisService : Service() {
         private const val TAG = "Jarvis"
         private const val CHANNEL_ID = "jarvis_listening"
         private const val NOTIFICATION_ID = 1
+        private const val TIMER_NOTIFICATION_ID = 1000
         const val ACTION_START = "lt.jarvis.android.START"
         const val ACTION_STOP = "lt.jarvis.android.STOP"
         const val ACTION_LISTEN_NOW = "lt.jarvis.android.LISTEN_NOW"
