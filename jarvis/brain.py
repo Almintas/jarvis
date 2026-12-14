@@ -10,6 +10,7 @@ from typing import Any, Callable
 import anthropic
 
 from .action_log import ActionLog
+from .voices import reply_language
 from .tools.base import ToolError, Toolbox
 from .tools.launch_app import AppLauncher
 
@@ -48,7 +49,11 @@ WEEKDAYS = ("pirmadienis", "antradienis", "trečiadienis", "ketvirtadienis", "pe
 def system_prompt(now: datetime | None = None, context: str = "") -> str:
     """Sistemos nurodymai su dabartine data ir laiku (Claude jų pats nežino), atmintimi ir pokalbiu."""
     now = now or datetime.now().astimezone()
-    prompt = f"{SYSTEM_PROMPT}\n\nDabar: {now:%Y-%m-%d}, {WEEKDAYS[now.weekday()]}, {now:%H:%M} (vietos laikas)."
+    prompt = SYSTEM_PROMPT
+    if reply_language() == "en":
+        prompt += ("\n\nSVARBU: tavo balsas angliškas, todėl visada atsakyk britų anglų kalba, "
+                   "net jei vartotojas kalba lietuviškai. Stilius – ramus, mandagus britų liokajus.")
+    prompt = f"{prompt}\n\nDabar: {now:%Y-%m-%d}, {WEEKDAYS[now.weekday()]}, {now:%H:%M} (vietos laikas)."
     return f"{prompt}\n\n{context}" if context else prompt
 
 MAX_TOOL_ROUNDS = 5
