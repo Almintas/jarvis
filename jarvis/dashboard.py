@@ -134,7 +134,7 @@ class Dashboard:
     def reminders(self) -> dict:
         items = self.daily.reminders.pending()
         return {"count": len(items), "items": [
-            {"due": r.due, "text": r.message or ("Laikmatis" if r.timer else "Priminimas"), "timer": r.timer}
+            {"id": r.id, "due": r.due, "text": r.message or ("Laikmatis" if r.timer else "Priminimas"), "timer": r.timer}
             for r in items[:MAX_REMINDERS]]}
 
     def notes_part(self) -> dict:

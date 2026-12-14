@@ -101,6 +101,16 @@ class Prefs(context: Context) {
         get() = sp.getString("notes_pending", "[]") ?: "[]"
         set(v) = sp.edit().putString("notes_pending", v).apply()
 
+    /** Paskutinis valdymo skydelio atsakymas iš kompiuterio (GET /panel), rodomas be ryšio. */
+    var panelCache: String
+        get() = sp.getString("panel_cache", "") ?: ""
+        set(v) = sp.edit().putString("panel_cache", v).apply()
+
+    /** Kada [panelCache] gautas (System.currentTimeMillis). */
+    var panelCacheTime: Long
+        get() = sp.getLong("panel_cache_time", 0L)
+        set(v) = sp.edit().putLong("panel_cache_time", v).apply()
+
     /**
      * Jarvis gali veikti ir be kompiuterio, ir be jokio rakto: tada telefonas atlieka
      * paprastas komandas (laikas, orai, laikmačiai).

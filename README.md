@@ -547,6 +547,10 @@ Visos užklausos privalo turėti antraštę `Authorization: Bearer <JARVIS_TOKEN
 | `POST` | `/home/vacuum`, `/home/tv` | Siurblys ar televizorius iš bet kur: `{"action": "start"}` (siurblys: `start`, `stop`, `pause`, `dock`, `status`; televizorius: `on`, `off`, `volume_up` ir kt., `value`, `amount`) → `{"ok": true, "text": "..."}` |
 | `POST` | `/presence` | Telefonas praneša, ar jis namų Wi-Fi: `{"home": false}` → `{"home": true, "leaving": true}` |
 | `GET` | `/automations` | Automatizacijos ir ar žmogus namie |
+| `POST` | `/automations/{id}/enabled` | Įjungti / išjungti automatizaciją (`{"enabled": false}`) |
+| `POST` | `/automations/{id}/run` | Paleisti automatizaciją dabar |
+| `DELETE` | `/reminders/{id}` | Atšaukti priminimą |
+| `GET` | `/panel` | Telefono valdymo skydelis: įrenginiai, kompiuteris, apsauga, automatizacijos, visi priminimai, užrašai |
 | `POST` | `/automations/offers/<id>` | Atsakymas į pasiūlymą („Gal įjungti nakties režimą?“): `{"accept": true}` → `{"text": "..."}` |
 | `GET` | `/security` | Apsaugos būsena ir įvykiai su nuotraukų adresais |
 | `POST` | `/security/arm`, `/security/disarm` | Įjungti / išjungti apsaugą |

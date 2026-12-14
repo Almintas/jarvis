@@ -34,6 +34,15 @@
             android:textSize="13sp" />
 
         <ImageButton
+            android:id="@+id/dashboard"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:layout_gravity="top"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="Valdymo skydelis"
+            android:src="@drawable/ic_dashboard" />
+
+        <ImageButton
             android:id="@+id/notes"
             android:layout_width="48dp"
             android:layout_height="48dp"

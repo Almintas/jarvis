@@ -71,6 +71,10 @@
             android:exported="false"
             android:windowSoftInputMode="adjustResize" />
 
+        <activity
+            android:name=".DashboardActivity"
+            android:exported="false" />
+
         <service
             android:name=".JarvisService"
             android:exported="false"

@@ -492,6 +492,24 @@ class Automations:
         names = ", ".join(r.name for r in found)
         return f"{'Įjungiau' if enabled else 'Išjungiau'}: {names}."
 
+    def set_enabled_id(self, rule_id: str, enabled: bool) -> Rule:
+        """Telefono skydelio jungiklis: įjungia ar išjungia vieną automatizaciją pagal id."""
+        with self._lock:
+            rule = next((r for r in self.rules if r.rule_id == rule_id), None)
+            if rule is None:
+                raise KeyError(rule_id)
+            self.overrides[rule_id] = enabled
+            rule.enabled = enabled
+            self._save()
+        self._write("automation_enabled", rule=rule_id, enabled=enabled)
+        return rule
+
+    def get(self, rule_id: str) -> Rule | None:
+        return next((r for r in self.rules if r.rule_id == rule_id), None)
+
+    def describe(self, rule: Rule) -> str:
+        return f"{describe_trigger(rule)} {describe_actions(rule)}".strip()
+
     def listing(self) -> str:
         rules = self.rules
         parts = []
