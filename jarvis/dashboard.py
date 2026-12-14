@@ -157,7 +157,9 @@ class Dashboard:
         return {
             "cpu": s.cpu_percent, "ram": s.ram_percent, "cpu_temp": s.cpu_temp, "gpu_temp": s.gpu_temp,
             "battery": s.battery, "disks": disks,
-            "defender": None if defender is None else bool(defender.get("realtime", True)),
+            "defender": None if defender is None else bool(defender.get("realtime", True) or defender.get("other")),
+            "antivirus": None if defender is None else (
+                "Defender" if defender.get("realtime", True) else defender.get("other")),
             "updates": updates.get("count") if isinstance(updates, dict) else None,
             "reboot": s.reboot_pending,
             "limits": {"cpu_temp": self.health.cpu_max, "gpu_temp": self.health.gpu_max,
