@@ -312,7 +312,7 @@ def test_voice_endpoint_rejects_wrong_format(vclient):
 def test_voice_endpoint_when_nothing_recognised(vclient):
     vclient.stt.text = ""
     r = vclient.post("/voice", content=wav(quiet(5)[0]), headers=AUTH)
-    assert r.json() == {"text": "", "reply": NOT_HEARD, "actions": [], "duplicate": False}
+    assert r.json() == {"text": "", "reply": NOT_HEARD, "actions": [], "duplicate": False, "phone": False}
 
 
 # ---------- /hear ir pasikartojančios komandos (telefonas + kompiuteris) ----------

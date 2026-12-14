@@ -54,6 +54,7 @@ class JarvisService : Service() {
     private lateinit var prefs: Prefs
     private lateinit var replyCache: ReplyCache
     private lateinit var phoneBrain: PhoneBrain
+    private lateinit var phoneActions: PhoneActions
     private lateinit var phoneRecognizer: PhoneRecognizer
     private var phoneSpeech: PhoneSpeech? = null
     // Ar kompiuterio serveris pasiekiamas (tikrinama paleidžiant ir kas 30 s)
@@ -68,6 +69,7 @@ class JarvisService : Service() {
         prefs = Prefs(this)
         replyCache = ReplyCache(this)
         phoneBrain = PhoneBrain(prefs) { seconds, label -> scheduleTimer(seconds, label) }
+        phoneActions = PhoneActions(this)
         phoneRecognizer = PhoneRecognizer(this)
         createChannel()
     }
@@ -285,7 +287,7 @@ class JarvisService : Service() {
                     JarvisStatus.update { it.copy(heard = heard.text, reply = "") }
                     setPhase(Phase.THINKING)
                     try {
-                        respond(api, api.command(heard.command))
+                        if (!runPhoneAction(heard.command, api)) respond(api, api.command(heard.command))
                     } catch (e: Exception) {
                         Log.e(TAG, "command", e)
                         if (isUnreachable(e)) {
@@ -328,8 +330,47 @@ class JarvisService : Service() {
         api.setState("idle")
     }
 
+    /**
+     * Telefono veiksmas („paskambink mamai“, „įjunk žibintuvėlį“, „taip“ patvirtinant SMS) vykdomas čia pat.
+     * @param api kompiuterio serveris (Leono balsui) arba null – kalba telefono balsas.
+     * @return false, jei tai ne telefono komanda.
+     */
+    private fun runPhoneAction(command: String, api: JarvisApi?): Boolean {
+        val action = phoneActions.handle(command) ?: return false
+        Log.i(TAG, "Telefono veiksmas: $command")
+        if (api != null) {
+            respond(api, VoiceReply(command, action.reply))
+        } else {
+            JarvisStatus.update { it.copy(reply = action.reply, error = "") }
+            if (prefs.speakReplies && action.reply.isNotBlank()) {
+                setPhase(Phase.SPEAKING)
+                speakOnPhone(action.reply)
+            }
+        }
+        try {
+            action.after?.invoke()
+        } catch (e: Exception) {
+            Log.e(TAG, "phone action", e)
+            fail("Telefono veiksmas nepavyko: ${e.message}")
+        }
+        // „Siųsti mamai …? Sakykite taip arba ne.“ – klausomės atsakymo be pažadinimo žodžio
+        if (action.followUp) listenNow.set(true)
+        return true
+    }
+
     /** Telefono režimas: atsako Claude tiesiai iš telefono ir Android balsas. */
     private fun respondOnPhone(command: String) {
+        if (runPhoneAction(command, null)) return
+        if (laptopOnline) {
+            // Telefonas klausėsi patvirtinimo, bet išgirdo kitą komandą: ją vykdo kompiuteris
+            try {
+                val api = JarvisApi(prefs.serverUrl, prefs.token)
+                respond(api, api.command(command))
+                return
+            } catch (e: Exception) {
+                Log.w(TAG, "command", e)
+            }
+        }
         setPhase(Phase.THINKING)
         val reply = phoneBrain.answer(command)
         JarvisStatus.update { it.copy(reply = reply, error = "") }
@@ -411,7 +452,8 @@ class JarvisService : Service() {
     }
 
     private fun handleCommand(recorder: AudioRecord, chunk: ShortArray, noise: Double, tones: ToneGenerator) {
-        if (!laptopOnline) {
+        // Be kompiuterio arba laukiant „taip“ / „ne“ dėl žinutės komandą atpažįsta pats telefonas
+        if (!laptopOnline || phoneActions.hasPending) {
             handlePhoneCommand(recorder, tones)
             repeat(4) { readChunk(recorder, chunk) }
             setPhase(Phase.WAITING)
@@ -441,7 +483,10 @@ class JarvisService : Service() {
         try {
             val r = api.voice(command.wav())
             JarvisStatus.update { it.copy(heard = r.text) }
-            respond(api, r)
+            // Skambutis, SMS, žibintuvėlis: serveris tik atpažino tekstą, vykdo telefonas
+            if (!r.phone || !runPhoneAction(r.text, api)) {
+                respond(api, if (r.phone) r.copy(reply = "Nesupratau, ką padaryti telefone.") else r)
+            }
         } catch (e: Exception) {
             Log.e(TAG, "command", e)
             tones.startTone(ToneGenerator.TONE_PROP_NACK, 300)

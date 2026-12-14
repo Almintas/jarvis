@@ -37,7 +37,7 @@ class PhoneBrain(private val prefs: Prefs, timers: TimerScheduler = TimerSchedul
         if (System.currentTimeMillis() - lastTurnAt > CONVERSATION_TIMEOUT_MS) history.clear()
         if (!prefs.hasClaudeKey) {
             if (!prefs.hasGeminiKey) {
-                return "Kompiuteris išjungtas. Be jo galiu pasakyti laiką, orus ir nustatyti laikmatį. " +
+                return "Kompiuteris išjungtas. Be jo galiu pasakyti laiką, orus, nustatyti laikmatį, paskambinti ar parašyti žinutę. " +
                     "Į kitus klausimus atsakysiu, kai nustatymuose įvesite nemokamą Gemini raktą."
             }
             val reply = gemini.answer(prefs.geminiKey, history.toList(), text)

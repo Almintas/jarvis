@@ -18,7 +18,9 @@ from .brain import Brain
 from .brain_pro import ProBrain, ProBrainError
 from .config import Settings, load_settings
 from .daily import Daily
+from .google import Calendar, Gmail, Google
 from .hud import HUD_FILE, STATES, StateHub
+from .phone import PHONE_ONLY, is_phone_command
 from .quick import QuickCommands
 from .router import CommandRouter
 from .tools import build_toolbox
@@ -38,6 +40,8 @@ class CommandOut(BaseModel):
     # True – tą pačią komandą ką tik išgirdo ir įvykdė kitas įrenginys (telefonas ar kompiuteris).
     # Antrą kartą ji nevykdoma, o atsakymą jau pasakė pirmasis, tad šis turėtų patylėti.
     duplicate: bool = False
+    # True – tai telefono komanda (skambutis, SMS, žibintuvėlis): ją įvykdo pati programėlė, serveris nieko nedarė
+    phone: bool = False
 
 
 class VoiceOut(CommandOut):
@@ -114,6 +118,7 @@ def create_app(
     voice: VoiceService | None = None,
     toolbox: Toolbox | None = None,
     daily: Daily | None = None,
+    google: Google | None = None,
 ) -> FastAPI:
     hub = hub or StateHub()
     guard = DuplicateGuard()
@@ -122,8 +127,15 @@ def create_app(
     launcher = launcher or AppLauncher(load_allowlist(settings.apps_file))
     toolbox = toolbox or build_toolbox(launcher, settings.sites_file)
     # Atmintis, priminimai, orai ir laikas: įrankiai Claude'ui ir greitos komandos be AI
+    if google is None and daily is None:
+        google = Google(
+            Calendar(list(settings.calendar_ics)),
+            Gmail(settings.gmail_address, settings.gmail_app_password, settings.gmail_primary_only),
+            remind_minutes=settings.calendar_remind_min,
+            mail_check_minutes=settings.gmail_check_min,
+        )
     daily = daily or Daily(settings.data_dir or settings.log_file.parent / "data", settings.city,
-                           settings.morning_at, log=log)
+                           settings.morning_at, log=log, google=google)
     for t in daily.tools():
         toolbox.extra.setdefault(t.name, t)
     router = CommandRouter(launcher, log, toolbox, QuickCommands(toolbox.sites))
@@ -138,6 +150,8 @@ def create_app(
     except AttributeError:
         pass
     daily.scheduler.start()
+    if daily.google is not None:
+        daily.google.start()
 
     # Jokių /docs ar /openapi.json: serveris neatskleidžia savo struktūros be slaptažodžio
     app = FastAPI(title="Jarvis", docs_url=None, redoc_url=None, openapi_url=None)
@@ -193,6 +207,13 @@ def create_app(
             log.write("memory_error", message=str(exc))
 
     def run_once(text: str, b, source: str) -> CommandOut:
+        if is_phone_command(text):
+            # Skambučiai, SMS ir žibintuvėlis – telefono reikalas: jį vykdo pati programėlė
+            log.write("phone_command", text=text, source=source)
+            if source == "phone":
+                return CommandOut(reply="", actions=[], phone=True)
+            hub.publish("speaking", PHONE_ONLY)
+            return CommandOut(reply=PHONE_ONLY, actions=[])
         first = guard.claim(text, source)
         if first is not None:
             log.write("duplicate", text=text, source=source, first=first["source"])

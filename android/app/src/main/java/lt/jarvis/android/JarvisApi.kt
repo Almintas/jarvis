@@ -5,8 +5,11 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 
-/** @param duplicate tą pačią komandą ką tik įvykdė kompiuteris – atsakymo nekartojame. */
-data class VoiceReply(val text: String, val reply: String, val duplicate: Boolean = false)
+/**
+ * @param duplicate tą pačią komandą ką tik įvykdė kompiuteris – atsakymo nekartojame.
+ * @param phone telefono komanda (skambutis, SMS, žibintuvėlis): serveris nieko nedarė, vykdo programėlė.
+ */
+data class VoiceReply(val text: String, val reply: String, val duplicate: Boolean = false, val phone: Boolean = false)
 
 /** @param addressed frazė prasideda „Jarvis“. @param command komanda be „Jarvis“ (tuščia – tik vardas). */
 data class Heard(val text: String, val addressed: Boolean, val command: String)
@@ -26,7 +29,7 @@ class JarvisApi(private val baseUrl: String, private val token: String) {
         // Pirmas kvietimas gali užtrukti kelias minutes: serveris krauna Whisper modelį
         val body = request("POST", "/voice", wav, "audio/wav", readTimeoutMs = 240_000)
         val json = JSONObject(String(body))
-        return VoiceReply(json.optString("text"), json.optString("reply"), json.optBoolean("duplicate"))
+        return VoiceReply(json.optString("text"), json.optString("reply"), json.optBoolean("duplicate"), json.optBoolean("phone"))
     }
 
     /** Frazė (WAV) -> ar ji skirta Jarvis. Serveris tik atpažįsta tekstą, nieko nevykdo. */
@@ -39,7 +42,7 @@ class JarvisApi(private val baseUrl: String, private val token: String) {
     fun command(text: String): VoiceReply {
         val body = request("POST", "/command", JSONObject().put("text", text).toString().toByteArray(), "application/json")
         val json = JSONObject(String(body))
-        return VoiceReply(text, json.optString("reply"), json.optBoolean("duplicate"))
+        return VoiceReply(text, json.optString("reply"), json.optBoolean("duplicate"), json.optBoolean("phone"))
     }
 
     /** Atsakymas Leono balsu (MP3). */

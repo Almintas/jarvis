@@ -58,6 +58,51 @@ Kaip tai veikia ir kodėl saugu:
 - **Rytinė santrauka** pasakoma paprašius, o nustačius `JARVIS_MORNING=08:00` – kasdien tuo metu automatiškai.
 - Sudėtingesnius klausimus („ar reikės skėčio savaitgalį?“, „primink kitą pirmadienį“) supranta Claude: jis turi tuos pačius įrankius (`weather`, `set_reminder`, `remember` ir kt.).
 
+## Google kalendorius ir Gmail
+
+| Sritis | Pavyzdžiai (veikia be AI) |
+|---|---|
+| Kalendorius | „kas šiandien kalendoriuje“, „kas rytoj kalendoriuje“, „kokie susitikimai šią savaitę“, „kada kitas susitikimas“ |
+| Gmail | „ar gavau naujų laiškų“, „patikrink paštą“, „perskaityk paskutinį laišką“ |
+| Priminimai | 10 min. prieš susitikimą: „Po 10 minučių prasideda: Susitikimas su Jonu.“ |
+| Rytinė santrauka | „labas rytas“ dabar pasako ir šiandienos įvykius bei kiek neperskaitytų laiškų |
+
+Sudėtingesnius klausimus („ar turiu laisvą penktadienio popietę?“, „apie ką rašė Tomas?“) supranta Claude: jis turi įrankius `calendar_events`, `gmail_unread` ir `read_email`.
+
+Viskas nemokama, be Google Cloud projekto ir be mokamų raktų. Jarvis **tik skaito**: įvykių nekuria, laiškų nesiunčia ir nepažymi perskaitytais.
+
+**Kalendorius (2 min.):**
+1. Kompiuteryje atidarykite [calendar.google.com](https://calendar.google.com) → ⚙ → **Nustatymai**.
+2. Kairėje, skiltyje „Mano kalendorių nustatymai“, spauskite savo kalendorių.
+3. Apačioje raskite **Slaptas adresas iCal formatu** ir nukopijuokite jį (baigiasi `basic.ics`).
+4. `.env` faile: `JARVIS_CALENDAR_ICS=<adresas>`. Keli kalendoriai – per kablelį.
+
+Šis adresas leidžia matyti jūsų kalendorių, todėl niekam jo nerodykite (`.env` į GitHub nekeliamas).
+
+**Gmail (3 min.):**
+1. Įjunkite 2 veiksmų patvirtinimą: [myaccount.google.com/security](https://myaccount.google.com/security).
+2. Sukurkite programos slaptažodį: [myaccount.google.com/apppasswords](https://myaccount.google.com/apppasswords), pavadinimas „Jarvis“. Google parodys 16 raidžių slaptažodį.
+3. `.env` faile: `JARVIS_GMAIL_ADDRESS=jusu@gmail.com` ir `JARVIS_GMAIL_APP_PASSWORD=<16 raidžių>`.
+4. Jei norite, kad Jarvis pats praneštų apie naujus laiškus: `JARVIS_GMAIL_CHECK=5` (tikrins kas 5 min.).
+
+Skaičiuojami tik „Pagrindiniai“ laiškai (be reklamų ir socialinių tinklų); visiems – `JARVIS_GMAIL_ALL=1`. Programos slaptažodį bet kada galima ištrinti tame pačiame puslapyje.
+
+## Telefono valdymas
+
+Šias komandas vykdo pati Android programėlė, nesvarbu, ar kompiuteris įjungtas (jo serveris tik atpažįsta, kad tai telefono komanda):
+
+| Komanda | Kas vyksta |
+|---|---|
+| „paskambink mamai“, „paskambink Jonui Petraičiui“, „paskambink 861234567“ | Jarvis randa kontaktą ir iškart skambina |
+| „parašyk mamai žinutę, kad vėluosiu“, „parašyk žinutę Tomui: būsiu po 10 min“ | Jarvis perskaito žinutę ir klausia „taip ar ne?“; siunčia tik išgirdęs „taip“ |
+| „įjunk žibintuvėlį“, „išjunk žibintuvėlį“ | Telefono blykstė |
+| „kiek baterijos“ | Telefono baterijos lygis |
+
+- Kontaktas randamas ir pagal linksniuotą vardą: „mamai“ → Mama, „Jonui“ → Jonas, „tėčiui“ → Tėtis. Jei tinka keli („Jonas Jonaitis“ ir „Jonas Petraitis“), Jarvis paprašo pasakyti tiksliau.
+- Pagalbos ir trumpųjų numerių (112 ir pan.) Jarvis nerenka.
+- Pirmą kartą įjungus klausymą programėlė paprašys leidimų: kontaktai, telefonas ir SMS. Jei atsisakysite, Jarvis pasakys, kur juos įjungti.
+- Kompiuterio mikrofonui pasakius „paskambink …“ Jarvis atsako, kad tai daro telefonas.
+
 ## Struktūra
 
 ```
@@ -71,6 +116,8 @@ jarvis/
   daily.py             Laikas, orai, priminimai ir atmintis be AI (greitos komandos)
   memory.py            Atmintis: faktai apie vartotoją ir paskutinis pokalbis (data/memory.json)
   reminders.py         Priminimai ir laikmačiai (data/reminders.json), pranešimai balsu
+  google.py            Google kalendorius (iCal) ir Gmail (IMAP), priminimai prieš susitikimus
+  phone.py             Telefono komandų atpažinimas (skambučius ir SMS vykdo Android programėlė)
   weather.py           Orai iš Open-Meteo
   config.py            Nustatymai iš .env
   cli.py               Tekstinis klientas testavimui
