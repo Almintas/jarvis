@@ -23,3 +23,6 @@ cache/
 
 # Jarvio atmintis ir priminimai (asmeniniai duomenys)
 data/
+
+# Atsisiųsti modeliai (balso atpažinimas)
+models/

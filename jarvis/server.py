@@ -31,6 +31,7 @@ from .router import CommandRouter
 from .tools import build_toolbox
 from .tools.base import ToolError, Toolbox
 from .tools.launch_app import AppLauncher, load_allowlist
+from .translate import LANGS, TranslateCommands, TranslateError, Translator, parse as parse_translate
 from .tv import LgTv
 from .vacuum import Vacuum, VacuumWatcher
 from .voice.assistant import NOT_HEARD, has_words, split_wake
@@ -47,6 +48,10 @@ class CommandOut(BaseModel):
     # True – tą pačią komandą ką tik išgirdo ir įvykdė kitas įrenginys (telefonas ar kompiuteris).
     # Antrą kartą ji nevykdoma, o atsakymą jau pasakė pirmasis, tad šis turėtų patylėti.
     duplicate: bool = False
+    # Atsakymo kalba, jei ne lietuvių (vertimas): klientas jį taria tos kalbos balsu (/speak su lang)
+    lang: str | None = None
+    # Gyvas vertimas: kalbos kodas („en“) – pradėti, „off“ – baigti
+    interpret: str | None = None
 
 
 class VoiceOut(CommandOut):
@@ -59,10 +64,34 @@ class HearOut(BaseModel):
     addressed: bool
     # Komanda be „Jarvis“; tuščia, jei pasakyta tik „Jarvis“ (tada laukiama komandos atskirai)
     command: str
+    # False – kalbėjo ne savininkas (balsas įrašytas ir nesutampa): frazė ignoruojama
+    owner: bool = True
 
 
 class SpeakIn(BaseModel):
     text: str = Field(min_length=1, max_length=2000)
+    lang: str | None = Field(default=None, max_length=8)
+
+
+class TranslateIn(BaseModel):
+    text: str = Field(min_length=1, max_length=2000)
+    to: str = Field(min_length=2, max_length=8)
+    source: str = Field(default="auto", max_length=8)
+
+
+class TranslateOut(BaseModel):
+    text: str
+    lang: str
+    source: str
+
+
+class InterpretOut(BaseModel):
+    # Ką išgirdo ir kokia kalba; vertimas ir jo kalba. stop – pasakyta „baik vertimą“
+    heard: str
+    source: str
+    text: str
+    lang: str
+    stop: bool = False
 
 
 class NotifyIn(BaseModel):
@@ -138,6 +167,7 @@ def create_app(
     notes: Notes | None = None,
     files: FileFinder | None = None,
     jobs: JobWatcher | None = None,
+    translator: Translator | None = None,
     health: PcHealth | None = None,
     guard: Guard | None = None,
 ) -> FastAPI:
@@ -190,6 +220,9 @@ def create_app(
     if settings.ntfy_topic:
         daily.announcer.listeners.append(Ntfy(settings.ntfy_topic, settings.ntfy_server, parse_kinds(settings.ntfy_kinds)))
     vacuum_watch = VacuumWatcher(vacuum, daily.announcer)
+    # Vertėjas: „kaip angliškai ...“, „vertimo režimas“ (nemokamai, be rakto)
+    translator = translator or Translator()
+    router.translator = TranslateCommands(translator, log)
     if brain is None:
         if settings.brain == "api":
             brain = Brain(anthropic.Anthropic(), settings.model, launcher, log, toolbox)
@@ -236,7 +269,7 @@ def create_app(
             log.write("reply", text=text, reply=reply.text, via="router")
             hub.publish("speaking", reply.text)
             remember_turn(text, reply.text)
-            return CommandOut(reply=reply.text, actions=reply.actions)
+            return CommandOut(reply=reply.text, actions=reply.actions, lang=reply.lang, interpret=reply.interpret)
         hub.publish("thinking")
         try:
             reply = b.handle(text)
@@ -266,7 +299,8 @@ def create_app(
             log.write("duplicate", text=text, source=source, first=first["source"])
             first["done"].wait(timeout=180)
             out = first["out"]
-            return CommandOut(reply=out.reply if out else "", actions=[], duplicate=True)
+            return CommandOut(reply=out.reply if out else "", actions=[], duplicate=True,
+                              lang=out.lang if out else None, interpret=out.interpret if out else None)
         out = None
         try:
             out = run_command(text, b)
@@ -277,7 +311,7 @@ def create_app(
     def source_of(request: Request) -> str:
         return (request.headers.get("x-jarvis-source") or "pc").strip().lower()[:20]
 
-    @app.post("/command", response_model=CommandOut)
+    @app.post("/command", response_model=CommandOut, response_model_exclude_none=True)
     def command(body: CommandIn, request: Request, b: Brain = Depends(get_brain)) -> CommandOut:
         return run_once(body.text, b, source_of(request))
 
@@ -306,12 +340,19 @@ def create_app(
         audio = await read_audio(request)
         text = await transcribe(audio)
         command = split_wake(text) if text else None
-        if command is None:
+        follow_up = request.query_params.get("follow_up") == "1"
+        if command is None and not (follow_up and text and has_words(text)):
             return HearOut(text=text, addressed=False, command="")
+        # Tik savininko balsas (jei įrašytas): televizorius ar svečiai Jarvis nepažadina
+        if not await run_in_threadpool(voice.is_owner, audio):
+            log.write("not_owner", text=text, source=source_of(request))
+            return HearOut(text=text, addressed=False, command="", owner=False)
         log.write("hear", text=text, source=source_of(request))
+        if command is None:  # pokalbio tęsinys be „Jarvis“
+            return HearOut(text=text, addressed=True, command=text)
         return HearOut(text=text, addressed=True, command=command if has_words(command) else "")
 
-    @app.post("/voice", response_model=VoiceOut)
+    @app.post("/voice", response_model=VoiceOut, response_model_exclude_none=True)
     async def voice_command(request: Request, b: Brain = Depends(get_brain)) -> VoiceOut:
         """Įrašas (WAV 16 kHz mono 16-bit, Content-Type: audio/wav) -> atpažintas tekstas ir atsakymas."""
         audio = await read_audio(request)
@@ -327,8 +368,9 @@ def create_app(
     @app.post("/speak")
     async def speak(body: SpeakIn) -> Response:
         """Tekstas -> MP3 su Jarvis balsu (audio/mpeg)."""
+        lang = body.lang if body.lang in LANGS else None
         try:
-            mp3 = await run_in_threadpool(voice.synthesize, body.text)
+            mp3 = await run_in_threadpool(voice.synthesize, body.text, lang)
         except ImportError as exc:
             raise HTTPException(
                 status.HTTP_501_NOT_IMPLEMENTED, "Balso paketai neįdiegti: pip install -r requirements-voice.txt"
@@ -337,6 +379,46 @@ def create_app(
             log.write("tts_error", error=type(exc).__name__, message=str(exc))
             raise HTTPException(status.HTTP_502_BAD_GATEWAY, "Nepavyko įgarsinti (ar yra internetas?)") from exc
         return Response(mp3, media_type="audio/mpeg")
+
+    def translate_or_502(text: str, to: str, source: str = "auto") -> tuple[str, str]:
+        try:
+            return translator.translate(text, to, source)
+        except TranslateError as exc:
+            log.write("translate_error", message=str(exc))
+            raise HTTPException(status.HTTP_502_BAD_GATEWAY, f"Nepavyko išversti: {exc}") from exc
+
+    @app.post("/translate", response_model=TranslateOut)
+    def translate(body: TranslateIn) -> TranslateOut:
+        """Tekstas -> vertimas (nemokamai, be rakto)."""
+        if body.to not in LANGS:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, f"Nežinoma kalba: {body.to}")
+        out, source = translate_or_502(body.text, body.to, body.source)
+        return TranslateOut(text=out, lang=body.to, source=source)
+
+    @app.post("/interpret", response_model=InterpretOut)
+    async def interpret(request: Request, to: str = "en") -> InterpretOut:
+        """Gyvas vertimas: frazė (WAV) lietuviškai -> vertimas į `to`, frazė `to` kalba -> į lietuvių."""
+        if to not in LANGS or to == "lt":
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, f"Netinkama kalba: {to}")
+        audio = await read_audio(request)
+        try:
+            heard, source = await run_in_threadpool(voice.transcribe_between, audio, ("lt", to))
+        except ImportError as exc:
+            raise HTTPException(
+                status.HTTP_501_NOT_IMPLEMENTED, "Balso paketai neįdiegti: pip install -r requirements-voice.txt"
+            ) from exc
+        if not heard or not has_words(heard):
+            return InterpretOut(heard="", source=source, text="", lang=to)
+        if source == "lt":
+            cmd = parse_translate(heard)
+            if cmd is not None and cmd.interpret == "off":
+                log.write("interpret", heard=heard, stop=True)
+                return InterpretOut(heard=heard, source=source, text="Baigiu vertimą.", lang="lt", stop=True)
+        target = to if source == "lt" else "lt"
+        out, _ = await run_in_threadpool(translate_or_502, heard, target, source)
+        log.write("interpret", heard=heard, source=source, text=out, lang=target)
+        hub.publish("speaking", out)
+        return InterpretOut(heard=heard, source=source, text=out, lang=target)
 
     @app.get("/hud")
     def hud_page() -> FileResponse:

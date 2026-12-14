@@ -2,6 +2,7 @@
 python -m jarvis.voice --ptt      – vietoj pažadinimo žodžio spauskite Enter (patogu išbandyti)
 python -m jarvis.voice --say "…"  – tik ištaria tekstą (išbandyti balsą)
 python -m jarvis.voice --devices  – parodo mikrofonus ir garsiakalbius
+python -m jarvis.voice --enroll   – įrašo jūsų balsą, kad Jarvis reaguotų tik į jus
 """
 
 from __future__ import annotations
@@ -10,6 +11,8 @@ import argparse
 import logging
 import sys
 import time
+
+import numpy as np
 
 from ..config import ConfigError, load_settings
 from .settings import load_voice_settings
@@ -23,6 +26,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--ptt", action="store_true", help="kalbėti paspaudus Enter, be „Hey Jarvis“")
     parser.add_argument("--say", metavar="TEKSTAS", help="tik ištarti tekstą ir baigti")
     parser.add_argument("--devices", action="store_true", help="parodyti garso įrenginius")
+    parser.add_argument("--enroll", action="store_true", help="įrašyti savo balsą (Jarvis reaguos tik į jus)")
     args = parser.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s  %(message)s", datefmt="%H:%M:%S")
@@ -34,6 +38,13 @@ def main(argv: list[str] | None = None) -> int:
         print(sd.query_devices())
         print("\nĮrenginio numerį ar pavadinimą įrašykite į .env: JARVIS_MIC_DEVICE / JARVIS_SPEAKER_DEVICE")
         return 0
+
+    if args.enroll:
+        try:
+            return enroll(load_voice_settings())
+        except ConfigError as exc:
+            print(f"Nustatymų klaida: {exc}", file=sys.stderr)
+            return 2
 
     try:
         vs = load_voice_settings()
@@ -87,8 +98,12 @@ def main(argv: list[str] | None = None) -> int:
         wake = WakeWord(vs.wake_model, vs.wake_threshold)
 
     endpointer = Endpointer(silence_ms=vs.silence_ms, max_s=vs.max_record_s)
+    verifier = _verifier(vs, log)
+    if vs.followup_s:
+        log.info("Po atsakymo dar %.0f s klausausi tęsinio be „Jarvis“.", vs.followup_s)
     with Microphone(vs.input_device) as mic:
-        assistant = VoiceAssistant(api, mic, wake or _NoWake(), stt, tts, speaker, endpointer)
+        assistant = VoiceAssistant(api, mic, wake or _NoWake(), stt, tts, speaker, endpointer,
+                                   verifier=verifier, followup_s=vs.followup_s)
         if not args.ptt:
             from .client import poll_announcements
 
@@ -109,6 +124,80 @@ def main(argv: list[str] | None = None) -> int:
             print()
         finally:
             api.state("idle")
+    return 0
+
+
+ENROLL_SENTENCES = (
+    "Labas, Jarvis. Kaip šiandien sekasi?",
+    "Paleisk muziką ir pagarsink iki trisdešimties.",
+    "Koks rytoj bus oras Vilniuje?",
+    "Primink po dvidešimt minučių išjungti orkaitę.",
+    "Atidaryk naršyklę ir surask naujausias žinias.",
+    "Šiandien vakare noriu pažiūrėti filmą su draugais.",
+)
+
+
+def _verifier(vs, log):
+    """Balso patikra, jei įjungta ir balsas įrašytas."""
+    if not vs.speaker_check:
+        return None
+    from .speaker import SpeakerCheck
+
+    check = SpeakerCheck(vs.voiceprint, vs.speaker_threshold)
+    if check.voiceprint is None:
+        log.info("Jarvis reaguoja į visus balsus. Kad reaguotų tik į jūsų: python -m jarvis.voice --enroll")
+        return None
+    try:
+        check.embed(np.zeros(16000, dtype=np.int16))  # įkeliamas modelis (ir atsisiunčiamas pirmą kartą)
+    except ImportError:
+        log.warning("Balso patikrai reikia paketo sherpa-onnx: pip install -r requirements-voice.txt")
+        return None
+    except Exception as exc:
+        log.warning("Nepavyko įkelti balso atpažinimo modelio (%s). Reaguoju į visus balsus.", exc)
+        return None
+    log.info("Balso patikra įjungta: reaguoju tik į jūsų balsą (riba %.2f).", vs.speaker_threshold)
+    return check
+
+
+def enroll(vs) -> int:
+    """Įrašo kelis sakinius jūsų balsu ir išsaugo balso atspaudą (data/voiceprint.npy)."""
+    from .audio import Endpointer, Microphone
+    from .speaker import SpeakerCheck
+
+    check = SpeakerCheck(vs.voiceprint, vs.speaker_threshold)
+    print("Balso įrašymas. Kalbėkite įprastu balsu, kaip kalbate su Jarvis, iš įprastos vietos prie kompiuterio.")
+    print(f"Bus {len(ENROLL_SENTENCES)} sakiniai. Matuoju triukšmą, patylėkite sekundę…")
+    recordings = []
+    with Microphone(vs.input_device) as mic:
+        ep = Endpointer(silence_ms=max(vs.silence_ms, 900), max_s=15, wait_s=8)
+        for _ in range(15):
+            ep.calibrate(mic.read())
+        i = 0
+        while i < len(ENROLL_SENTENCES):
+            input(f"\n[{i + 1}/{len(ENROLL_SENTENCES)}] Spauskite Enter ir perskaitykite:\n   „{ENROLL_SENTENCES[i]}“ ")
+            mic.drain()
+            ep.reset()
+            while not ep.feed(mic.read()):
+                pass
+            audio = ep.audio()
+            if not ep.heard_speech or audio.size < 16000:
+                print("Neišgirdau. Pakartokime garsiau.")
+                continue
+            recordings.append(audio)
+            print("Gerai.")
+            i += 1
+    print("\nSkaičiuoju balso atspaudą (pirmą kartą atsisiunčiamas ~30 MB modelis)…")
+    try:
+        check.enroll(recordings)
+    except ImportError:
+        print("Reikia paketo sherpa-onnx: pip install -r requirements-voice.txt", file=sys.stderr)
+        return 1
+    scores = [check.score(a) for a in recordings]
+    print(f"Balsas įrašytas: {vs.voiceprint}")
+    print(f"Jūsų sakinių panašumas: {min(scores):.2f}–{max(scores):.2f} (riba {vs.speaker_threshold:.2f}).")
+    if min(scores) < vs.speaker_threshold + 0.1:
+        print("Kai kurie sakiniai arti ribos. Jei Jarvis kartais jūsų neišgirs, .env sumažinkite JARVIS_SPEAKER_THRESHOLD.")
+    print("Perkraukite Jarvis (balso langą ir serverį): dabar jis reaguos tik į jūsų balsą.")
     return 0
 
 

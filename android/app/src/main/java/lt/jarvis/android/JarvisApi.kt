@@ -5,11 +5,27 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 
-/** @param duplicate tą pačią komandą ką tik įvykdė kompiuteris – atsakymo nekartojame. */
-data class VoiceReply(val text: String, val reply: String, val duplicate: Boolean = false)
+/**
+ * @param duplicate tą pačią komandą ką tik įvykdė kompiuteris – atsakymo nekartojame.
+ * @param lang atsakymo kalba, jei ne lietuvių (vertimas) – tariama tos kalbos balsu.
+ * @param interpret gyvas vertimas: kalbos kodas – pradėti, „off“ – baigti.
+ */
+data class VoiceReply(
+    val text: String,
+    val reply: String,
+    val duplicate: Boolean = false,
+    val lang: String? = null,
+    val interpret: String? = null,
+)
 
-/** @param addressed frazė prasideda „Jarvis“. @param command komanda be „Jarvis“ (tuščia – tik vardas). */
-data class Heard(val text: String, val addressed: Boolean, val command: String)
+/**
+ * @param addressed frazė prasideda „Jarvis“ (arba tai pokalbio tęsinys). @param command komanda be „Jarvis“
+ * (tuščia – tik vardas). @param owner false – kalbėjo ne savininkas (kompiuteryje įrašytas jo balsas).
+ */
+data class Heard(val text: String, val addressed: Boolean, val command: String, val owner: Boolean = true)
+
+/** Gyvo vertimo frazė: ką išgirdo, vertimas ir jo kalba. @param stop pasakyta „baik vertimą“. */
+data class Interpreted(val heard: String, val text: String, val lang: String, val stop: Boolean)
 
 /** @param unreachable serveris visai nepasiekiamas (išjungtas kompiuteris ar Tailscale), o ne grąžino klaidą. */
 class JarvisApiException(message: String, val unreachable: Boolean = false) : IOException(message)
@@ -48,22 +64,40 @@ class JarvisApi(private val baseUrl: String, private val token: String) {
         return VoiceReply(json.optString("text"), json.optString("reply"), json.optBoolean("duplicate"))
     }
 
-    /** Frazė (WAV) -> ar ji skirta Jarvis. Serveris tik atpažįsta tekstą, nieko nevykdo. */
-    fun hear(wav: ByteArray): Heard {
-        val body = request("POST", "/hear", wav, "audio/wav", readTimeoutMs = 240_000)
+    /**
+     * Frazė (WAV) -> ar ji skirta Jarvis. Serveris tik atpažįsta tekstą, nieko nevykdo.
+     * @param followUp pokalbio tęsinys: „Jarvis“ sakyti nebūtina.
+     */
+    fun hear(wav: ByteArray, followUp: Boolean = false): Heard {
+        val path = if (followUp) "/hear?follow_up=1" else "/hear"
+        val body = request("POST", path, wav, "audio/wav", readTimeoutMs = 240_000)
         val json = JSONObject(String(body))
-        return Heard(json.optString("text"), json.optBoolean("addressed"), json.optString("command"))
+        return Heard(json.optString("text"), json.optBoolean("addressed"), json.optString("command"),
+            json.optBoolean("owner", true))
     }
 
     fun command(text: String): VoiceReply {
         val body = request("POST", "/command", JSONObject().put("text", text).toString().toByteArray(), "application/json")
         val json = JSONObject(String(body))
-        return VoiceReply(text, json.optString("reply"), json.optBoolean("duplicate"))
+        return VoiceReply(text, json.optString("reply"), json.optBoolean("duplicate"),
+            json.optString("lang").takeIf { it.isNotBlank() && it != "null" },
+            json.optString("interpret").takeIf { it.isNotBlank() && it != "null" })
     }
 
-    /** Atsakymas Leono balsu (MP3). */
-    fun speak(text: String): ByteArray =
-        request("POST", "/speak", JSONObject().put("text", text.take(2000)).toString().toByteArray(), "application/json")
+    /** Gyvas vertimas: frazė lietuviškai verčiama į `to`, frazė `to` kalba – į lietuvių. */
+    fun interpret(wav: ByteArray, to: String): Interpreted {
+        val body = request("POST", "/interpret?to=$to", wav, "audio/wav", readTimeoutMs = 120_000)
+        val json = JSONObject(String(body))
+        return Interpreted(json.optString("heard"), json.optString("text"), json.optString("lang", "lt"),
+            json.optBoolean("stop"))
+    }
+
+    /** Atsakymas Leono balsu (MP3); `lang` – vertimas tariamas tos kalbos balsu. */
+    fun speak(text: String, lang: String? = null): ByteArray {
+        val body = JSONObject().put("text", text.take(2000))
+        if (lang != null && lang != "lt") body.put("lang", lang)
+        return request("POST", "/speak", body.toString().toByteArray(), "application/json")
+    }
 
     /** HUD būsena kompiuterio ekrane (idle, listening, ...). Klaidos ignoruojamos. */
     fun setState(state: String) {

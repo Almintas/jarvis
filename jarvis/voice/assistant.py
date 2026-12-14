@@ -5,6 +5,10 @@ Du pažadinimo būdai:
   žodžiu „Jarvis“. Galima iškart sakyti „Jarvis, paleisk Raid“.
 - „hey“: openWakeWord modelis „Hey Jarvis“, tada signalas ir komanda (tinka procesoriui).
 
+Po atsakymo Jarvis dar kelias sekundes klausosi (JARVIS_FOLLOWUP_S), tad pokalbį galima tęsti
+nesakant „Jarvis“. Jei įrašytas savininko balsas (--enroll), į kitų balsus nereaguojama.
+„Vertimo režimas“ – kiekviena frazė verčiama: lietuviška į pašnekovo kalbą, pašnekovo – į lietuvių.
+
 Visos dalys (mikrofonas, pažadinimas, atpažinimas, balsas, serveris) perduodamos iš išorės,
 todėl ciklą galima testuoti be garso plokštės ir be modelių.
 """
@@ -19,8 +23,9 @@ import unicodedata
 
 import numpy as np
 
-from .audio import Endpointer, Segmenter, chime
-from .client import ServerError
+from ..translate import parse as parse_translate
+from .audio import FRAME_MS, Endpointer, Segmenter, chime
+from .client import Answer, ServerError
 
 log = logging.getLogger("jarvis.voice")
 
@@ -32,6 +37,13 @@ STT_FAILED = "Atsiprašau, nepavyko atpažinti kalbos."
 WAKE_NAMES = {"jarvis", "jarvi", "jarvisai", "jarvisas", "jarvy", "dzarvis", "dzarvi", "dzervis", "zarvis",
               "jervis", "jarviz", "dzarvisai", "charvis"}
 GREETINGS = {"hey", "hei", "ei", "ej", "labas", "sveikas", "ok", "okay", "nu", "a"}
+# Pokalbio pabaiga: po šių žodžių Jarvis nebeklauso ir nieko neatsako
+GOODBYES = {
+    "aciu", "aciu labai", "labai aciu", "dekui", "dekoju", "viskas", "viskas aciu", "aciu viskas", "tiek", "tiek to",
+    "tiek zinoti", "nieko", "nieko nereikia", "nebereikia", "gerai", "gerai aciu", "ok", "okei", "puiku", "puiku aciu",
+    "ne", "ne aciu", "ne nereikia", "gali eiti", "laisvas", "atsisaukiu", "nesvarbu",
+}
+INTERPRET_IDLE_S = 300  # gyvas vertimas baigiasi, jei 5 min. niekas nekalba
 
 
 def _plain(word: str) -> str:
@@ -57,9 +69,14 @@ def has_words(text: str) -> bool:
     return any(c.isalnum() for c in text)
 
 
+def is_goodbye(text: str) -> bool:
+    words = [w for w in (_plain(w) for w in text.split()) if w and w not in WAKE_NAMES]
+    return " ".join(words) in GOODBYES
+
+
 class VoiceAssistant:
     def __init__(self, api, mic, wake, stt, tts, speaker, endpointer: Endpointer | None = None,
-                 decode=None, segmenter: Segmenter | None = None):
+                 decode=None, segmenter: Segmenter | None = None, verifier=None, followup_s: float = 0.0):
         self.api = api
         self.mic = mic
         self.wake = wake
@@ -73,6 +90,13 @@ class VoiceAssistant:
                                                 max_s=self.endpointer.max_s)
         # Priminimai ir rytinė santrauka iš serverio (pildo client.poll_announcements)
         self.announcements: queue.Queue[str] = queue.Queue()
+        # Balso patikra (speaker.SpeakerCheck): None – reaguoja į visus
+        self.verifier = verifier
+        # Kiek sekundžių po atsakymo klausytis tęsinio be „Jarvis“ (0 – nesiklausyti)
+        self.followup_s = followup_s
+
+    def _owner(self, audio: np.ndarray) -> bool:
+        return self.verifier is None or self.verifier.is_owner(audio)
 
     # ---- pažadinimas ----
     def run(self, mode: str = "hey") -> None:
@@ -117,6 +141,8 @@ class VoiceAssistant:
         audio = self.segmenter.feed(self.mic.read())
         if audio is None:
             return False
+        if not self._owner(audio):  # televizorius ar svečias – net neatpažįstame
+            return False
         started = time.monotonic()
         try:
             text = self.stt.transcribe(audio)
@@ -138,21 +164,120 @@ class VoiceAssistant:
     def handle_text(self, text: str) -> None:
         try:
             self.api.state("thinking")
-            self.ask(text)
+            self.converse(text)
         finally:
             self._finish()
 
-    def ask(self, text: str) -> None:
+    def ask(self, text: str) -> bool:
+        """Nusiunčia komandą ir pasako atsakymą. True – galima tęsti pokalbį be „Jarvis“."""
         try:
-            reply = self.api.command(text)
+            answer = self.api.command(text)
         except ServerError as exc:
             log.warning("Serverio klaida: %s", exc)
             self.say(f"Atsiprašau, nepavyko. {exc}", state="error")
-            return
-        if reply is None:
+            return False
+        if answer is None:
             log.info("Tą pačią komandą jau įvykdė kitas įrenginys, nekartoju")
-            return
-        self.say(reply)
+            return False
+        if isinstance(answer, str):
+            answer = Answer(answer)
+        self.say(answer.text, lang=answer.lang)
+        if answer.interpret and answer.interpret != "off":
+            self.interpret(answer.interpret)
+            return False
+        return answer.interpret is None
+
+    def converse(self, text: str) -> None:
+        """Atsako ir, kol žmogus tęsia, klausosi toliau be pažadinimo žodžio."""
+        more = self.ask(text)
+        while more and self.followup_s > 0:
+            text = self.listen_follow_up()
+            if text is None:
+                return
+            if is_goodbye(text):
+                log.info("Pokalbis baigtas: %s", text)
+                self.speaker.play_pcm(chime(rising=False), 24000)
+                return
+            self.api.state("thinking")
+            more = self.ask(text)
+
+    def listen_follow_up(self) -> str | None:
+        """Kelias sekundes laukia tęsinio. Grąžina komandą arba None (tyla, ne savininkas, nieko nesuprasta)."""
+        self.mic.drain()
+        self.api.state("listening")
+        ep = self.endpointer
+        wait_s = ep.wait_s
+        ep.reset()
+        ep.wait_s = self.followup_s
+        ep.noise = max(ep.noise, self.segmenter.noise)  # „Jarvis“ režime triukšmą matuoja segmenteris
+        try:
+            while not ep.feed(self.mic.read()):
+                pass
+        finally:
+            ep.wait_s = wait_s
+        if not ep.heard_speech:
+            log.info("Tęsinio nebuvo, grįžtu laukti „Jarvis“")
+            return None
+        audio = ep.audio()
+        if not self._owner(audio):
+            return None
+        self.api.state("thinking")
+        try:
+            text = self.stt.transcribe(audio)
+        except Exception:
+            log.exception("Nepavyko atpažinti tęsinio")
+            return None
+        if not text or not has_words(text):
+            return None
+        command = split_wake(text)  # „Jarvis, o rytoj?“ – vardas nebūtinas, bet netrukdo
+        if command is not None:
+            text = command
+        log.info("Tęsinys: %s", text)
+        return text if has_words(text) else None
+
+    # ---- gyvas vertimas ----
+    def interpret(self, lang: str) -> None:
+        """Verčia kiekvieną frazę: lietuvišką į `lang`, `lang` kalba – į lietuvių. „Baik vertimą“ – pabaiga."""
+        log.info("Gyvas vertimas: lt <-> %s", lang)
+        self.mic.drain()
+        self.segmenter.reset()
+        self.api.state("listening")
+        idle_ms = 0
+        while True:
+            audio = self.segmenter.feed(self.mic.read())
+            if audio is None:
+                idle_ms = 0 if self.segmenter.active else idle_ms + FRAME_MS
+                if idle_ms >= INTERPRET_IDLE_S * 1000:
+                    self.say("Vertimą baigiu, nes niekas nekalba.")
+                    return
+                continue
+            idle_ms = 0
+            self.api.state("thinking")
+            try:
+                text, source = self.stt.transcribe_between(audio, ("lt", lang))
+            except Exception:
+                log.exception("Nepavyko atpažinti frazės vertimui")
+                continue
+            if not text or not has_words(text):
+                self.api.state("listening")
+                continue
+            if source == "lt":
+                cmd = parse_translate(text)
+                if cmd is not None and cmd.interpret == "off":
+                    self.say("Baigiu vertimą.")
+                    return
+            target = lang if source == "lt" else "lt"
+            try:
+                out = self.api.translate(text, target, source)
+            except ServerError as exc:
+                log.warning("Vertimo klaida: %s", exc)
+                self.say(f"Atsiprašau, nepavyko išversti. {exc}", state="error")
+                continue
+            log.info("Vertimas %s->%s: %s -> %s", source, target, text, out)
+            self.say(out, lang=target)
+            self.mic.drain()  # kad neišverstų savo paties balso
+            self.segmenter.reset()
+            self.api.state("listening")
 
     def _finish(self) -> None:
         self.mic.drain()
@@ -171,6 +296,9 @@ class VoiceAssistant:
             audio = self.record()
             if audio is None:
                 return None
+            if not self._owner(audio):
+                self.speaker.play_pcm(chime(rising=False), 24000)
+                return None
             self.api.state("thinking")
             started = time.monotonic()
             try:
@@ -183,7 +311,7 @@ class VoiceAssistant:
             if not text:
                 self.say(NOT_HEARD)
                 return None
-            self.ask(text)
+            self.converse(text)
             return text
         finally:
             self._finish()
@@ -199,9 +327,10 @@ class VoiceAssistant:
             return None
         return ep.audio()
 
-    def say(self, text: str, state: str = "speaking") -> None:
+    def say(self, text: str, state: str = "speaking", lang: str | None = None) -> None:
         try:
-            samples, rate = self.decode(self.tts.synthesize(text))
+            mp3 = self.tts.synthesize(text, lang) if lang and lang != "lt" else self.tts.synthesize(text)
+            samples, rate = self.decode(mp3)
         except Exception as exc:  # be interneto Edge balsas neveikia – tekstas lieka ekrane
             log.warning("Nepavyko įgarsinti: %s", exc)
             self.api.state(state, text)

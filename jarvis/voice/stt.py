@@ -86,6 +86,37 @@ class WhisperSTT:
         )
         return " ".join(s.text for s in segments if s.no_speech_prob < 0.6)
 
+    def _run_lang(self, samples: np.ndarray, language: str) -> str:
+        segments, _ = self._model.transcribe(samples, language=language, beam_size=self.beam_size,
+                                             vad_filter=True, condition_on_previous_text=False)
+        return " ".join(s.text for s in segments if s.no_speech_prob < 0.6)
+
+    def _pick_language(self, samples: np.ndarray, langs: tuple[str, ...]) -> str:
+        """Kuria iš `langs` kalbama (gyvas vertimas: lietuvių ar pašnekovo kalba)."""
+        _, info = self._model.transcribe(samples, language=None, beam_size=1, vad_filter=True)
+        probs = dict(getattr(info, "all_language_probs", None) or [])
+        if not probs and getattr(info, "language", None):
+            probs = {info.language: getattr(info, "language_probability", 1.0)}
+        return max(langs, key=lambda code: probs.get(code, 0.0))
+
+    def transcribe_between(self, audio: np.ndarray, langs: tuple[str, ...]) -> tuple[str, str]:
+        """Atpažįsta frazę, kuri gali būti vienos iš `langs` kalbų. Grąžina (tekstas, kalba).
+
+        Whisper renkasi tik tarp šių kalbų, todėl lietuvių kalba nebus palaikyta, pvz., latvių."""
+        if audio.size == 0:
+            return "", langs[0]
+        samples = audio.astype(np.float32) / 32768.0
+        try:
+            lang = self._pick_language(samples, langs)
+            text = self._run(samples) if lang == "lt" else self._run_lang(samples, lang)
+        except Exception as exc:
+            if self.device == "cpu":
+                raise
+            self._fallback_to_cpu(exc)
+            lang = self._pick_language(samples, langs)
+            text = self._run(samples) if lang == "lt" else self._run_lang(samples, lang)
+        return clean(text), lang
+
     def transcribe(self, audio: np.ndarray) -> str:
         """audio: 16 kHz mono int16. Grąžina lietuvišką tekstą (arba tuščią eilutę)."""
         if audio.size == 0:

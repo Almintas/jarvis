@@ -38,12 +38,19 @@ import kotlin.math.max
  *  - Kai kompiuteris nepasiekiamas, Jarvis veikia vien telefone: pažadina „Hey Jarvis“ (openWakeWord),
  *    komandą atpažįsta Android, atsako Claude (tiesiogiai per Anthropic API) ir Android balsas.
  *    Kompiuteris tikrinamas kas 30 s; kai vėl pasiekiamas, grįžtama prie įprasto režimo.
+ *  - Po atsakymo Jarvis dar kelias sekundes klausosi tęsinio be pažadinimo žodžio („o rytoj?“).
+ *  - Jei kompiuteryje įrašytas savininko balsas, į kitų balsus (televizorius, svečiai) nereaguojama.
+ *  - „Kaip angliškai ...“ verčia ir taria tos kalbos balsu; „vertimo režimas“ verčia pokalbį gyvai.
  * Android reikalauja, kad tokia paslauga rodytų nuolatinį pranešimą (ir mikrofono indikatorių).
  */
 class JarvisService : Service() {
     private val running = AtomicBoolean(false)
     private val listenNow = AtomicBoolean(false)
     private val reload = AtomicBoolean(false)
+    // Kitas klausymas – pokalbio tęsinys: be signalo, trumpai, „Jarvis“ sakyti nebūtina
+    private val followUpNext = AtomicBoolean(false)
+    // Gyvo vertimo kalba (pradedama garso gijoje)
+    @Volatile private var interpretLang: String? = null
     // Režimas „Jarvis“: kol vykdoma komanda ar kalbama, išgirstos frazės nesiunčiamos
     private val busy = AtomicBoolean(false)
     private val pendingPhrases = AtomicInteger(0)
@@ -259,10 +266,24 @@ class JarvisService : Service() {
             JarvisStatus.update { it.copy(error = "", score = 0f) }
             while (running.get() && !reload.get()) {
                 if (!readChunk(recorder, chunk)) break
-                if (listenNow.getAndSet(false)) {
+                val lang = interpretLang
+                if (lang != null) {
+                    interpretLang = null
                     busy.set(true)
                     try {
-                        handleCommand(recorder, chunk, if (nameMode) segmenter.noise else noise, tones)
+                        interpretLoop(recorder, chunk, lang)
+                    } finally {
+                        busy.set(false)
+                    }
+                    detector?.reset()
+                    segmenter.reset()
+                    continue
+                }
+                if (listenNow.getAndSet(false)) {
+                    val followUp = followUpNext.getAndSet(false)
+                    busy.set(true)
+                    try {
+                        handleCommand(recorder, chunk, if (nameMode) segmenter.noise else noise, tones, followUp)
                     } finally {
                         busy.set(false)
                     }
@@ -348,18 +369,19 @@ class JarvisService : Service() {
                     return@execute
                 }
                 busy.set(true)
+                var more = false
                 try {
                     tones.startTone(ToneGenerator.TONE_PROP_ACK, 80)
                     JarvisStatus.update { it.copy(heard = heard.text, reply = "") }
                     setPhase(Phase.THINKING)
                     try {
-                        if (!handleOnPhone(heard.command, api)) respond(api, api.command(heard.command))
+                        if (!handleOnPhone(heard.command, api)) more = respond(api, api.command(heard.command))
                     } catch (e: Exception) {
                         Log.e(TAG, "command", e)
                         if (isUnreachable(e)) {
                             // Kompiuteris dingo tarp atpažinimo ir komandos: atsako telefonas
                             setLaptop(false)
-                            respondOnPhone(heard.command)
+                            more = respondOnPhone(heard.command)
                         } else {
                             tones.startTone(ToneGenerator.TONE_PROP_NACK, 300)
                             JarvisStatus.update { it.copy(error = e.message ?: e.toString()) }
@@ -369,6 +391,7 @@ class JarvisService : Service() {
                 } finally {
                     if (running.get()) setPhase(Phase.WAITING)
                     busy.set(false)
+                    if (more) listenForFollowUp()
                 }
             } finally {
                 pendingPhrases.decrementAndGet()
@@ -376,24 +399,39 @@ class JarvisService : Service() {
         }
     }
 
-    /** Parodo ir (jei įjungta) pasako atsakymą. Jei komandą jau įvykdė kompiuteris, jis ir atsakė. */
-    private fun respond(api: JarvisApi, r: VoiceReply) {
+    /**
+     * Parodo ir (jei įjungta) pasako atsakymą. Jei komandą jau įvykdė kompiuteris, jis ir atsakė.
+     * @return true – galima klausytis pokalbio tęsinio be „Jarvis“.
+     */
+    private fun respond(api: JarvisApi, r: VoiceReply): Boolean {
         if (r.duplicate) {
             JarvisStatus.update { it.copy(reply = r.reply, error = "") }
-            return
+            return false
         }
         JarvisStatus.update { it.copy(reply = r.reply, error = "") }
         if (prefs.speakReplies && r.reply.isNotBlank()) {
             setPhase(Phase.SPEAKING)
             try {
-                ReplyPlayer(this).playBlocking(replyCache.get(r.reply, api::speak))
+                ReplyPlayer(this).playBlocking(replyCache.get(r.reply, r.lang) { api.speak(it, r.lang) })
             } catch (e: Exception) {
                 // Leono balsas nepasiekiamas: kalba telefono balsas
                 Log.w(TAG, "speak", e)
-                speakOnPhone(r.reply)
+                speakOnPhone(r.reply, r.lang)
             }
         }
         api.setState("idle")
+        r.interpret?.let { lang ->
+            if (lang != "off") interpretLang = lang
+            return false
+        }
+        return prefs.followUp
+    }
+
+    /** Po atsakymo: dar kelias sekundes klausomės tęsinio (garso gijoje). */
+    private fun listenForFollowUp() {
+        if (!prefs.followUp || !running.get()) return
+        followUpNext.set(true)
+        listenNow.set(true)
     }
 
     /**
@@ -450,23 +488,46 @@ class JarvisService : Service() {
         }
     }
 
-    /** Telefono režimas: atsako Claude tiesiai iš telefono ir Android balsas. */
-    private fun respondOnPhone(command: String) {
+    /**
+     * Telefono režimas: atsako Claude tiesiai iš telefono ir Android balsas.
+     * @return true – galima klausytis pokalbio tęsinio.
+     */
+    private fun respondOnPhone(command: String): Boolean {
         setPhase(Phase.THINKING)
+        // „Kaip angliškai ...“: verčia Google (nemokamai), taria tos kalbos telefono balsas
+        PhoneTranslator.parse(command)?.let { req ->
+            val out = runCatching { PhoneTranslator.translate(req.text, req.to) }
+                .onFailure { Log.w(TAG, "translate", it) }.getOrNull()
+            if (!out.isNullOrBlank()) {
+                JarvisStatus.update { it.copy(reply = out, error = "") }
+                if (prefs.speakReplies) {
+                    setPhase(Phase.SPEAKING)
+                    speakOnPhone(out, req.to)
+                }
+                return prefs.followUp
+            }
+        }
         // Siurblys ir televizorius tiesiai iš telefono (namų Wi-Fi), kai kompiuteris išjungtas
         home.handle(command)?.let { reply ->
             Log.i(TAG, "Namai: $command -> $reply")
             JarvisStatus.update { it.copy(reply = reply, error = "") }
             say(reply, null)
-            return
+            return prefs.followUp
         }
-        if (handleOnPhone(command, null)) return
+        if (handleOnPhone(command, null)) return false
+        val words = command.split(Regex("\\s+")).map(PhoneTranslator::plain).filter { it.isNotEmpty() }
+        if (VERTIMAS.containsMatchIn(words.joinToString("_"))) {
+            val text = "Gyvas vertimas veikia, kai kompiuteris įjungtas."
+            JarvisStatus.update { it.copy(reply = text, error = "") }
+            say(text, null)
+            return false
+        }
         // Užrašai ir pirkinių sąrašas: išsaugomi telefone ir nusiunčiami kompiuteriui, kai jis bus pasiekiamas
         PhoneNotes.handle(prefs, command)?.let { reply ->
             Log.i(TAG, "Užrašai: $command -> $reply")
             JarvisStatus.update { it.copy(reply = reply, error = "") }
             say(reply, null)
-            return
+            return prefs.followUp
         }
         val reply = phoneBrain.answer(command)
         JarvisStatus.update { it.copy(reply = reply, error = "") }
@@ -474,6 +535,7 @@ class JarvisService : Service() {
             setPhase(Phase.SPEAKING)
             speakOnPhone(reply)
         }
+        return prefs.followUp
     }
 
     /**
@@ -505,17 +567,80 @@ class JarvisService : Service() {
         }, seconds, TimeUnit.SECONDS)
     }
 
-    private fun speakOnPhone(text: String) {
+    private fun speakOnPhone(text: String, lang: String? = null) {
         val tts = phoneSpeech ?: PhoneSpeech(this).also { phoneSpeech = it }
-        if (!tts.speakBlocking(text)) fail("Telefono balsas neveikia: patikrinkite Nustatymai → Teksto į kalbą išvestis")
+        val ok = if (lang == null || lang == "lt") tts.speakBlocking(text)
+        else tts.speakBlocking(text, PhoneTranslator.locale(lang))
+        if (!ok) fail("Telefono balsas neveikia: patikrinkite Nustatymai → Teksto į kalbą išvestis")
+    }
+
+    /**
+     * Gyvas vertimas (kai kompiuteris įjungtas): kiekviena frazė siunčiama kompiuteriui, jis atpažįsta
+     * kalbą (lietuvių ar `lang`), išverčia, o telefonas pasako vertimą. „Baik vertimą“ – pabaiga.
+     */
+    private fun interpretLoop(recorder: AudioRecord, chunk: ShortArray, lang: String) {
+        if (!laptopOnline) {
+            say("Gyvas vertimas veikia, kai kompiuteris įjungtas.", null)
+            return
+        }
+        val api = JarvisApi(prefs.serverUrl, prefs.token)
+        val segmenter = PhraseSegmenter()
+        repeat(4) { readChunk(recorder, chunk) }
+        setPhase(Phase.LISTENING)
+        var idle = 0
+        while (running.get() && !reload.get()) {
+            if (!readChunk(recorder, chunk)) return
+            val phrase = segmenter.feed(chunk)
+            if (phrase == null) {
+                if (++idle >= INTERPRET_IDLE_CHUNKS) {
+                    say("Vertimą baigiu, nes niekas nekalba.", api)
+                    break
+                }
+                continue
+            }
+            idle = 0
+            setPhase(Phase.THINKING)
+            val r = try {
+                api.interpret(PhraseSegmenter.wav(phrase), lang)
+            } catch (e: Exception) {
+                Log.w(TAG, "interpret", e)
+                if (isUnreachable(e)) {
+                    setLaptop(false)
+                    speakOnPhone("Kompiuteris nepasiekiamas, vertimą baigiu.")
+                    break
+                }
+                setPhase(Phase.LISTENING)
+                continue
+            }
+            if (r.heard.isNotBlank()) JarvisStatus.update { it.copy(heard = r.heard, reply = r.text, error = "") }
+            if (r.stop) {
+                say(r.text, api)
+                break
+            }
+            if (r.text.isNotBlank() && prefs.speakReplies) {
+                setPhase(Phase.SPEAKING)
+                try {
+                    ReplyPlayer(this).playBlocking(replyCache.get(r.text, r.lang) { api.speak(it, r.lang) })
+                } catch (e: Exception) {
+                    Log.w(TAG, "speak", e)
+                    speakOnPhone(r.text, r.lang)
+                }
+            }
+            // Išmetamas garsas, susikaupęs kol kalbėjome (kad neverstų savo paties balso)
+            repeat(4) { readChunk(recorder, chunk) }
+            segmenter.reset()
+            setPhase(Phase.LISTENING)
+        }
+        background.execute { api.setState("idle") }
+        setPhase(Phase.WAITING)
     }
 
     /**
      * Komanda be kompiuterio: mikrofonas trumpam atiduodamas Android kalbos atpažinimui,
      * tada atsako Claude per Anthropic API ir Android balsas.
      */
-    private fun handlePhoneCommand(recorder: AudioRecord, tones: ToneGenerator) {
-        tones.startTone(ToneGenerator.TONE_PROP_BEEP, 120)
+    private fun handlePhoneCommand(recorder: AudioRecord, tones: ToneGenerator, followUp: Boolean = false): Boolean {
+        if (!followUp) tones.startTone(ToneGenerator.TONE_PROP_BEEP, 120)
         JarvisStatus.update { it.copy(heard = "", reply = "") }
         setPhase(Phase.LISTENING)
         runCatching { recorder.stop() }
@@ -524,43 +649,60 @@ class JarvisService : Service() {
         } finally {
             if (running.get()) recorder.startRecording()
         }
-        when (result) {
+        return when (result) {
             is PhoneRecognizer.Result.Text -> {
                 val command = stripWakeWord(result.text)
                 Log.i(TAG, "Telefonas išgirdo: ${result.text}")
                 JarvisStatus.update { it.copy(heard = result.text) }
+                if (followUp && Conversation.isGoodbye(command)) return false
                 tones.startTone(ToneGenerator.TONE_PROP_ACK, 80)
                 if (command.isBlank()) {
                     JarvisStatus.update { it.copy(reply = "Nieko neišgirdau") }
+                    false
                 } else {
                     respondOnPhone(command)
                 }
             }
             PhoneRecognizer.Result.NothingHeard -> {
-                tones.startTone(ToneGenerator.TONE_PROP_NACK, 150)
-                JarvisStatus.update { it.copy(heard = "", reply = "Nieko neišgirdau") }
+                // Tęsinio nebuvo – tyliai grįžtame laukti pažadinimo
+                if (!followUp) {
+                    tones.startTone(ToneGenerator.TONE_PROP_NACK, 150)
+                    JarvisStatus.update { it.copy(heard = "", reply = "Nieko neišgirdau") }
+                }
+                false
             }
             is PhoneRecognizer.Result.Error -> {
-                tones.startTone(ToneGenerator.TONE_PROP_NACK, 300)
-                fail(result.message)
+                if (!followUp) {
+                    tones.startTone(ToneGenerator.TONE_PROP_NACK, 300)
+                    fail(result.message)
+                }
+                false
             }
         }
     }
 
-    private fun handleCommand(recorder: AudioRecord, chunk: ShortArray, noise: Double, tones: ToneGenerator) {
+    /**
+     * Įrašo komandą po pažadinimo ir ją įvykdo.
+     * @param followUp pokalbio tęsinys po atsakymo: be signalo, laukiama trumpiau, tyla – tiesiog pabaiga.
+     */
+    private fun handleCommand(
+        recorder: AudioRecord, chunk: ShortArray, noise: Double, tones: ToneGenerator, followUp: Boolean = false,
+    ) {
+        var more = false
         if (!laptopOnline) {
-            handlePhoneCommand(recorder, tones)
+            more = handlePhoneCommand(recorder, tones, followUp)
             repeat(4) { readChunk(recorder, chunk) }
             setPhase(Phase.WAITING)
+            if (more) listenForFollowUp()
             return
         }
         val api = JarvisApi(prefs.serverUrl, prefs.token)
-        tones.startTone(ToneGenerator.TONE_PROP_BEEP, 120)
+        if (!followUp) tones.startTone(ToneGenerator.TONE_PROP_BEEP, 120)
         JarvisStatus.update { it.copy(heard = "", reply = "") }
         setPhase(Phase.LISTENING)
         background.execute { api.setState("listening") }
 
-        val command = CommandRecorder(noise)
+        val command = CommandRecorder(noise, if (followUp) FOLLOW_UP_CHUNKS else CommandRecorder.NO_SPEECH_CHUNKS)
         var result: CommandRecorder.Result
         do {
             if (!readChunk(recorder, chunk)) return
@@ -568,8 +710,11 @@ class JarvisService : Service() {
         } while (result == CommandRecorder.Result.CONTINUE && running.get())
 
         if (result != CommandRecorder.Result.DONE) {
-            tones.startTone(ToneGenerator.TONE_PROP_NACK, 150)
-            JarvisStatus.update { it.copy(phase = Phase.WAITING, heard = "", reply = "Nieko neišgirdau") }
+            if (!followUp) {
+                tones.startTone(ToneGenerator.TONE_PROP_NACK, 150)
+                JarvisStatus.update { it.copy(heard = "", reply = "Nieko neišgirdau") }
+            }
+            setPhase(Phase.WAITING)
             background.execute { api.setState("idle") }
             return
         }
@@ -578,15 +723,20 @@ class JarvisService : Service() {
         try {
             // Kompiuteris tik atpažįsta tekstą; telefono komandas (skambučiai, SMS...) vykdo telefonas,
             // kitas – kompiuteris
-            val heard = api.hear(command.wav())
-            val text = if (heard.addressed) heard.command else heard.text.trim()
-            JarvisStatus.update { it.copy(heard = heard.text) }
-            if (text.isBlank()) {
-                tones.startTone(ToneGenerator.TONE_PROP_NACK, 150)
-                JarvisStatus.update { it.copy(reply = "Nieko neišgirdau") }
+            val heard = api.hear(command.wav(), followUp)
+            val text = if (heard.addressed) heard.command else if (followUp) "" else heard.text.trim()
+            if (!heard.owner) Log.i(TAG, "Ne savininko balsas, ignoruoju: ${heard.text}")
+            else JarvisStatus.update { it.copy(heard = heard.text) }
+            if (!heard.owner || (followUp && Conversation.isGoodbye(text))) {
+                background.execute { api.setState("idle") }
+            } else if (text.isBlank()) {
+                if (!followUp) {
+                    tones.startTone(ToneGenerator.TONE_PROP_NACK, 150)
+                    JarvisStatus.update { it.copy(reply = "Nieko neišgirdau") }
+                }
                 background.execute { api.setState("idle") }
             } else if (!handleOnPhone(text, api)) {
-                respond(api, api.command(text))
+                more = respond(api, api.command(text))
             }
         } catch (e: Exception) {
             Log.e(TAG, "command", e)
@@ -603,6 +753,7 @@ class JarvisService : Service() {
         // Išmetamas garsas, susikaupęs kol laukėme serverio ar kalbėjome
         repeat(4) { readChunk(recorder, chunk) }
         setPhase(Phase.WAITING)
+        if (more) listenForFollowUp()
     }
 
     private fun readChunk(recorder: AudioRecord, chunk: ShortArray): Boolean {
@@ -677,6 +828,10 @@ class JarvisService : Service() {
         private const val TIMER_NOTIFICATION_ID = 1000
         private const val HOME_SYNC_MS = 30 * 60_000L
         private const val NOTES_SYNC_MS = 2 * 60_000L
+        // Pokalbio tęsinio laukiama ~6 s (gabalas = 80 ms); gyvas vertimas baigiasi po 5 min. tylos
+        private const val FOLLOW_UP_CHUNKS = 75
+        private const val INTERPRET_IDLE_CHUNKS = 5 * 60 * 1000 / 80
+        private val VERTIMAS = Regex("(vertimo_rezim|vertejo_rezim|gyvas_vertim|busi_vertejas|buk_mano_vertejas)")
         const val ACTION_START = "lt.jarvis.android.START"
         const val ACTION_STOP = "lt.jarvis.android.STOP"
         const val ACTION_LISTEN_NOW = "lt.jarvis.android.LISTEN_NOW"

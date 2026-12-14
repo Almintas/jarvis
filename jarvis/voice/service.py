@@ -37,9 +37,10 @@ def read_wav(data: bytes) -> np.ndarray:
 class VoiceService:
     """Tingiai sukuria Whisper ir balsą; Whisper kvietimai eina po vieną (modelis vienas)."""
 
-    def __init__(self, stt=None, tts=None):
+    def __init__(self, stt=None, tts=None, speaker=None):
         self._stt = stt
         self._tts = tts
+        self._speaker = speaker
         self._lock = threading.Lock()
 
     def _settings(self):
@@ -47,19 +48,41 @@ class VoiceService:
 
         return load_voice_settings()
 
+    def _whisper(self):
+        if self._stt is None:
+            from .stt import WhisperSTT
+
+            vs = self._settings()
+            self._stt = WhisperSTT(vs.whisper_model, vs.whisper_device, vs.whisper_compute, beam_size=vs.whisper_beam)
+        return self._stt
+
     def transcribe(self, audio: np.ndarray) -> str:
         with self._lock:
-            if self._stt is None:
-                from .stt import WhisperSTT
+            return self._whisper().transcribe(audio)
 
-                vs = self._settings()
-                self._stt = WhisperSTT(vs.whisper_model, vs.whisper_device, vs.whisper_compute, beam_size=vs.whisper_beam)
-            return self._stt.transcribe(audio)
+    def transcribe_between(self, audio: np.ndarray, langs: tuple[str, ...]) -> tuple[str, str]:
+        """Gyvas vertimas: (tekstas, kalba), kalba – viena iš `langs`."""
+        with self._lock:
+            return self._whisper().transcribe_between(audio, langs)
 
-    def synthesize(self, text: str) -> bytes:
+    def is_owner(self, audio: np.ndarray) -> bool:
+        """Ar kalba savininkas (jei balsas įrašytas: python -m jarvis.voice --enroll)."""
+        if self._speaker is None:
+            from .speaker import SpeakerCheck
+
+            vs = self._settings()
+            self._speaker = SpeakerCheck(vs.voiceprint, vs.speaker_threshold, vs.speaker_check)
+        if not self._speaker.active:
+            return True
+        try:
+            return self._speaker.is_owner(audio)
+        except ImportError:  # sherpa-onnx neįdiegtas – patikra praleidžiama
+            return True
+
+    def synthesize(self, text: str, lang: str | None = None) -> bytes:
         if self._tts is None:
             from .tts import EdgeTTS
 
             vs = self._settings()
             self._tts = EdgeTTS(vs.tts_voice, vs.tts_rate, vs.tts_pitch, fx=vs.tts_fx)
-        return self._tts.synthesize(text)
+        return self._tts.synthesize(text, lang) if lang else self._tts.synthesize(text)
