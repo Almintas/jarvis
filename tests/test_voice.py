@@ -364,6 +364,18 @@ def test_speak_returns_mp3(vclient):
     assert r.content == b"mp3" and vclient.tts.said == ["Laba diena."]
 
 
+def test_speak_tells_phone_which_voice(tmp_path, apps, log):
+    from jarvis.voice.tts import EdgeTTS
+
+    tts = EdgeTTS(cache_dir=None, fetch=lambda t: b"mp3", fx=True, apply_fx=lambda d: d + b"+fx")
+    launcher = Recorder().launcher(apps)
+    brain = Brain(FakeClaude([resp("end_turn", text("Taip."))]), "m", launcher, log)
+    c = TestClient(create_app(make_settings(tmp_path), brain=brain, log=log, launcher=launcher,
+                              voice=VoiceService(FakeSTT(""), tts)))
+    r = c.post("/speak", json={"text": "Laba diena."}, headers=AUTH)
+    assert r.content == b"mp3+fx" and r.headers["x-jarvis-voice"] == tts.voice_id
+
+
 @pytest.mark.parametrize("path", ["/voice", "/speak"])
 def test_voice_endpoints_need_token(vclient, path):
     assert vclient.post(path, content=b"x").status_code == 401

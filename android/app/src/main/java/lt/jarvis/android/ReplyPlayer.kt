@@ -7,10 +7,10 @@ import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
-/** Groja serverio atsiųstą MP3 ir laukia, kol baigsis. */
+/** Groja serverio atsiųstą MP3 (ar telefono WAV) ir laukia, kol baigsis. */
 class ReplyPlayer(private val context: Context) {
-    fun playBlocking(mp3: ByteArray) {
-        val file = File(context.cacheDir, "reply.mp3").apply { writeBytes(mp3) }
+    fun playBlocking(audio: ByteArray, name: String = "reply.mp3") {
+        val file = File(context.cacheDir, name).apply { writeBytes(audio) }
         val done = CountDownLatch(1)
         val player = MediaPlayer().apply {
             setAudioAttributes(

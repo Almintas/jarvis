@@ -41,6 +41,16 @@ def jarvis_fx(samples: np.ndarray, rate: int) -> np.ndarray:
     return (y * 32767).astype(np.int16)
 
 
+def fx_available() -> bool:
+    """Ar įdiegti paketai, reikalingi efektui pritaikyti MP3 failui."""
+    try:
+        import lameenc  # noqa: F401
+        import miniaudio  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
 def mp3_with_fx(data: bytes) -> bytes:
     """MP3 -> MP3 su efektais. Jei trūksta paketų, grąžina originalą."""
     try:

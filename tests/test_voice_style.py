@@ -85,3 +85,19 @@ def test_english_voice_makes_claude_answer_in_english(monkeypatch):
 
 def test_presets_are_free_edge_voices():
     assert all(v.edge.endswith("Neural") for v in PRESETS.values())
+
+
+def test_voice_id_changes_with_voice_and_fx():
+    a = EdgeTTS(cache_dir=None, fx=True, apply_fx=lambda d: d)
+    b = EdgeTTS(cache_dir=None, fx=False, apply_fx=lambda d: d)
+    c = EdgeTTS("en-GB-RyanNeural", cache_dir=None, fx=True, apply_fx=lambda d: d)
+    assert len({a.voice_id, b.voice_id, c.voice_id}) == 3
+    assert "fx=True" in a.voice_id and a.voice_id.isascii()
+
+
+def test_fx_is_off_when_encoder_missing(monkeypatch):
+    import jarvis.voice.fx as fx
+
+    monkeypatch.setattr(fx, "fx_available", lambda: False)
+    tts = EdgeTTS(cache_dir=None, fx=True)
+    assert tts.fx is False and "fx=False" in tts.voice_id
