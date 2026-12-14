@@ -44,12 +44,18 @@ VK = {
     "f5": 0x74, "printscreen": 0x2C, "f11": 0x7A, "plus": 0xBB, "minus": 0xBD,
     "volume_mute": 0xAD, "volume_down": 0xAE, "volume_up": 0xAF,
     "media_next": 0xB0, "media_prev": 0xB1, "media_stop": 0xB2, "media_play_pause": 0xB3,
+    "delete": 0x2E, "insert": 0x2D, "capslock": 0x14, "apps": 0x5D,
+    "comma": 0xBC, "period": 0xBE, "semicolon": 0xBA, "slash": 0xBF, "backslash": 0xDC, "quote": 0xDE,
+    "bracketleft": 0xDB, "bracketright": 0xDD, "backquote": 0xC0,
 }
 for _c in "abcdefghijklmnopqrstuvwxyz0123456789":
     VK[_c] = ord(_c.upper())
+for _n in range(1, 13):
+    VK[f"f{_n}"] = 0x6F + _n
 
 # Šiems klavišams reikia „išplėstinio“ žymeklio, kitaip Windows juos supranta kaip skaičių klaviatūrą
-EXTENDED = {"pageup", "pagedown", "end", "home", "left", "up", "right", "down", "win"} | {
+EXTENDED = {"pageup", "pagedown", "end", "home", "left", "up", "right", "down", "win", "delete", "insert",
+            "apps"} | {
     k for k in VK if k.startswith(("volume_", "media_"))
 }
 
@@ -68,6 +74,7 @@ class UnsupportedDesktop:
         raise ToolError("Šis veiksmas veikia tik Windows kompiuteryje.")
 
     press = type_text = focus = close = minimize = maximize = _no
+    mouse_move = mouse_button = mouse_scroll = _no
 
     def windows(self) -> list[Window]:
         return []
@@ -121,7 +128,7 @@ class WinDesktop:
         class INPUT(ctypes.Structure):
             _fields_ = [("type", wintypes.DWORD), ("u", _U)]
 
-        self.KEYBDINPUT, self.INPUT = KEYBDINPUT, INPUT
+        self.KEYBDINPUT, self.MOUSEINPUT, self.INPUT = KEYBDINPUT, MOUSEINPUT, INPUT
         self.user32.SendInput.argtypes = (wintypes.UINT, ctypes.POINTER(INPUT), ctypes.c_int)
         self.user32.GetWindowTextLengthW.argtypes = (wintypes.HWND,)
         self.user32.GetWindowTextW.argtypes = (wintypes.HWND, wintypes.LPWSTR, ctypes.c_int)
@@ -165,6 +172,38 @@ class WinDesktop:
                 inp.u.ki = self.KEYBDINPUT(wVk=0, wScan=ord(ch), dwFlags=flags, time=0, dwExtraInfo=0)
                 events.append(inp)
         self._send(events)
+
+    # ---------- pelė ----------
+
+    MOUSEEVENTF_MOVE, MOUSEEVENTF_ABSOLUTE = 0x0001, 0x8000
+    MOUSEEVENTF_WHEEL, MOUSEEVENTF_HWHEEL = 0x0800, 0x1000
+    _BUTTONS = {"left": (0x0002, 0x0004), "right": (0x0008, 0x0010), "middle": (0x0020, 0x0040)}
+
+    def _mouse(self, flags: int, dx: int = 0, dy: int = 0, data: int = 0) -> object:
+        inp = self.INPUT(type=0)
+        inp.u.mi = self.MOUSEINPUT(dx=dx, dy=dy, mouseData=data & 0xFFFFFFFF, dwFlags=flags, time=0, dwExtraInfo=0)
+        return inp
+
+    def mouse_move(self, fx: float, fy: float) -> None:
+        """Perkelia pelę į pagrindinio ekrano tašką (fx, fy – dalis nuo 0 iki 1 pločio ir aukščio).
+
+        Absoliučios koordinatės 0–65535 nepriklauso nuo Windows mastelio (DPI), todėl taškas atitinka
+        ekrano nuotrauką, kad ir koks būtų mastelis."""
+        x = round(min(max(fx, 0.0), 1.0) * 65535)
+        y = round(min(max(fy, 0.0), 1.0) * 65535)
+        self._send([self._mouse(self.MOUSEEVENTF_MOVE | self.MOUSEEVENTF_ABSOLUTE, x, y)])
+
+    def mouse_button(self, button: str = "left", down: bool = True) -> None:
+        try:
+            flag = self._BUTTONS[button][0 if down else 1]
+        except KeyError:
+            raise ToolError(f"Nežinomas pelės mygtukas: {button}") from None
+        self._send([self._mouse(flag)])
+
+    def mouse_scroll(self, clicks: int, horizontal: bool = False) -> None:
+        """clicks > 0 – aukštyn (arba į dešinę), < 0 – žemyn (arba į kairę)."""
+        flag = self.MOUSEEVENTF_HWHEEL if horizontal else self.MOUSEEVENTF_WHEEL
+        self._send([self._mouse(flag, data=clicks * 120)])
 
     # ---------- langai ----------
 

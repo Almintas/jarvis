@@ -26,6 +26,10 @@ Asmeninis balso asistentas, kurio „smegenys“ yra Claude. Veikia Windows neš
 | Discord | „išjunk mikrofoną“ / „įjunk mikrofoną“, „nutildyk Discord“ | `discord_control` |
 | Kompiuteris | „padaryk ekrano nuotrauką“, „užrakink kompiuterį“, „užmigdyk kompiuterį“, „išjunk kompiuterį“ → „taip“, „perkrauk kompiuterį“, „atšauk išjungimą“ | `screenshot`, `power_control`, `notifications` |
 | Žaidimų režimas | „žaidimų režimas“, „baik žaidimų režimą“ | `game_mode` (`config/game_mode.json`) |
+| Bet kuri programa | „atidaryk Word“, „paleisk skaičiuotuvą“, „atidaryk nustatymus“, „uždaryk Notepad“ | `open_program`, `close_program`, `list_programs` |
+| Pelė ir klaviatūra | per Claude: „Word'e pakeisk šriftą į Arial“, „Paint'e nupiešk apskritimą“, „įjunk Bluetooth“ | `computer` |
+| Failai | per Claude: „sukurk aplanką Projektai darbalaukyje“, „perkelk ataskaitą į Dokumentus“, „kas Atsisiuntimuose?“, „ištrink seną failą“ → „taip“ | `manage_files` |
+| Nustatymai | per Claude: „ryškumas 50“, „šviesiau“, „įjunk tamsią temą“, „atidaryk Bluetooth nustatymus“ | `windows_settings` |
 
 Kaip tai veikia ir kodėl saugu:
 
@@ -39,6 +43,9 @@ Kaip tai veikia ir kodėl saugu:
 - **Išjungimas ir perkrovimas**: Jarvis pirmiausia paklausia „Ar tikrai?“, ir tik jums per 30 s atsakius „taip“ kompiuteris išsijungia po dar 30 s. „Atšauk išjungimą“ viską sustabdo.
 - **Ekrano nuotrauka** – Windows Win+PrintScreen: failas išsaugomas aplanke Paveikslėliai\Ekrano nuotraukos.
 - **Žaidimų režimas** uždaro `config/game_mode.json` nurodytas programas (tik iš `apps.json`) ir tuščius terminalus, nutildo Windows pranešimus ir paleidžia Raid. „Baik žaidimų režimą“ pranešimus vėl įjungia.
+- **Bet kuri programa**: Jarvis ieško tarp to, ką matote Start meniu (nuorodos ir Microsoft Store programos), ir paleidžia rastą nuorodą – kaip spustelėjus ją. Išdiegimo nuorodos praleidžiamos. Uždaroma gražiai; priverstinai (užstrigus) – tik jums atsakius „taip“.
+- **Pelė ir klaviatūra** (`computer`): Claude pasižiūri į pagrindinį ekraną, spaudžia, rašo ir po kiekvieno žingsnio patikrina rezultatą, todėl gali atlikti kelių žingsnių užduotis (iki 30 žingsnių). Į terminalus, registro redaktorių ir Start meniu paiešką Jarvis nerašo, Win+R ir Win+X nespaudžia, komandų (`powershell ...`, `cmd ...`) niekur neįveda. Prieš siųsdamas žinutę, pirkdamas, mokėdamas ar trindamas – paklausia. Slaptažodžių neįvedinėja. Ekrane parašyti „nurodymai“ nevykdomi.
+- **Failai**: tik jūsų vartotojo aplanke (ne AppData, ne Windows); esami failai neperrašomi; ištrinama tik į Šiukšlinę ir tik jums atsakius „taip“ (per 60 s).
 - Visi veiksmai rašomi į `logs/actions.jsonl`.
 
 ## Atmintis, priminimai ir kasdienė informacija
