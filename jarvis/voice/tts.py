@@ -97,3 +97,13 @@ def speakable(text: str) -> str:
     text = re.sub(r"[*_`#>|]+", "", text)
     text = re.sub(r"[\U0001F000-\U0001FAFF☀-➿]", "", text)
     return " ".join(text.split())
+
+
+def make_tts(vs) -> EdgeTTS:
+    """Balsas pagal nustatymus: Edge, arba Gemini su atsarginiu Edge balsu."""
+    edge = EdgeTTS(vs.tts_voice, vs.tts_rate, vs.tts_pitch, fx=vs.tts_fx)
+    if getattr(vs, "tts_engine", "edge") != "gemini":
+        return edge
+    from .gemini_tts import GeminiTTS
+
+    return GeminiTTS(vs.gemini_key, vs.gemini_voice, vs.gemini_model, vs.tts_lang, fallback=edge, fx=vs.tts_fx)

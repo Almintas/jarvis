@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from jarvis.config import ConfigError
-from jarvis.voice.fx import jarvis_fx
+from jarvis.voice.fx import TAIL_S, jarvis_fx
 from jarvis.voice.settings import load_voice_settings
 from jarvis.voice.tts import EdgeTTS
 from jarvis.voices import PRESETS, reply_language
@@ -18,7 +18,7 @@ def tone(rate=24000, seconds=0.5, amp=8000):
 def test_fx_adds_echo_tail_and_never_clips():
     x = tone(amp=32000)
     y = jarvis_fx(x, 24000)
-    assert y.dtype == np.int16 and len(y) == len(x) + int(24000 * 0.15)
+    assert y.dtype == np.int16 and len(y) == len(x) + int(24000 * TAIL_S)
     assert np.abs(y[len(x):]).max() > 0  # girdisi aido uodega
     assert np.abs(y.astype(np.int32)).max() <= 32767 * 0.9
 
@@ -83,8 +83,9 @@ def test_english_voice_makes_claude_answer_in_english(monkeypatch):
     assert "britų anglų kalba" not in system_prompt()
 
 
-def test_presets_are_free_edge_voices():
+def test_presets_have_free_edge_fallback():
     assert all(v.edge.endswith("Neural") for v in PRESETS.values())
+    assert {v.key for v in PRESETS.values() if v.engine == "gemini"} == {"jarvis", "jarvis-en"}
 
 
 def test_voice_id_changes_with_voice_and_fx():

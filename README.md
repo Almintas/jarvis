@@ -492,13 +492,24 @@ Pirmą kartą atsisiunčiamas Whisper modelis (~1,6 GB) ir pažadinimo modelis (
 - **Nutraukia nebaigus sakinio** – padidinkite `JARVIS_SILENCE_MS` (pvz. `1300`).
 - **Nėra interneto** – atpažinimas veikia, bet balso nebus: atsakymas tik parodomas HUD ekrane.
 
-Apie balsą: tikro filmo Jarvio balso nusipirkti negalima, o klonuoti jo nedarome. Vietoj to – nemokami Microsoft Edge balsai su „Jarvio“ stiliaus efektais (`JARVIS_VOICE_FX=jarvis`: lengvas metalinis atspalvis ir trumpas aidas, `jarvis/voice/fx.py`). Efektai taikomi ir telefonui (`/speak`).
+Apie balsą: tikro filmo aktoriaus balso nekopijuojame (tai būtų svetimo žmogaus balso klonas). Vietoj to – savas balsas su ta pačia nuotaika: ramus, rafinuotas britų liokajus, ir „Jarvio“ stiliaus efektas (`JARVIS_VOICE_FX=jarvis`, `jarvis/voice/fx.py`): švarus, aiškus balsas, lengvas skaitmeninis dvigubinimas ir trumpas erdvus aidas. Efektas taikomas ir telefonui (`/speak`).
 
 | `JARVIS_VOICE` | Balsas | Claude atsako |
 |---|---|---|
-| `leonas` (numatyta) | lietuviškas vyriškas, sulėtintas ir pažemintas | lietuviškai |
-| `ryan` | britų anglų vyriškas | angliškai |
-| `thomas` | britų anglų vyriškas, žemesnis | angliškai |
+| `jarvis` | **Google Gemini**: ramus britų liokajaus stilius, natūrali intonacija, lietuviškai. Reikia nemokamo `GEMINI_API_KEY` | lietuviškai |
+| `jarvis-en` | tas pats Gemini balsas, britų anglų kalba | angliškai |
+| `leonas` (numatyta) | Microsoft Edge, lietuviškas vyriškas, sulėtintas ir pažemintas | lietuviškai |
+| `ryan` | Microsoft Edge, britų anglų vyriškas | angliškai |
+| `thomas` | Microsoft Edge, britų anglų vyriškas, žemesnis | angliškai |
+
+**Kaip gauti panašiausią į filmą balsą:**
+
+1. Nemokamas raktas: [aistudio.google.com/apikey](https://aistudio.google.com/apikey) → `.env` `GEMINI_API_KEY=AIza...` (tą patį raktą galite įvesti ir telefone).
+2. `python -m jarvis.voice --samples` – Jarvis ta pačia fraze prakalba visais balsais (Edge ir 5 paruoštais Gemini balsais), failai išsaugomi `cache/voice-samples/`.
+3. Dar geriau – savas originalus balsas: `python -m jarvis.voice --design-voice`. Gemini pagal aprašymą sukuria 3 britų liokajus (baritonas ~45 m., tenoras ~35 m., vyresnis ~60 m.), kiekvienas prakalba angliškai ir lietuviškai, jūs pasirenkate numerį. Balsas išsaugomas `data/gemini_voice.txt`.
+4. `.env`: `JARVIS_VOICE=jarvis` (arba `jarvis-en`), perkraukite Jarvis.
+
+Gemini balsas nemokamas su AI Studio raktu (nemokamame plane yra dienos limitas). Jei Gemini neatsako (nėra interneto, baigėsi limitas), Jarvis kalba atsarginiu Edge balsu (Leonas / Ryan). Telefone: ⚙ → Gemini raktas ir **Jarvio balsas** (pvz. `Charon` arba savo `voice_...`) – tada ir be kompiuterio kalba Gemini balsu.
 
 Pakeitus `.env`, perkraukite serverį ir balso klientą. Išbandyti: `python -m jarvis.voice --say "Labas vakaras."`. Su angliškais balsais greitieji atsakymai („Paleidžiu Raid.“) kol kas lieka lietuviški. Pažadinimo modelio licencija CC BY-NC-SA 4.0 (asmeniniam naudojimui tinka).
 

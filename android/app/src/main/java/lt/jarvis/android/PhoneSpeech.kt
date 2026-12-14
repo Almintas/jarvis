@@ -14,7 +14,8 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 /**
- * Telefono balsas (Android TextToSpeech), kai kompiuterio Leono balsas nepasiekiamas.
+ * Telefono balsas, kai kompiuterio balsas nepasiekiamas. Jei įvestas Gemini raktas – Gemini Jarvio balsas
+ * (ramus britų liokajaus stilius, GeminiVoice), kitaip Android TextToSpeech.
  * Lietuviškai kalba Google balsų variklis (Speech Services by Google), jei jame įdiegtas lietuvių balsas.
  * Lietuviški atsakymai įrašomi į failą ir pagrojami su tuo pačiu „Jarvio“ efektu kaip kompiuteryje;
  * jei nepavyksta, kalbama tiesiog.
@@ -31,6 +32,12 @@ class PhoneSpeech(context: Context) {
 
     /** Pasako tekstą ir laukia, kol baigs. Grąžina false, jei balsas neveikia. */
     fun speakBlocking(text: String, locale: Locale = Locale("lt", "LT")): Boolean {
+        if (locale.language == "lt" || locale.language == "en") {
+            val prefs = Prefs(app)
+            if (prefs.hasGeminiKey && runCatching { speakWithGemini(prefs, text) }
+                    .onFailure { Log.w(TAG, "gemini", it) }.getOrDefault(false)
+            ) return true
+        }
         if (!ready.await(5, TimeUnit.SECONDS) || !ok) return false
         val lang = tts.setLanguage(locale)
         if (lang == TextToSpeech.LANG_MISSING_DATA || lang == TextToSpeech.LANG_NOT_SUPPORTED) {
@@ -51,6 +58,13 @@ class PhoneSpeech(context: Context) {
         val done = listen(id)
         if (tts.speak(text, TextToSpeech.QUEUE_FLUSH, Bundle(), id) != TextToSpeech.SUCCESS) return false
         done.await(2, TimeUnit.MINUTES)
+        return true
+    }
+
+    private fun speakWithGemini(prefs: Prefs, text: String): Boolean {
+        val pcm = GeminiVoice.synthesize(prefs.geminiKey, text, prefs.geminiVoice) ?: return false
+        if (pcm.samples.isEmpty()) return false
+        ReplyPlayer(app).playBlocking(VoiceFx.writeWav(VoiceFx.apply(pcm)), "phone-gemini.wav")
         return true
     }
 

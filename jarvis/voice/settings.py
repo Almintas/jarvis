@@ -33,6 +33,11 @@ class VoiceSettings:
     speaker_check: bool = True
     speaker_threshold: float = 0.45
     voiceprint: Path | None = None
+    tts_engine: str = "edge"  # edge | gemini
+    tts_lang: str = "lt"
+    gemini_key: str = ""
+    gemini_voice: str = ""
+    gemini_model: str = "gemini-3.8-flash-tts"
 
 
 def _float(name: str, default: str) -> float:
@@ -80,6 +85,13 @@ def load_voice_settings(env_file=None) -> VoiceSettings:
     if fx not in ("jarvis", "none"):
         raise ConfigError("JARVIS_VOICE_FX turi būti jarvis (efektai) arba none (be efektų).")
 
+    engine = preset.engine if preset else "edge"
+    gemini_key = (os.environ.get("GEMINI_API_KEY", "") or os.environ.get("JARVIS_GEMINI_KEY", "")).strip()
+    if engine == "gemini" and not gemini_key:
+        raise ConfigError(f"JARVIS_VOICE={preset.key} reikia nemokamo Gemini rakto: aistudio.google.com/apikey → "
+                          ".env GEMINI_API_KEY=...")
+    from .gemini_tts import saved_voice
+
     return VoiceSettings(
         whisper_model=os.environ.get("JARVIS_WHISPER_MODEL", "large-v3-turbo").strip(),
         whisper_device=os.environ.get("JARVIS_WHISPER_DEVICE", "auto").strip(),
@@ -100,4 +112,10 @@ def load_voice_settings(env_file=None) -> VoiceSettings:
         speaker_check=os.environ.get("JARVIS_SPEAKER_CHECK", "1").strip().lower() not in ("0", "false", "no", "ne", "off"),
         speaker_threshold=speaker_threshold,
         voiceprint=data_dir / "voiceprint.npy",
+        tts_engine=engine,
+        tts_lang=preset.lang if preset else "lt",
+        gemini_key=gemini_key,
+        # savas (--design-voice) balsas, arba vienas iš paruoštų Gemini balsų (pvz. Charon, Algieba)
+        gemini_voice=os.environ.get("JARVIS_GEMINI_VOICE", "").strip() or saved_voice(data_dir) or "Charon",
+        gemini_model=os.environ.get("JARVIS_GEMINI_TTS_MODEL", "gemini-3.8-flash-tts").strip(),
     )
