@@ -27,6 +27,9 @@ data class Heard(val text: String, val addressed: Boolean, val command: String, 
 /** Gyvo vertimo frazė: ką išgirdo, vertimas ir jo kalba. @param stop pasakyta „baik vertimą“. */
 data class Interpreted(val heard: String, val text: String, val lang: String, val stop: Boolean)
 
+/** Įgarsintas atsakymas. @param voice kompiuterio balso parašas (pasikeitus – telefonas išmeta senus įrašus). */
+class Speech(val mp3: ByteArray, val voice: String?)
+
 /** @param unreachable serveris visai nepasiekiamas (išjungtas kompiuteris ar Tailscale), o ne grąžino klaidą. */
 class JarvisApiException(message: String, val unreachable: Boolean = false) : IOException(message)
 
@@ -111,10 +114,14 @@ class JarvisApi(private val baseUrl: String, private val token: String) {
     }
 
     /** Atsakymas Leono balsu (MP3); `lang` – vertimas tariamas tos kalbos balsu. */
-    fun speak(text: String, lang: String? = null): ByteArray {
+    fun speak(text: String, lang: String? = null): Speech {
         val body = JSONObject().put("text", text.take(2000))
         if (lang != null && lang != "lt") body.put("lang", lang)
-        return request("POST", "/speak", body.toString().toByteArray(), "application/json")
+        var voice: String? = null
+        val mp3 = request("POST", "/speak", body.toString().toByteArray(), "application/json") {
+            voice = it.getHeaderField("X-Jarvis-Voice")
+        }
+        return Speech(mp3, voice)
     }
 
     /** HUD būsena kompiuterio ekrane (idle, listening, ...). Klaidos ignoruojamos. */
@@ -132,6 +139,7 @@ class JarvisApi(private val baseUrl: String, private val token: String) {
         body: ByteArray? = null,
         contentType: String? = null,
         readTimeoutMs: Int = 120_000,
+        onOk: ((HttpURLConnection) -> Unit)? = null,
     ): ByteArray {
         val conn = URL(baseUrl + path).openConnection() as HttpURLConnection
         try {
@@ -148,7 +156,10 @@ class JarvisApi(private val baseUrl: String, private val token: String) {
                 conn.outputStream.use { it.write(body) }
             }
             val code = conn.responseCode
-            if (code in 200..299) return conn.inputStream.use { it.readBytes() }
+            if (code in 200..299) {
+                onOk?.invoke(conn)
+                return conn.inputStream.use { it.readBytes() }
+            }
             val detail = conn.errorStream?.use { String(it.readBytes()) }?.let {
                 runCatching { JSONObject(it).optString("detail") }.getOrNull() ?: it
             }.orEmpty()

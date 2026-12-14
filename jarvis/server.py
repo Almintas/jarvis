@@ -432,7 +432,10 @@ def create_app(
         except Exception as exc:  # Edge balsui reikia interneto
             log.write("tts_error", error=type(exc).__name__, message=str(exc))
             raise HTTPException(status.HTTP_502_BAD_GATEWAY, "Nepavyko įgarsinti (ar yra internetas?)") from exc
-        return Response(mp3, media_type="audio/mpeg")
+        voice_id = await run_in_threadpool(voice.voice_id)
+        # ASCII antraštė: telefonas, pamatęs kitą balsą, išmeta senus išsaugotus atsakymus
+        headers = {"X-Jarvis-Voice": voice_id.encode("ascii", "replace").decode()} if voice_id else None
+        return Response(mp3, media_type="audio/mpeg", headers=headers)
 
     def translate_or_502(text: str, to: str, source: str = "auto") -> tuple[str, str]:
         try:

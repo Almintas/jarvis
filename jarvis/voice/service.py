@@ -79,10 +79,18 @@ class VoiceService:
         except ImportError:  # sherpa-onnx neįdiegtas – patikra praleidžiama
             return True
 
-    def synthesize(self, text: str, lang: str | None = None) -> bytes:
+    def _voice(self):
         if self._tts is None:
             from .tts import EdgeTTS
 
             vs = self._settings()
             self._tts = EdgeTTS(vs.tts_voice, vs.tts_rate, vs.tts_pitch, fx=vs.tts_fx)
-        return self._tts.synthesize(text, lang) if lang else self._tts.synthesize(text)
+        return self._tts
+
+    def synthesize(self, text: str, lang: str | None = None) -> bytes:
+        tts = self._voice()
+        return tts.synthesize(text, lang) if lang else tts.synthesize(text)
+
+    def voice_id(self) -> str:
+        """Kuo kalba Jarvis (balsas, tempas, efektas) – telefonas pagal tai atnaujina savo talpyklą."""
+        return str(getattr(self._voice(), "voice_id", ""))

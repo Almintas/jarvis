@@ -25,12 +25,21 @@ class EdgeTTS:
         self.voice = voice
         self.rate = rate
         self.pitch = pitch
-        self.fx = fx
         if apply_fx is None:
+            from .fx import fx_available
             from .fx import mp3_with_fx as apply_fx
+
+            # be lameenc efekto nėra: talpykla ir telefonas turi žinoti, kad balsas švarus
+            fx = fx and fx_available()
+        self.fx = fx
         self._apply_fx = apply_fx
         self.cache_dir = cache_dir
         self._fetch = fetch or self._edge
+
+    @property
+    def voice_id(self) -> str:
+        """Balso „parašas“: pasikeitus balsui ar efektui, klientai išmeta senus įrašus."""
+        return f"{self.voice}|{self.rate}|{self.pitch}|fx={self.fx}"
 
     def _edge(self, text: str, voice: str | None = None) -> bytes:
         import edge_tts
