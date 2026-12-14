@@ -18,6 +18,7 @@ from .brain import Brain
 from .brain_pro import ProBrain, ProBrainError
 from .config import Settings, load_settings
 from .daily import Daily
+from .faces import FaceId, Greeter
 from .files import FileFinder, default_roots
 from .google import Calendar, Gmail, Google
 from .guard import Guard, _camera_photos
@@ -26,6 +27,7 @@ from .jobs import JobWatcher
 from .notes import Notes
 from .push import Ntfy, parse_kinds
 from .pc_health import PcHealth, SystemProbe
+from .personality import Personality
 from .quick import QuickCommands
 from .router import CommandRouter
 from .tools import build_toolbox
@@ -170,6 +172,9 @@ def create_app(
     translator: Translator | None = None,
     health: PcHealth | None = None,
     guard: Guard | None = None,
+    personality: Personality | None = None,
+    faces: FaceId | None = None,
+    greeter: Greeter | None = None,
 ) -> FastAPI:
     hub = hub or StateHub()
     dup_guard = DuplicateGuard()
@@ -217,6 +222,14 @@ def create_app(
     if router.quick is not None:
         router.quick.matchers[:0] = [notes, files, jobs]
     # Pranešimai į telefoną: programėlė skaito /announcements; papildomai – ntfy.sh, jei nustatyta
+    # Charakteris (humoras pagal nuotaiką) ir veido atpažinimas („išmok mano veidą“ -> pasisveikina prisėdus)
+    personality = personality or Personality(settings.humor, settings.owner_name)
+    router.personality = personality
+    faces = faces or FaceId(data_dir, log=log, camera_index=settings.camera_index)
+    toolbox.extra.setdefault("face_id", faces.tool())
+    router.early.append(faces)
+    greeter = greeter or Greeter(faces, personality, daily.announcer, guard, log,
+                                 away_s=settings.greet_away_min * 60, enabled=settings.face_greet)
     if settings.ntfy_topic:
         daily.announcer.listeners.append(Ntfy(settings.ntfy_topic, settings.ntfy_server, parse_kinds(settings.ntfy_kinds)))
     vacuum_watch = VacuumWatcher(vacuum, daily.announcer)
@@ -229,7 +242,7 @@ def create_app(
         else:
             brain = ProBrain(launcher, log, settings.model, toolbox)
     try:
-        brain.context = lambda: daily.context() + "\n\n" + notes.context()
+        brain.context = lambda: personality.context() + "\n\n" + daily.context() + "\n\n" + notes.context()
     except AttributeError:
         pass
     daily.scheduler.start()
@@ -239,6 +252,7 @@ def create_app(
         daily.google.start()
     health.start()
     guard.start()
+    greeter.start()
 
     # Jokių /docs ar /openapi.json: serveris neatskleidžia savo struktūros be slaptažodžio
     app = FastAPI(title="Jarvis", docs_url=None, redoc_url=None, openapi_url=None)
@@ -264,6 +278,7 @@ def create_app(
 
     def run_command(text: str, b) -> CommandOut:
         log.write("command", text=text)
+        personality.observe(text)
         reply = router.handle(text)
         if reply is not None:
             log.write("reply", text=text, reply=reply.text, via="router")
@@ -443,10 +458,10 @@ def create_app(
         return hub.current
 
     @app.get("/announcements")
-    def announcements(after: int = 0) -> dict:
+    def announcements(request: Request, after: int = 0) -> dict:
         """Priminimai ir rytinė santrauka, kuriuos balso klientas (laptopas ar telefonas) turi ištarti.
-        Klientas kas kelias sekundes klausia su paskutiniu gautu id."""
-        return daily.announcer.since(after)
+        Klientas kas kelias sekundes klausia su paskutiniu gautu id. Pasisveikinimai skirti tik kompiuteriui."""
+        return daily.announcer.since(after, source_of(request))
 
     @app.post("/notify")
     def notify(body: NotifyIn) -> dict:
@@ -513,6 +528,9 @@ def create_app(
     app.state.jobs = jobs
     app.state.health = health
     app.state.guard = guard
+    app.state.personality = personality
+    app.state.faces = faces
+    app.state.greeter = greeter
     return app
 
 

@@ -71,7 +71,9 @@ def log(tmp_path):
 
 
 def make_settings(tmp_path) -> Settings:
-    return Settings(TOKEN, "api", "claude-opus-5-5", "127.0.0.1", 8765, ROOT / "config" / "apps.json", tmp_path / "a.jsonl")
+    # humor=0: greitų komandų atsakymai be atsitiktinių juokelių, kad testai būtų pastovūs
+    return Settings(TOKEN, "api", "claude-opus-5-5", "127.0.0.1", 8765, ROOT / "config" / "apps.json", tmp_path / "a.jsonl",
+                    humor=0)
 
 
 # ---------- leidžiamų programų sąrašas ----------

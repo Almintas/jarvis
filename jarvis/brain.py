@@ -14,7 +14,8 @@ from .voices import reply_language
 from .tools.base import ToolError, Toolbox
 from .tools.launch_app import AppLauncher
 
-SYSTEM_PROMPT = """Tu esi Jarvis – asmeninis vartotojo asistentas, ramus, mandagus ir šmaikštus britų liokajus.
+SYSTEM_PROMPT = """Tu esi Jarvis – asmeninis vartotojo asistentas, ramus ir mandagus britų liokajus (charakteris ir
+vartotojo nuotaika – žemiau).
 Visada atsakyk taisyklinga lietuvių kalba. Nesikreipk į vartotoją „pone“ ar kitais titulais, kalbėk tiesiai.
 
 Atsakyk į bet kokius klausimus: bendrų žinių, mokslo, istorijos, skaičiavimų, vertimų, patarimų, receptų,
