@@ -191,3 +191,13 @@ def test_server_routes_vacuum_phrases(tmp_path, text, reply):
     c = TestClient(create_app(make_settings(tmp_path), vacuum=v))
     r = c.post("/command", json={"text": text}, headers={"Authorization": f"Bearer {TOKEN}"})
     assert r.json()["reply"] == reply
+
+
+def test_status_lt_xiaomi_c108_names():
+    """xiaomi.vacuum.c108 būsenos (Idle, Sweeping, Paused, Error, Charging, Go Charging, Charge Done)."""
+    from jarvis.vacuum import status_lt
+
+    assert status_lt("Charge Done") == "stovi bazėje, pilnai įkrautas"
+    assert status_lt("Go Charging") == "grįžta į bazę"
+    assert status_lt("Charging") == "kraunasi bazėje"
+    assert status_lt("Sweeping") == "valo"
