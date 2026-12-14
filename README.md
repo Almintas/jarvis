@@ -239,7 +239,8 @@ Nuotraukos saugomos tik šiame kompiuteryje (`data/security/`, paskutinės 60), 
 jarvis/
   server.py            FastAPI serveris (slaptažodis kiekvienai užklausai)
   hud.py               Ekrano būsenos ir jų siuntimas (/events)
-  static/hud.html      Animuotas Jarvis apskritimas
+  dashboard.py         Skydelių duomenys HUD ekranui (/hud/data)
+  static/hud.html      Animuotas Jarvis apskritimas ir skydeliai
   brain.py             Claude API su tool use
   tools/launch_app.py  Įrankis launch_app ir leidžiamų programų sąrašas
   action_log.py        Veiksmų žurnalas (logs/actions.jsonl)
@@ -312,6 +313,15 @@ start msedge --app=http://127.0.0.1:8765/hud
 ```
 
 Lange spauskite **F11**, kad būtų per visą ekraną. Klavišai **1–4** parodo būsenas (patogu išbandyti). Be serverio išvaizdą galima pažiūrėti su `/hud#demo`.
+
+### Skydeliai aplink apskritimą
+
+Plačiame ekrane (nuo ~1000 px pločio) abiejose apskritimo pusėse rodomi skydeliai:
+
+- **Kairėje:** laikrodis ir data, orai (dabar ir 3 dienos, Open-Meteo), kalendorius (šiandien–poryt), priminimai ir laikmačiai.
+- **Dešinėje:** kompiuterio būklė (CPU, RAM, temperatūros, diskai, baterija, Defender, atnaujinimai), įrenginiai (siurblys, televizorius, apsauga) su mygtukais *Valyti / Į bazę* ir *Įjungti / Išjungti*, užrašai ir sąrašai.
+
+Duomenys atsinaujina kas 20 sekundžių ir iškart po kiekvieno Jarvio atsakymo (pvz. pasakius „primink po 10 minučių…“). Spalva keičiasi kartu su apskritimo būsena. Klavišas **H** (arba užrašas *SKYDELIAI* viršuje) paslepia ar parodo skydelius; `/hud#nopanels` jų visai nerodo. Telefono programėlėje skydelių nėra. Kas neprijungta (kalendorius, siurblys, televizorius), skydelyje parašyta, ką nustatyti `.env` faile. Viskas nemokama: duomenys imami iš paties Jarvio serverio (`GET /hud/data`).
 
 Būseną gali keisti ir kitos programos (pvz. būsimas balso klientas): `POST /state` su `{"state": "listening"}`. Galimos būsenos: `idle`, `listening`, `thinking`, `speaking`, `error`. HUD jas gauna per `GET /events` (Server-Sent Events).
 
@@ -506,6 +516,7 @@ Visos užklausos privalo turėti antraštę `Authorization: Bearer <JARVIS_TOKEN
 | `GET` | `/log?n=50` | Paskutiniai žurnalo įrašai |
 | `GET` | `/hud` | Ekrano puslapis (vienintelis be slaptažodžio, slaptažodį klausia pats) |
 | `GET` | `/events` | Būsenų srautas HUD langui |
+| `GET` | `/hud/data` | Skydelių duomenys: orai, kalendorius, priminimai, užrašai, kompiuteris, įrenginiai |
 | `GET`/`POST` | `/state` | Dabartinė būsena / pakeisti būseną (`duration_ms` – kiek truks įgarsinimas) |
 
 ## Saugumas

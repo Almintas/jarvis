@@ -19,6 +19,7 @@ from .brain import Brain
 from .brain_pro import ProBrain, ProBrainError
 from .config import Settings, load_settings
 from .daily import Daily
+from .dashboard import Dashboard
 from .files import FileFinder, default_roots
 from .google import Calendar, Gmail, Google
 from .guard import Guard, _camera_photos
@@ -237,6 +238,8 @@ def create_app(
     if settings.ntfy_topic:
         daily.announcer.listeners.append(Ntfy(settings.ntfy_topic, settings.ntfy_server, parse_kinds(settings.ntfy_kinds)))
     vacuum_watch = VacuumWatcher(vacuum, daily.announcer)
+    # Ekrano skydelis (HUD): orai, kalendorius, priminimai, užrašai, kompiuteris ir įrenginiai vienoje vietoje
+    dashboard = Dashboard(daily, notes, health, vacuum, tv, guard)
     # Vertėjas: „kaip angliškai ...“, „vertimo režimas“ (nemokamai, be rakto)
     translator = translator or Translator()
     router.translator = TranslateCommands(translator, log)
@@ -299,6 +302,7 @@ def create_app(
 
     def run_command(text: str, b) -> CommandOut:
         log.write("command", text=text)
+        dashboard.expire("devices", "calendar")
         reply = router.handle(text)
         if reply is not None:
             log.write("reply", text=text, reply=reply.text, via="router")
@@ -459,6 +463,11 @@ def create_app(
     def hud_page() -> FileResponse:
         return FileResponse(HUD_FILE, media_type="text/html", headers={"Cache-Control": "no-cache"})
 
+    @app.get("/hud/data")
+    def hud_data() -> dict:
+        """Skydelio duomenys: orai, kalendorius, priminimai, užrašai, kompiuterio būklė ir įrenginiai."""
+        return dashboard.snapshot()
+
     @app.get("/events")
     async def events() -> StreamingResponse:
         queue = hub.subscribe()
@@ -589,6 +598,7 @@ def create_app(
     app.state.health = health
     app.state.guard = guard
     app.state.automations = automations
+    app.state.dashboard = dashboard
     return app
 
 
