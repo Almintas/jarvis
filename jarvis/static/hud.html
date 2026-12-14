@@ -607,7 +607,7 @@ function renderPc(p) {
   }
   html += "</div><div class=\"flags\">";
   if (p.battery) html += `<span class="flag num ${p.battery.percent <= 15 && !p.battery.plugged ? "bad" : ""}">${p.battery.plugged ? "⚡" : "🔋"} ${p.battery.percent}%</span>`;
-  if (p.defender === true) html += '<span class="flag">Defender ✓</span>';
+  if (p.defender === true) html += `<span class="flag">${esc(p.antivirus || "Defender")} ✓</span>`;
   if (p.defender === false) html += '<span class="flag bad">Defender išjungtas</span>';
   if (p.updates) html += `<span class="flag warn">Atnaujinimų: ${p.updates}</span>`;
   if (p.reboot) html += '<span class="flag warn">Reikia perkrauti</span>';

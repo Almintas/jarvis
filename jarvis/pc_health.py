@@ -51,7 +51,9 @@ class Snapshot:
     cpu_percent: float | None = None
     ram_percent: float | None = None
     battery: dict | None = None  # {"percent": 80, "plugged": True}
-    defender: dict | None = None  # {"realtime": True, "signature_age": 1}
+    # {"realtime": True, "signature_age": 1, "other": "AVG Antivirus", "other_uptodate": True}
+    # other – kita veikianti antivirusinė (tada Defender būna išjungtas, ir tai normalu)
+    defender: dict | None = None
     disk_health: list[dict] = field(default_factory=list)  # {"name": "Samsung SSD", "status": "Healthy"}
     reboot_pending: bool = False
 
@@ -114,6 +116,9 @@ try { $z = Get-CimInstance Win32_PerfFormattedData_Counters_ThermalZoneInformati
       ForEach-Object { [math]::Round($_.HighPrecisionTemperature / 10 - 273.15, 1) }; $r.zones = @($z) } catch {}
 try { $m = Get-MpComputerStatus -ErrorAction Stop
       $r.defender = @{ realtime = [bool]$m.RealTimeProtectionEnabled; signature_age = [int]$m.AntivirusSignatureAge } } catch {}
+try { $r.av = @(Get-CimInstance -Namespace root/SecurityCenter2 -ClassName AntiVirusProduct -ErrorAction Stop |
+      ForEach-Object { $st = [int]$_.productState
+        @{ name = [string]$_.displayName; on = ((($st -shr 12) -band 0xF) -eq 1); uptodate = ((($st -shr 4) -band 0xF) -eq 0) } }) } catch {}
 try { $r.disks = @(Get-PhysicalDisk -ErrorAction Stop | ForEach-Object { @{ name = [string]$_.FriendlyName; status = [string]$_.HealthStatus } }) } catch {}
 $r.reboot = (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired') -or
             (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending')
@@ -205,6 +210,12 @@ class SystemProbe:
                 snap.cpu_temp = max(zones)
             if isinstance(fast.get("defender"), dict):
                 snap.defender = fast["defender"]
+            other = next((a for a in _as_list(fast.get("av")) if isinstance(a, dict) and a.get("on")
+                          and "defender" not in str(a.get("name", "")).lower()), None)
+            if other is not None:
+                snap.defender = dict(snap.defender or {"realtime": False})
+                snap.defender.update(other=str(other.get("name") or "Antivirusinė"),
+                                     other_uptodate=bool(other.get("uptodate", True)))
             snap.disk_health = [d for d in _as_list(fast.get("disks")) if isinstance(d, dict)]
             snap.reboot_pending = bool(fast.get("reboot"))
         elif snap.cpu_temp is None and hasattr(psutil, "sensors_temperatures"):
@@ -275,7 +286,12 @@ class PcHealth:
             p = int(s.battery["percent"])
             out.append(Problem("battery", f"Baterija beveik išsikrovė: {_pct(p)}. "
                                           "Prijunkite kroviklį.", 30 * 60))
-        if s.defender is not None and not s.defender.get("realtime", True):
+        other = (s.defender or {}).get("other")
+        if s.defender is not None and not s.defender.get("realtime", True) and other:
+            if not s.defender.get("other_uptodate", True):  # Defender išjungtas, nes veikia kita (pvz. AVG)
+                out.append(Problem("defender_old", f"{other} duomenys pasenę. Atnaujinkite antivirusinę.",
+                                   24 * 3600, urgent=False))
+        elif s.defender is not None and not s.defender.get("realtime", True):
             out.append(Problem("defender", "Windows Defender apsauga išjungta.", 12 * 3600))
         elif s.defender is not None and int(s.defender.get("signature_age") or 0) >= 7:
             out.append(Problem("defender_old", "Antivirusinės programos duomenys pasenę daugiau nei savaitę.",

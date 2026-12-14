@@ -314,3 +314,13 @@ def test_server_routes_and_serves_photo(tmp_path):
     assert r.status_code == 200 and r.content == b"\xff\xd8cam1"
     assert c.get("/security/photos/..%2Fguard.json", headers=AUTH).status_code == 404
     assert c.post("/security/disarm", headers=AUTH).json()["armed"] is False
+
+
+def test_other_antivirus_replaces_defender_without_alert():
+    """Su AVG Defender būna išjungtas: tai ne problema, kol AVG veikia ir atnaujintas."""
+    s = healthy()
+    s.defender = {"realtime": False, "signature_age": 30, "other": "AVG Antivirus", "other_uptodate": True}
+    h, _, _ = make_health(s)
+    assert h.check() == []
+    s.defender["other_uptodate"] = False
+    assert [p.key for p in h.check()] == ["defender_old"]

@@ -102,7 +102,7 @@ def test_snapshot_has_every_part(tmp_path):
 
     pc = data["pc"]
     assert pc["cpu"] == 12.0 and pc["ram"] == 48.0 and pc["cpu_temp"] == 55.0
-    assert pc["disks"][0]["drive"] == "C" and pc["defender"] is True
+    assert pc["disks"][0]["drive"] == "C" and pc["defender"] is True and pc["antivirus"] == "Defender"
 
     assert data["devices"]["vacuum"] == {"name": "Siurbikas", "online": True, "state": "valo", "battery": 76}
     assert data["devices"]["tv"]["online"] is True
