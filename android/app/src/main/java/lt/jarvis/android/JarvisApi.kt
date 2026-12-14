@@ -11,7 +11,8 @@ data class VoiceReply(val text: String, val reply: String, val duplicate: Boolea
 /** @param addressed frazė prasideda „Jarvis“. @param command komanda be „Jarvis“ (tuščia – tik vardas). */
 data class Heard(val text: String, val addressed: Boolean, val command: String)
 
-class JarvisApiException(message: String) : IOException(message)
+/** @param unreachable serveris visai nepasiekiamas (išjungtas kompiuteris ar Tailscale), o ne grąžino klaidą. */
+class JarvisApiException(message: String, val unreachable: Boolean = false) : IOException(message)
 
 /** Jarvis serverio klientas. Kiekviena užklausa su Authorization: Bearer <JARVIS_TOKEN>. */
 class JarvisApi(private val baseUrl: String, private val token: String) {
@@ -91,7 +92,11 @@ class JarvisApi(private val baseUrl: String, private val token: String) {
         } catch (e: JarvisApiException) {
             throw e
         } catch (e: IOException) {
-            throw JarvisApiException("Nepavyko pasiekti serverio ($baseUrl). Ar įjungtas Tailscale ir serveris? ${e.message ?: ""}")
+            throw JarvisApiException(
+                "Nepavyko pasiekti serverio ($baseUrl). Ar įjungtas Tailscale ir serveris? ${e.message ?: ""}",
+                // Ilgai laukiant atsakymo serveris veikia (pvz. krauna Whisper), tai ne „nepasiekiamas“
+                unreachable = e !is java.net.SocketTimeoutException || e.message?.contains("connect") == true,
+            )
         } finally {
             conn.disconnect()
         }

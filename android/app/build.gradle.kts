@@ -96,6 +96,20 @@ android {
     androidResources {
         noCompress += "onnx"
     }
+    packaging {
+        resources {
+            // Anthropic SDK priklausomybės (Jackson, OkHttp, Kotlin) turi vienodų META-INF failų
+            excludes += setOf(
+                "META-INF/DEPENDENCIES",
+                "META-INF/LICENSE*",
+                "META-INF/NOTICE*",
+                "META-INF/*.kotlin_module",
+                "**/module-info.class",
+                "META-INF/INDEX.LIST",
+            )
+            pickFirsts += "META-INF/FastDoubleParser-*"
+        }
+    }
 }
 
 tasks.named("preBuild") { dependsOn(downloadWakeWordModels, copyHud) }
@@ -106,4 +120,6 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.20.0")
+    // Claude tiesiai iš telefono, kai kompiuteris išjungtas
+    implementation("com.anthropic:anthropic-java:3.21.0")
 }

@@ -31,8 +31,21 @@ class Prefs(context: Context) {
     val wakePhrase: String
         get() = if (wakeMode == WAKE_HEY) "„Hey Jarvis“" else "„Jarvis“"
 
+    /** Anthropic API raktas: su juo telefonas kalbasi su Claude pats, kai kompiuteris išjungtas. */
+    var anthropicKey: String
+        get() = sp.getString("anthropic_key", "") ?: ""
+        set(v) = sp.edit().putString("anthropic_key", v.trim()).apply()
+
+    /** Kompiuterio serveris nustatytas (adresas ir slaptažodis). */
     val isConfigured: Boolean
         get() = serverUrl.startsWith("http") && token.length >= 24
+
+    val hasClaudeKey: Boolean
+        get() = anthropicKey.startsWith("sk-ant-")
+
+    /** Jarvis gali veikti: arba su kompiuteriu, arba vienas telefone. */
+    val canRun: Boolean
+        get() = isConfigured || hasClaudeKey
 
     companion object {
         const val WAKE_NAME = "name"
