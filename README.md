@@ -109,6 +109,32 @@ Viskas nemokama, be Google Cloud projekto ir be mokamų raktų. Jarvis **tik ska
 
 Skaičiuojami tik „Pagrindiniai“ laiškai (be reklamų ir socialinių tinklų); visiems – `JARVIS_GMAIL_ALL=1`. Programos slaptažodį bet kada galima ištrinti tame pačiame puslapyje.
 
+## Siurblys robotas (Xiaomi)
+
+| Komanda (veikia be AI) | Kas vyksta |
+|---|---|
+| „įjunk siurblį“, „paleisk siurblį“, „išsiurbk namus“ | Pradeda valyti visus namus |
+| „sustabdyk siurblį“, „pristabdyk siurblį“ | Sustoja |
+| „siurbly, grįžk į bazę“, „grąžink siurblį į bazę“ | Grįžta krautis |
+| „kiek siurblio baterijos“, „ką veikia siurblys“ | Būsena ir baterija |
+
+Jarvis siurblį valdo tiesiai namų Wi-Fi tinkle (Xiaomi miio protokolu), be debesies ir nemokamai, todėl kompiuteris turi būti tame pačiame tinkle kaip siurblys. Iš telefono komandos veikia, kai kompiuteris įjungtas. Kokias komandas supranta jūsų modelis, Jarvis sužino pats iš viešos Xiaomi specifikacijos ([miot-spec.org](https://miot-spec.org)) pirmą kartą ir išsaugo `data/vacuum_spec.json`.
+
+**Nustatymas (5 min., vieną kartą):**
+1. Atsisiųskite nemokamą [Xiaomi Cloud Tokens Extractor](https://github.com/PiotrMachowski/Xiaomi-cloud-tokens-extractor) (Windows: `token_extractor.exe` iš *Releases*) ir paleiskite.
+2. Įveskite Xiaomi Home paskyros prisijungimą (el. paštą ar telefoną ir slaptažodį). Jei paprašys patvirtinimo kodo, įveskite jį. Serverio klausimą palikite tuščią: įrankis peržiūrės visus regionus.
+3. Įrankis parodys jūsų įrenginius. Prie „Siurbikas“ nukopijuokite **IP** ir **TOKEN**.
+4. `.env` faile:
+   ```
+   JARVIS_VACUUM_IP=192.168.1.50
+   JARVIS_VACUUM_TOKEN=<32 simboliai>
+   ```
+5. Perkraukite serverį ir sakykite „Jarvis, kiek siurblio baterijos?“.
+
+- Kad IP nepasikeistų, maršrutizatoriaus nustatymuose siurbliui galima priskirti pastovų adresą (DHCP reservation). Jei Jarvis sako „Siurblys neatsako“, pirmiausia patikrinkite IP.
+- Tokenas pasikeičia tik iš naujo susiejus siurblį su Xiaomi Home programėle. Tada jį ištraukite dar kartą.
+- Slaptažodis naudojamas tik jūsų kompiuteryje veikiančiame įrankyje, Jarvis jo nežino ir nesaugo.
+
 ## Struktūra
 
 ```
@@ -123,6 +149,7 @@ jarvis/
   memory.py            Atmintis: faktai apie vartotoją ir paskutinis pokalbis (data/memory.json)
   reminders.py         Priminimai ir laikmačiai (data/reminders.json), pranešimai balsu
   google.py            Google kalendorius (iCal) ir Gmail (IMAP), priminimai prieš susitikimus
+  vacuum.py            Xiaomi siurblys robotas (miio tinkle, MIoT specifikacija)
   weather.py           Orai iš Open-Meteo
   config.py            Nustatymai iš .env
   cli.py               Tekstinis klientas testavimui

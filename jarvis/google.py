@@ -402,7 +402,7 @@ class Google:
         self.mail_check_minutes = mail_check_minutes
         self.log = log_actions
         self._announced: set[str] = set()
-        self._last_mail_check = 0.0
+        self._last_mail_check: float | None = None  # None – dar netikrinta
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
 
@@ -491,7 +491,8 @@ class Google:
                 self.announcer.add(f"{duration_after(secs).capitalize()} prasideda: {ev.title}{where}.", kind="calendar")
         if self.gmail.configured and self.mail_check_minutes > 0:
             now = time.monotonic()
-            if now - self._last_mail_check >= self.mail_check_minutes * 60:
+            # Ne „now - 0“: ką tik paleistame kompiuteryje time.monotonic() gali būti mažesnis už intervalą
+            if self._last_mail_check is None or now - self._last_mail_check >= self.mail_check_minutes * 60:
                 self._last_mail_check = now
                 for m in self.gmail.new_since_last():
                     self.announcer.add(f"Naujas laiškas nuo {m.sender}: {m.subject}.", kind="mail")
