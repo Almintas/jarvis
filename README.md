@@ -87,22 +87,6 @@ Viskas nemokama, be Google Cloud projekto ir be mokamų raktų. Jarvis **tik ska
 
 Skaičiuojami tik „Pagrindiniai“ laiškai (be reklamų ir socialinių tinklų); visiems – `JARVIS_GMAIL_ALL=1`. Programos slaptažodį bet kada galima ištrinti tame pačiame puslapyje.
 
-## Telefono valdymas
-
-Šias komandas vykdo pati Android programėlė, nesvarbu, ar kompiuteris įjungtas (jo serveris tik atpažįsta, kad tai telefono komanda):
-
-| Komanda | Kas vyksta |
-|---|---|
-| „paskambink mamai“, „paskambink Jonui Petraičiui“, „paskambink 861234567“ | Jarvis randa kontaktą ir iškart skambina |
-| „parašyk mamai žinutę, kad vėluosiu“, „parašyk žinutę Tomui: būsiu po 10 min“ | Jarvis perskaito žinutę ir klausia „taip ar ne?“; siunčia tik išgirdęs „taip“ |
-| „įjunk žibintuvėlį“, „išjunk žibintuvėlį“ | Telefono blykstė |
-| „kiek baterijos“ | Telefono baterijos lygis |
-
-- Kontaktas randamas ir pagal linksniuotą vardą: „mamai“ → Mama, „Jonui“ → Jonas, „tėčiui“ → Tėtis. Jei tinka keli („Jonas Jonaitis“ ir „Jonas Petraitis“), Jarvis paprašo pasakyti tiksliau.
-- Pagalbos ir trumpųjų numerių (112 ir pan.) Jarvis nerenka.
-- Pirmą kartą įjungus klausymą programėlė paprašys leidimų: kontaktai, telefonas ir SMS. Jei atsisakysite, Jarvis pasakys, kur juos įjungti.
-- Kompiuterio mikrofonui pasakius „paskambink …“ Jarvis atsako, kad tai daro telefonas.
-
 ## Struktūra
 
 ```
@@ -117,7 +101,6 @@ jarvis/
   memory.py            Atmintis: faktai apie vartotoją ir paskutinis pokalbis (data/memory.json)
   reminders.py         Priminimai ir laikmačiai (data/reminders.json), pranešimai balsu
   google.py            Google kalendorius (iCal) ir Gmail (IMAP), priminimai prieš susitikimus
-  phone.py             Telefono komandų atpažinimas (skambučius ir SMS vykdo Android programėlė)
   weather.py           Orai iš Open-Meteo
   config.py            Nustatymai iš .env
   cli.py               Tekstinis klientas testavimui

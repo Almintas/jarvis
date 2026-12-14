@@ -131,10 +131,6 @@ class MainActivity : AppCompatActivity() {
         val needed = buildList {
             add(Manifest.permission.RECORD_AUDIO)
             if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
-            // Telefono valdymui („paskambink mamai“). Neprivaloma: be jų Jarvis pasakys, ką leisti.
-            add(Manifest.permission.READ_CONTACTS)
-            add(Manifest.permission.CALL_PHONE)
-            add(Manifest.permission.SEND_SMS)
         }.filter { ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED }
         if (needed.isEmpty()) {
             JarvisService.start(this, action)

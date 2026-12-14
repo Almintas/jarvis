@@ -26,7 +26,6 @@ Ką telefonas moka be kompiuterio:
 | Laikas, data | ✓ | ✓ | ✓ |
 | Orai (Open-Meteo) | ✓ jūsų miestas | ✓ bet kuris miestas | ✓ per paiešką |
 | Laikmačiai ir priminimai („priminti po 20 min ...“) | ✓ | ✓ | ✓ |
-| Skambučiai, SMS, žibintuvėlis, baterija („paskambink mamai“) | ✓ | ✓ | ✓ |
 | Bet kokie klausimai ir pokalbis | – | ✓ | ✓ |
 | Naujienos, kainos (paieška internete) | – | – | ✓ |
 
@@ -86,8 +85,6 @@ app/src/main/java/lt/jarvis/android/
   JarvisApi.kt          /hear, /command, /voice, /speak, /state, /health su Bearer slaptažodžiu
   PhoneBrain.kt         telefono režimas: komandos be rakto -> Claude (jei raktas) -> Gemini (jei raktas)
   PhoneTools.kt         telefono režimas be rakto: laikas, orai (Open-Meteo), laikmačiai ir priminimai
-  PhoneCommands.kt      telefono komandų atpažinimas ir kontakto paieška („mamai“ -> Mama), be Android
-  PhoneActions.kt       skambučiai, SMS (su patvirtinimu), žibintuvėlis, baterija
   GeminiBrain.kt        telefono režimas: nemokamas Gemini API su įrankiais (orai, laikmatis)
   PhoneRecognizer.kt    telefono režimas: Android SpeechRecognizer (lt-LT)
   PhoneSpeech.kt        telefono režimas: Android TextToSpeech

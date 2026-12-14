@@ -8,7 +8,6 @@ from fastapi.testclient import TestClient
 
 from jarvis.daily import Daily
 from jarvis.google import Calendar, Gmail, Google
-from jarvis.phone import PHONE_ONLY, is_phone_command
 from jarvis.reminders import Announcer
 from jarvis.server import create_app
 from jarvis.tools.base import ToolError
@@ -276,29 +275,3 @@ def test_server_answers_calendar_without_claude(tmp_path, calendar, clock):
     assert "JARVIS_GMAIL_ADDRESS" in r.json()["reply"]
     r = c.post("/command", json={"text": "Kas rytoj kalendoriuje"}, headers={"Authorization": f"Bearer {TOKEN}"})
     assert r.json()["reply"] == "Rytoj kalendoriuje 1 įvykis: 9:00 Rytinis pasitarimas."
-
-
-# ---------------- Telefono komandos ----------------
-
-@pytest.mark.parametrize("text,expected", [
-    ("Paskambink mamai", True),
-    ("Jarvis, paskambink Jonui Jonaičiui", True),
-    ("parašyk mamai žinutę, kad vėluosiu", True),
-    ("įjunk žibintuvėlį", True),
-    ("kiek telefone baterijos", True),
-    ("kiek baterijos liko", True),
-    ("paskambink", False),
-    ("parašyk laišką Jonui", False),
-    ("paleisk Raid", False),
-])
-def test_is_phone_command(text, expected):
-    assert is_phone_command(text) is expected
-
-
-def test_server_leaves_phone_commands_to_phone(tmp_path):
-    c = TestClient(create_app(make_settings(tmp_path)))
-    auth = {"Authorization": f"Bearer {TOKEN}"}
-    r = c.post("/command", json={"text": "paskambink mamai"}, headers={**auth, "X-Jarvis-Source": "phone"})
-    assert r.json() == {"reply": "", "actions": [], "duplicate": False, "phone": True}
-    r = c.post("/command", json={"text": "paskambink mamai"}, headers=auth)
-    assert r.json()["reply"] == PHONE_ONLY and r.json()["phone"] is False
