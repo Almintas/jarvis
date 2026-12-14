@@ -36,6 +36,22 @@ class JarvisApi(private val baseUrl: String, private val token: String) {
     /** Siurblio ir televizoriaus nustatymai (JSON), kad telefonas juos valdytų ir be kompiuterio. */
     fun homeDevices(): String = String(request("GET", "/home/devices", readTimeoutMs = 20_000))
 
+    /** Nauji pranešimai (priminimai, laiškai, siurblys, baigti darbai...) po id [after]. */
+    fun announcements(after: Long): JSONObject =
+        JSONObject(String(request("GET", "/announcements?after=$after", readTimeoutMs = 10_000)))
+
+    /** Failas iš serverio su slaptažodžiu (pvz. apsaugos nuotrauka pranešimui). */
+    fun bytes(path: String): ByteArray = request("GET", path, readTimeoutMs = 20_000)
+
+    /** Užrašai ir sąrašai. */
+    fun notes(): JSONObject = JSONObject(String(request("GET", "/notes", readTimeoutMs = 15_000)))
+
+    /** Telefono pakeitimai užrašuose; grąžina naują būseną. */
+    fun notesOps(ops: org.json.JSONArray): JSONObject = JSONObject(
+        String(request("POST", "/notes/ops", JSONObject().put("ops", ops).toString().toByteArray(), "application/json",
+            readTimeoutMs = 15_000)),
+    )
+
     fun health() {
         request("GET", "/health", readTimeoutMs = 10_000)
     }

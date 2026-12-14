@@ -34,7 +34,7 @@ LIST_REMINDERS = {"kokie priminimai", "kokie mano priminimai", "kokius turiu pri
 CANCEL_VERBS = {"atsauk", "atsaukti", "istrink", "panaikink", "isjunk", "sustabdyk", "nutrauk"}
 MEMORY_LIST = {"ka apie mane zinai", "ka zinai apie mane", "ka prisimeni", "ka atsimeni", "ka esi isimines",
                "ka isiminei", "ka apie mane prisimeni"}
-REMEMBER_VERBS = {"prisimink", "isimink", "atsimink", "isidemek", "uzsirasyk", "prisiminkite", "isiminkite"}
+REMEMBER_VERBS = {"prisimink", "isimink", "atsimink", "isidemek", "prisiminkite", "isiminkite"}
 FORGET_VERBS = {"pamirsk", "pamirskite", "uzmirsk"}
 
 WEATHER_WORDS = {"oras", "orai", "oru", "ora", "orus", "temperatura", "temperaturos", "laipsniu", "lauke"}

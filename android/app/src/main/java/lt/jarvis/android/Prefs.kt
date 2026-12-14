@@ -71,6 +71,26 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("announce_messages", true)
         set(v) = sp.edit().putBoolean("announce_messages", v).apply()
 
+    /** Kompiuterio pranešimus (siurblys baigė, naujas laiškas, baigtas darbas...) rodyti telefone. */
+    var phoneAlerts: Boolean
+        get() = sp.getBoolean("phone_alerts", true)
+        set(v) = sp.edit().putBoolean("phone_alerts", v).apply()
+
+    /** Paskutinio parodyto kompiuterio pranešimo id (-1 – dar nė vieno, seni nerodomi). */
+    var lastAlertId: Long
+        get() = sp.getLong("last_alert_id", -1L)
+        set(v) = sp.edit().putLong("last_alert_id", v).apply()
+
+    /** Užrašų ir sąrašų kopija iš kompiuterio (GET /notes), kad matytųsi ir be ryšio. */
+    var notesCache: String
+        get() = sp.getString("notes_cache", "{}") ?: "{}"
+        set(v) = sp.edit().putString("notes_cache", v).apply()
+
+    /** Be ryšio padaryti užrašų pakeitimai (JSON masyvas), nusiunčiami kompiuteriui vėliau. */
+    var notesPending: String
+        get() = sp.getString("notes_pending", "[]") ?: "[]"
+        set(v) = sp.edit().putString("notes_pending", v).apply()
+
     /**
      * Jarvis gali veikti ir be kompiuterio, ir be jokio rakto: tada telefonas atlieka
      * paprastas komandas (laikas, orai, laikmačiai).

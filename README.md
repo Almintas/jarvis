@@ -161,6 +161,36 @@ Valdoma tiesiai namų Wi-Fi tinkle, nemokamai. Jarvis pats nustato, koks televiz
 
 Televizoriaus MAC adresą įjungimui Jarvis sužino pats pirmą kartą prisijungęs. Jei „įjunk televizorių“ neveikia, įrašykite jį ranka: `JARVIS_TV_MAC` (*Nustatymai → Tinklas → Wi-Fi → Išplėstiniai nustatymai*). Kad IP nepasikeistų, maršrutizatoriuje televizoriui galima priskirti pastovų adresą.
 
+## Užrašai, sąrašai ir failai
+
+| Sritis | Pavyzdžiai (veikia be AI) |
+|---|---|
+| Užrašai | „užsirašyk, kad rytoj skambinti Tomui“, „kokie mano užrašai“, „kokie užrašai apie dovaną“, „ištrink paskutinį užrašą“ |
+| Pirkinių sąrašas | „sukurk pirkinių sąrašą“, „pridėk pieną ir duoną į pirkinių sąrašą“, „reikia nupirkti bananų“, „kas pirkinių sąraše“, „ką reikia nupirkti“, „išbrauk pieną iš pirkinių sąrašo“, „nupirkau duonos“, „išvalyk pirkinių sąrašą“ |
+| Kiti sąrašai | „įrašyk Matricą į filmų sąrašą“, „perskaityk darbų sąrašą“, „kokie mano sąrašai“ |
+| Failai | „rask failą ataskaita“, „atidaryk failą sutartis“, „rask pdf failą CV“, „rask nuotrauką Palanga“, „rask aplanką draudimas“ |
+
+- **Užrašai ir sąrašai** saugomi `data/notes.json` kompiuteryje ir yra **tie patys telefone**: programėlėje spauskite sąrašo ženkliuką viršuje. Paspaudus dalyką jis išbraukiamas (nupirkta), ilgai palaikius – ištrinamas. Parduotuvėje be ryšio sąrašas vis tiek matomas, o pakeitimai nusiunčiami kompiuteriui, kai jis vėl pasiekiamas. Be kompiuterio telefonas supranta ir balsu: „užsirašyk ...“, „pridėk ... į pirkinių sąrašą“, „kas pirkinių sąraše“.
+- „Užsirašyk“ dabar reiškia užrašą. Kad Jarvis ką nors įsimintų apie jus, sakykite „prisimink, kad ...“.
+- **Failai** ieškomi Darbalaukyje, Dokumentuose, Atsisiuntimuose, Paveikslėliuose, Muzikoje, Vaizdo įrašuose ir OneDrive (kitus aplankus nurodo `JARVIS_FILE_DIRS`). Jarvis pasako, kur failas ir kada keistas, ir parodo jį Explorer lange. „Atidaryk failą“ atidaro tik dokumentus, nuotraukas, muziką ir vaizdo įrašus: programos (`.exe`, `.bat` ir pan.) niekada nepaleidžiamos. Sudėtingesnius prašymus („kur yra mano CV?“) supranta Claude per įrankį `find_file`.
+
+## Pranešimai į telefoną
+
+Jarvis praneša telefone (ir pasako balsu kompiuteryje), kai:
+
+| Kas | Kaip |
+|---|---|
+| Siurblys baigė valyti, įstrigo ar sustojo ne bazėje | Automatiškai, jei prijungtas siurblys |
+| Naujas laiškas | Automatiškai, jei `JARVIS_GMAIL_CHECK` > 0 |
+| Baigėsi siuntimas | „pranešk, kai baigsis siuntimas“ (Chrome, Edge, Firefox atsisiuntimai) |
+| Programa baigė darbą | „pranešk, kai Blender baigs darbą“, „pranešk, kai užsidarys Steam“ |
+| Ilga komanda baigėsi | `python -m jarvis.done npm run build` arba `python -m jarvis.done --name "Video eksportas" ffmpeg ...` |
+| Priminimai, susitikimai, rytinė santrauka | Automatiškai |
+
+- **Jarvis programėlė** pranešimus pasiima pati (kas 15 s, per Tailscale, bet kur). Nieko papildomai diegti nereikia. Išjungti galima programėlės nustatymuose („Rodyti kompiuterio pranešimus“).
+- **Bet kuri programa ar skriptas** gali pranešti: `POST /notify {"text": "Atsarginė kopija baigta."}` su tuo pačiu slaptažodžiu.
+- **ntfy.sh (nebūtina, nemokama).** Jei norite pranešimų ir tada, kai Jarvis programėlė išjungta: įdiekite [ntfy](https://ntfy.sh) programėlę, prenumeruokite sugalvotą ilgą temą (pvz. `jarvis-7f3k2q9x`) ir įrašykite ją `.env` faile `JARVIS_NTFY_TOPIC=jarvis-7f3k2q9x`. Temos pavadinimas veikia kaip slaptažodis: kas jį žino, mato pranešimus, o jų tekstas eina per viešą ntfy.sh serverį. Kurias rūšis siųsti, nustato `JARVIS_NTFY_KINDS` (pvz. `vacuum,job,security`), tuščia – visas.
+
 ## Kompiuterio būklė
 
 | Komanda (veikia be AI) | Ką atsako |
@@ -220,6 +250,11 @@ jarvis/
   vacuum.py            Xiaomi siurblys robotas (miio tinkle, MIoT specifikacija)
   tv.py                LG televizorius (webOS WebSocket, NetCast, Wake-on-LAN)
   weather.py           Orai iš Open-Meteo
+  notes.py             Užrašai ir sąrašai (data/notes.json), bendri su telefonu
+  files.py             Failų paieška vartotojo aplankuose
+  jobs.py              Ilgų darbų stebėjimas (siuntimai, programos) ir pranešimas, kai baigiasi
+  done.py              python -m jarvis.done <komanda>: praneša, kai komanda baigiasi
+  push.py              Pranešimai į telefoną (ntfy.sh, nebūtina)
   pc_health.py         Kompiuterio būklė ir įspėjimai (diskai, temperatūra, baterija, Defender, atnaujinimai)
   guard.py             Apsaugos režimas: paliestas kompiuteris -> kameros nuotrauka į telefoną
   config.py            Nustatymai iš .env
@@ -407,6 +442,9 @@ Visos užklausos privalo turėti antraštę `Authorization: Bearer <JARVIS_TOKEN
 | `POST` | `/translate` | `{"text": "labas", "to": "en"}` → `{"text": "hello", "lang": "en", "source": "lt"}` |
 | `POST` | `/interpret?to=en` | Gyvas vertimas: frazė (WAV) → `{"heard", "source", "text", "lang", "stop"}` |
 | `GET` | `/announcements?after=0` | Priminimai ir rytinė santrauka ištarti: `{"last_id": 5, "items": [{"id": 5, "text": "Primenu: ..."}]}` |
+| `POST` | `/notify` | `{"text": "Build baigtas."}` → Jarvis pasako ir parodo telefone (`kind` nebūtina, numatyta `job`) |
+| `GET` | `/notes` | Užrašai ir sąrašai: `{"version": 3, "notes": [...], "lists": [{"name": "pirkinių", "items": [{"text": "pienas", "done": false}]}]}` |
+| `POST` | `/notes/ops` | Telefono pakeitimai: `{"ops": [{"op": "list_check", "list": "pirkinių", "text": "pienas", "done": true}]}` → nauja būsena |
 | `GET` | `/pc/health?what=all` | Kompiuterio būklė tekstu (`all`, `disk`, `temperature`, `battery`, `updates`) |
 | `GET` | `/security` | Apsaugos būsena ir įvykiai su nuotraukų adresais |
 | `POST` | `/security/arm`, `/security/disarm` | Įjungti / išjungti apsaugą |

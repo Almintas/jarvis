@@ -18,9 +18,13 @@ from .brain import Brain
 from .brain_pro import ProBrain, ProBrainError
 from .config import Settings, load_settings
 from .daily import Daily
+from .files import FileFinder, default_roots
 from .google import Calendar, Gmail, Google
 from .guard import Guard, _camera_photos
 from .hud import HUD_FILE, STATES, StateHub
+from .jobs import JobWatcher
+from .notes import Notes
+from .push import Ntfy, parse_kinds
 from .pc_health import PcHealth, SystemProbe
 from .quick import QuickCommands
 from .router import CommandRouter
@@ -29,7 +33,7 @@ from .tools.base import ToolError, Toolbox
 from .tools.launch_app import AppLauncher, load_allowlist
 from .translate import LANGS, TranslateCommands, TranslateError, Translator, parse as parse_translate
 from .tv import LgTv
-from .vacuum import Vacuum
+from .vacuum import Vacuum, VacuumWatcher
 from .voice.assistant import NOT_HEARD, has_words, split_wake
 from .voice.service import MAX_WAV_BYTES, BadAudio, VoiceService, read_wav
 
@@ -88,6 +92,15 @@ class InterpretOut(BaseModel):
     text: str
     lang: str
     stop: bool = False
+
+
+class NotifyIn(BaseModel):
+    text: str = Field(min_length=1, max_length=500)
+    kind: str = Field(default="job", pattern="^[a-z_]{1,20}$")
+
+
+class NotesOpsIn(BaseModel):
+    ops: list[dict] = Field(default_factory=list, max_length=200)
 
 
 class StateIn(BaseModel):
@@ -151,6 +164,9 @@ def create_app(
     google: Google | None = None,
     vacuum: Vacuum | None = None,
     tv: LgTv | None = None,
+    notes: Notes | None = None,
+    files: FileFinder | None = None,
+    jobs: JobWatcher | None = None,
     translator: Translator | None = None,
     health: PcHealth | None = None,
     guard: Guard | None = None,
@@ -192,6 +208,18 @@ def create_app(
     for t in (vacuum.tool(), tv.tool(), health.tool(), guard.tool()):
         toolbox.extra.setdefault(t.name, t)
     router.home = [vacuum, tv, guard, health]
+    # Užrašai ir sąrašai (bendri su telefonu), failų paieška ir ilgų darbų stebėjimas
+    notes = notes or Notes(data_dir / "notes.json")
+    files = files or FileFinder(default_roots(settings.file_dirs))
+    jobs = jobs or JobWatcher(daily.announcer, launcher=launcher)
+    for t in (*notes.tools(), files.tool(), *jobs.tools()):
+        toolbox.extra.setdefault(t.name, t)
+    if router.quick is not None:
+        router.quick.matchers[:0] = [notes, files, jobs]
+    # Pranešimai į telefoną: programėlė skaito /announcements; papildomai – ntfy.sh, jei nustatyta
+    if settings.ntfy_topic:
+        daily.announcer.listeners.append(Ntfy(settings.ntfy_topic, settings.ntfy_server, parse_kinds(settings.ntfy_kinds)))
+    vacuum_watch = VacuumWatcher(vacuum, daily.announcer)
     # Vertėjas: „kaip angliškai ...“, „vertimo režimas“ (nemokamai, be rakto)
     translator = translator or Translator()
     router.translator = TranslateCommands(translator, log)
@@ -201,10 +229,12 @@ def create_app(
         else:
             brain = ProBrain(launcher, log, settings.model, toolbox)
     try:
-        brain.context = daily.context
+        brain.context = lambda: daily.context() + "\n\n" + notes.context()
     except AttributeError:
         pass
     daily.scheduler.start()
+    vacuum_watch.start()
+    jobs.start()
     if daily.google is not None:
         daily.google.start()
     health.start()
@@ -418,6 +448,23 @@ def create_app(
         Klientas kas kelias sekundes klausia su paskutiniu gautu id."""
         return daily.announcer.since(after)
 
+    @app.post("/notify")
+    def notify(body: NotifyIn) -> dict:
+        """Pranešimas iš skripto ar programos (pvz. `python -m jarvis.done`): Jarvis pasako jį ir parodo telefone."""
+        log.write("notify", text=body.text, kind=body.kind)
+        return daily.announcer.add(body.text, kind=body.kind)
+
+    @app.get("/notes")
+    def get_notes() -> dict:
+        """Užrašai ir sąrašai telefonui."""
+        return notes.state()
+
+    @app.post("/notes/ops")
+    def notes_ops(body: NotesOpsIn) -> dict:
+        """Telefono pakeitimai (pažymėta, pridėta, ištrinta), taip pat susikaupę be ryšio. Grąžina naują būseną."""
+        log.write("notes_ops", count=len(body.ops))
+        return notes.apply(body.ops)
+
     @app.get("/home/devices")
     def home_devices() -> dict:
         """Siurblio ir televizoriaus nustatymai telefonui, kad jis juos valdytų ir be kompiuterio (namų Wi-Fi)."""
@@ -462,6 +509,8 @@ def create_app(
     app.state.hub = hub
     app.state.daily = daily
     app.state.toolbox = toolbox
+    app.state.notes = notes
+    app.state.jobs = jobs
     app.state.health = health
     app.state.guard = guard
     return app

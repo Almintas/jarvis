@@ -71,6 +71,9 @@ class JarvisService : Service() {
     @Volatile private var laptopOnline = false
     private val monitor: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor()
     private var monitorTask: ScheduledFuture<*>? = null
+    // Kompiuterio pranešimai telefone ir užrašų sinchronizavimas (kas 15 s, kai kompiuteris pasiekiamas)
+    private var phoneSyncTask: ScheduledFuture<*>? = null
+    @Volatile private var notesSyncedAt = 0L
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -133,6 +136,31 @@ class JarvisService : Service() {
         audioThread = Thread({ audioLoop() }, "jarvis-audio").apply { start() }
         monitorTask?.cancel(false)
         monitorTask = monitor.scheduleWithFixedDelay({ checkLaptop() }, 30, 30, TimeUnit.SECONDS)
+        phoneSyncTask?.cancel(false)
+        phoneSyncTask = monitor.scheduleWithFixedDelay({ syncPhone() }, 5, 15, TimeUnit.SECONDS)
+    }
+
+    /** Parodo naujus kompiuterio pranešimus ir sinchronizuoja užrašus bei sąrašus. */
+    private fun syncPhone() {
+        if (!laptopOnline || !prefs.isConfigured) return
+        val api = JarvisApi(prefs.serverUrl, prefs.token)
+        if (prefs.phoneAlerts) {
+            try {
+                PhoneAlerts.poll(this, prefs, api)
+            } catch (e: Exception) {
+                Log.w(TAG, "alerts", e)
+            }
+        }
+        if (PhoneNotes.pendingCount(prefs) > 0 || System.currentTimeMillis() - notesSyncedAt > NOTES_SYNC_MS) {
+            try {
+                PhoneNotes.sync(prefs, api)
+                notesSyncedAt = System.currentTimeMillis()
+            } catch (e: Exception) {
+                // Senas serveris be /notes ar laikina klaida: bandysime vėliau
+                Log.w(TAG, "notes sync", e)
+                notesSyncedAt = System.currentTimeMillis()
+            }
+        }
     }
 
     /** Patikrina, ar kompiuterio serveris pasiekiamas, ir prireikus perjungia režimą. */
@@ -175,6 +203,8 @@ class JarvisService : Service() {
         running.set(false)
         monitorTask?.cancel(false)
         monitorTask = null
+        phoneSyncTask?.cancel(false)
+        phoneSyncTask = null
         audioThread?.join(2000)
         audioThread = null
         wakeLock?.takeIf { it.isHeld }?.release()
@@ -492,6 +522,13 @@ class JarvisService : Service() {
             say(text, null)
             return false
         }
+        // Užrašai ir pirkinių sąrašas: išsaugomi telefone ir nusiunčiami kompiuteriui, kai jis bus pasiekiamas
+        PhoneNotes.handle(prefs, command)?.let { reply ->
+            Log.i(TAG, "Užrašai: $command -> $reply")
+            JarvisStatus.update { it.copy(reply = reply, error = "") }
+            say(reply, null)
+            return prefs.followUp
+        }
         val reply = phoneBrain.answer(command)
         JarvisStatus.update { it.copy(reply = reply, error = "") }
         if (prefs.speakReplies && reply.isNotBlank()) {
@@ -790,6 +827,7 @@ class JarvisService : Service() {
         private const val NOTIFICATION_ID = 1
         private const val TIMER_NOTIFICATION_ID = 1000
         private const val HOME_SYNC_MS = 30 * 60_000L
+        private const val NOTES_SYNC_MS = 2 * 60_000L
         // Pokalbio tęsinio laukiama ~6 s (gabalas = 80 ms); gyvas vertimas baigiasi po 5 min. tylos
         private const val FOLLOW_UP_CHUNKS = 75
         private const val INTERPRET_IDLE_CHUNKS = 5 * 60 * 1000 / 80

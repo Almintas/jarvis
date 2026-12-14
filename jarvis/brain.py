@@ -137,7 +137,9 @@ def run_tool(toolbox: Toolbox, name: str, tool_input: dict[str, Any]) -> tuple[s
     """Vykdo įrankį. Grąžina (rezultato tekstas, ar klaida, žurnalo įrašas su argumentais)."""
     if name not in toolbox.names:
         return f"Nežinomas įrankis: {name}", True, {"tool": name, "ok": False, "error": "unknown_tool"}
-    args = {k: v for k, v in tool_input.items() if isinstance(v, (str, int, float, bool))}
+    # Tik paprastos reikšmės ir jų sąrašai (pvz. pirkinių sąrašo dalykai)
+    args = {k: v for k, v in tool_input.items() if isinstance(v, (str, int, float, bool)) or
+            (isinstance(v, list) and all(isinstance(x, (str, int, float)) for x in v))}
     try:
         result = toolbox.run(name, args)
     except ToolError as exc:

@@ -115,6 +115,9 @@ class SettingsActivity : AppCompatActivity() {
         val announce = findViewById<Switch>(R.id.announce)
         announce.isChecked = prefs.announceMessages
         announce.setOnCheckedChangeListener { _, on -> prefs.announceMessages = on }
+        val alerts = findViewById<Switch>(R.id.phoneAlerts)
+        alerts.isChecked = prefs.phoneAlerts
+        alerts.setOnCheckedChangeListener { _, on -> prefs.phoneAlerts = on }
 
         val score = findViewById<ProgressBar>(R.id.score)
         lifecycleScope.launch {
