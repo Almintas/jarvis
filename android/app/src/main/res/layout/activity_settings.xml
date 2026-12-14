@@ -161,6 +161,63 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="20dp"
+            android:text="Telefono valdymas"
+            android:textColor="#4FD8FF"
+            android:textSize="16sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="Veikia ir su kompiuteriu, ir be jo, nemokamai. Pavyzdžiai: „paskambink mamai“, „parašyk Jonui, kad vėluosiu“, „perskaityk žinutes“, „atsakyk jam, kad būsiu po valandos“, „įjunk žibintuvėlį“, „pažadink septintą“, „atidaryk telefone Spotify“, „garsiau telefone“. Prieš skambinant ar siunčiant Jarvis paklausia, atsakykite „taip“ arba „ne“."
+            android:textSize="13sp" />
+
+        <Button
+            android:id="@+id/phonePermissions"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:backgroundTint="#123A57"
+            android:text="Leisti skambinti, siųsti SMS ir matyti kontaktus"
+            android:textColor="#FFFFFF" />
+
+        <Button
+            android:id="@+id/notificationAccess"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:backgroundTint="#123A57"
+            android:text="Leisti skaityti žinutes (Messenger, Discord...)"
+            android:textColor="#FFFFFF" />
+
+        <Button
+            android:id="@+id/overlayAccess"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:backgroundTint="#123A57"
+            android:text="Leisti atidaryti programas ir žadintuvą"
+            android:textColor="#FFFFFF" />
+
+        <TextView
+            android:id="@+id/phoneStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:textSize="13sp" />
+
+        <Switch
+            android:id="@+id/announce"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="Naujas žinutes perskaityti balsu iš karto" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
             android:text="Pažadinimo žodis"
             android:textColor="#4FD8FF"
             android:textSize="16sp"

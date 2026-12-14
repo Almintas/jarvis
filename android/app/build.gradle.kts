@@ -122,4 +122,6 @@ dependencies {
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.20.0")
     // Claude tiesiai iš telefono, kai kompiuteris išjungtas
     implementation("com.anthropic:anthropic-java:3.21.0")
+
+    testImplementation("junit:junit:4.13.2")
 }

@@ -56,6 +56,11 @@ class Prefs(context: Context) {
         get() = sp.getString("city", "")?.takeIf { it.isNotBlank() } ?: "Vilnius"
         set(v) = sp.edit().putString("city", v.trim()).apply()
 
+    /** Naujas žinutes (Messenger, Discord ir kt.) perskaityti balsu iš karto, kai jos ateina. */
+    var announceMessages: Boolean
+        get() = sp.getBoolean("announce_messages", true)
+        set(v) = sp.edit().putBoolean("announce_messages", v).apply()
+
     /**
      * Jarvis gali veikti ir be kompiuterio, ir be jokio rakto: tada telefonas atlieka
      * paprastas komandas (laikas, orai, laikmačiai).
