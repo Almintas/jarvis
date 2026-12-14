@@ -200,6 +200,7 @@ class JarvisService : Service() {
 
     /** Parodo naujus kompiuterio pranešimus ir sinchronizuoja užrašus bei sąrašus. */
     private fun syncPhone() {
+        AppUpdater.checkAsync(this)  // naujos programėlės versijos (kas 6 val., per GitHub)
         if (!laptopOnline || !prefs.isConfigured) return
         val api = JarvisApi(prefs.serverUrl, prefs.token)
         if (prefs.phoneAlerts) {

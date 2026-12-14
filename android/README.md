@@ -94,7 +94,7 @@ Android 13+ ne iš Play parduotuvės įdiegtoms programoms 2 ir 3 leidimus gali 
 2. Kai telefonas paklaus, leiskite naršyklei diegti nežinomas programas (*Nustatymai → Programos → Chrome / Samsung Internet → Diegti nežinomas programas*).
 3. Jei Play Protect perspės, kad programa nežinoma, spauskite **Vis tiek įdiegti**. Taip yra todėl, kad ji ne iš Play parduotuvės.
 
-Naujas versijas diegiate tuo pačiu būdu, ant senos, nustatymai išlieka.
+**Atnaujinimai patys.** Programėlė kas 6 valandas (ir kaskart ją atidarius, ne dažniau) pažiūri, ar `android-latest` yra naujesnė versija, ir pati ją atsisiunčia bei įdiegia; nustatymai išlieka. Pirmą kartą Android paprašys dviejų dalykų: pranešime „Yra nauja Jarvis versija“ leisti Jarvis diegti programas, o tada pranešime „Jarvis atnaujinimas paruoštas“ paspausti **Įdiegti**. Vėliau (Android 12+) atnaujinimai įdiegiami be klausimų. Rankiniu būdu galima ir toliau: tuo pačiu būdu, ant senos versijos.
 
 ## 3. Pirmas paleidimas
 
