@@ -17,6 +17,8 @@ data class Status(
     val reply: String = "",
     val error: String = "",
     val score: Float = 0f,
+    /** Kompiuterio serveris pasiekiamas. Jei ne, Jarvis veikia vien telefone. */
+    val laptop: Boolean = true,
 )
 
 /** Bendra būsena tarp fono paslaugos ir ekrano. */

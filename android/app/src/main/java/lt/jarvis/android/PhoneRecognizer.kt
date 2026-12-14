@@ -1,0 +1,95 @@
+package lt.jarvis.android
+
+import android.content.Context
+import android.content.Intent
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.util.Log
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+/**
+ * Komandos atpažinimas pačiame telefone (Android SpeechRecognizer, lietuvių kalba),
+ * kai kompiuterio Whisper nepasiekiamas. Kviečiamas iš fono gijos ir laukia rezultato.
+ */
+class PhoneRecognizer(private val context: Context) {
+    private val main = Handler(Looper.getMainLooper())
+
+    sealed class Result {
+        data class Text(val text: String) : Result()
+        data object NothingHeard : Result()
+        data class Error(val message: String) : Result()
+    }
+
+    val isAvailable: Boolean
+        get() = SpeechRecognizer.isRecognitionAvailable(context)
+
+    fun recognizeBlocking(): Result {
+        if (!isAvailable) {
+            return Result.Error("Telefone nėra kalbos atpažinimo (įdiekite ar įjunkite Google programą)")
+        }
+        val done = CountDownLatch(1)
+        var result: Result = Result.NothingHeard
+        var recognizer: SpeechRecognizer? = null
+
+        main.post {
+            try {
+                val r = SpeechRecognizer.createSpeechRecognizer(context)
+                recognizer = r
+                r.setRecognitionListener(object : RecognitionListener {
+                    override fun onReadyForSpeech(params: Bundle?) {}
+                    override fun onBeginningOfSpeech() {}
+                    override fun onRmsChanged(rmsdB: Float) {}
+                    override fun onBufferReceived(buffer: ByteArray?) {}
+                    override fun onEndOfSpeech() {}
+                    override fun onPartialResults(partialResults: Bundle?) {}
+                    override fun onEvent(eventType: Int, params: Bundle?) {}
+
+                    override fun onResults(results: Bundle?) {
+                        val text = results
+                            ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                            ?.firstOrNull()
+                            ?.trim()
+                            .orEmpty()
+                        result = if (text.isEmpty()) Result.NothingHeard else Result.Text(text)
+                        done.countDown()
+                    }
+
+                    override fun onError(error: Int) {
+                        result = when (error) {
+                            SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> Result.NothingHeard
+                            SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
+                                Result.Error("Kalbos atpažinimui reikia interneto")
+                            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> Result.Error("Nėra mikrofono leidimo")
+                            else -> Result.Error("Kalbos atpažinimo klaida ($error)")
+                        }
+                        done.countDown()
+                    }
+                })
+                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "lt-LT")
+                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "lt-LT")
+                    .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                    .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
+                r.startListening(intent)
+            } catch (e: Exception) {
+                Log.e(TAG, "startListening", e)
+                result = Result.Error("Kalbos atpažinimas neprasidėjo: ${e.message}")
+                done.countDown()
+            }
+        }
+
+        if (!done.await(30, TimeUnit.SECONDS)) result = Result.NothingHeard
+        main.post { recognizer?.destroy() }
+        return result
+    }
+
+    companion object {
+        private const val TAG = "JarvisStt"
+    }
+}

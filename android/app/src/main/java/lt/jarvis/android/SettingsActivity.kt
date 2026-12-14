@@ -27,6 +27,8 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var prefs: Prefs
     private lateinit var serverUrl: EditText
     private lateinit var token: EditText
+    private lateinit var anthropicKey: EditText
+    private lateinit var claudeResult: TextView
     private lateinit var thresholdLabel: TextView
     private lateinit var saveResult: TextView
     private lateinit var battery: Button
@@ -39,6 +41,8 @@ class SettingsActivity : AppCompatActivity() {
 
         serverUrl = findViewById(R.id.serverUrl)
         token = findViewById(R.id.token)
+        anthropicKey = findViewById(R.id.anthropicKey)
+        claudeResult = findViewById(R.id.claudeResult)
         thresholdLabel = findViewById(R.id.thresholdLabel)
         saveResult = findViewById(R.id.saveResult)
         battery = findViewById(R.id.battery)
@@ -49,6 +53,7 @@ class SettingsActivity : AppCompatActivity() {
 
         serverUrl.setText(prefs.serverUrl)
         token.setText(prefs.token)
+        anthropicKey.setText(prefs.anthropicKey)
         speak.isChecked = prefs.speakReplies
         speak.setOnCheckedChangeListener { _, on -> prefs.speakReplies = on }
 
@@ -76,6 +81,7 @@ class SettingsActivity : AppCompatActivity() {
 
         findViewById<Button>(R.id.back).setOnClickListener { finish() }
         findViewById<Button>(R.id.save).setOnClickListener { saveAndTest() }
+        findViewById<Button>(R.id.testClaude).setOnClickListener { saveAndTestClaude() }
         battery.setOnClickListener { askBatteryExemption() }
 
         val score = findViewById<ProgressBar>(R.id.score)
@@ -100,6 +106,8 @@ class SettingsActivity : AppCompatActivity() {
             prefs.serverUrl = url
             prefs.token = tok
         }
+        val key = anthropicKey.text.toString().trim()
+        if (key.isEmpty() || key.startsWith("sk-ant-")) prefs.anthropicKey = key
         super.onPause()
     }
 
@@ -126,6 +134,22 @@ class SettingsActivity : AppCompatActivity() {
                 }
             }
             saveResult.text = message
+        }
+    }
+
+    private fun saveAndTestClaude() {
+        prefs.anthropicKey = anthropicKey.text.toString()
+        if (!prefs.hasClaudeKey) {
+            claudeResult.text = "Raktas turi prasidėti sk-ant-"
+            return
+        }
+        claudeResult.text = "Klausiu Claude..."
+        lifecycleScope.launch {
+            val reply = withContext(Dispatchers.IO) {
+                runCatching { PhoneBrain(prefs).answer("Pasisveikink vienu trumpu sakiniu.") }
+                    .getOrElse { "✗ ${it.message}" }
+            }
+            claudeResult.text = reply
         }
     }
 

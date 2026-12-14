@@ -84,6 +84,45 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="20dp"
+            android:text="Be kompiuterio"
+            android:textColor="#4FD8FF"
+            android:textSize="16sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="Kai kompiuteris išjungtas, Jarvis veikia telefone: pažadina „Hey Jarvis“, kalbą atpažįsta Android, atsako Claude ir telefono balsas. Kompiuterio valdyti tada negalima. Claude telefone reikia Anthropic API rakto (console.anthropic.com, mokama pagal naudojimą). Be rakto telefonas pasako tik laiką ir datą."
+            android:textSize="13sp" />
+
+        <EditText
+            android:id="@+id/anthropicKey"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="Anthropic API raktas (sk-ant-...)"
+            android:importantForAutofill="no"
+            android:inputType="textPassword" />
+
+        <Button
+            android:id="@+id/testClaude"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:backgroundTint="#123A57"
+            android:text="Išsaugoti ir patikrinti Claude"
+            android:textColor="#FFFFFF" />
+
+        <TextView
+            android:id="@+id/claudeResult"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
             android:text="Pažadinimo žodis"
             android:textColor="#4FD8FF"
             android:textSize="16sp"

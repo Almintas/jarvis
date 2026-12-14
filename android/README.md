@@ -8,6 +8,19 @@ Telefonas fone klausosi žodžio **„Jarvis“**, kaip ir kompiuteris: galima s
 - Kalbos atpažinimas (Whisper) ir balsas (Leonas) veikia jūsų kompiuterio Jarvis serveryje, per `POST /voice` ir `POST /speak`.
 - Telefonas su kompiuteriu jungiasi per **Tailscale** (privatus užšifruotas tinklas). Serveris internete neatidaromas.
 
+## Be kompiuterio (telefono režimas)
+
+Kai kompiuteris išjungtas ar nepasiekiamas, Jarvis **automatiškai** persijungia į telefono režimą:
+
+- pažadinimas – **„Hey Jarvis“**, atpažįsta pats telefonas (žodį „Jarvis“ be „Hey“ atpažįsta tik kompiuteris);
+- komandą atpažįsta **Android** (Google kalbos atpažinimas, lietuviškai, reikia interneto);
+- atsako **Claude tiesiai iš telefono** (Anthropic API, su paieška internete orams ir naujienoms);
+- atsakymą pasako **telefono balsas** (Android „Teksto į kalbą“). Jei lietuviškai neskamba, telefone: *Nustatymai → Bendrasis valdymas → Teksto į kalbą → Google → įdiekite lietuvių balsą*.
+
+Kompiuterio veiksmai (Raid, Chrome, garsas, langai) šiame režime negalimi; Jarvis tai pasako. Kas 30 s telefonas patikrina kompiuterį ir, kai šis vėl pasiekiamas, grįžta prie įprasto režimo su Leono balsu.
+
+Claude telefone reikia **Anthropic API rakto** (console.anthropic.com → API Keys; mokama pagal naudojimą, atskirai nuo Claude Pro). Įveskite jį nustatymuose ir spauskite **Išsaugoti ir patikrinti Claude**. Be rakto telefonas pasako tik laiką ir datą. Programėlę galima naudoti ir visai be kompiuterio: užtenka API rakto, serverio adresą galima palikti tuščią.
+
 ## 1. Kompiuteris: leisti telefonui pasiekti serverį
 
 1. Įdiekite [Tailscale](https://tailscale.com/download) kompiuteryje ir telefone (Play parduotuvėje „Tailscale“), abiejuose prisijunkite ta pačia paskyra. Nemokama.
@@ -58,6 +71,9 @@ app/src/main/java/lt/jarvis/android/
   JarvisService.kt      fono paslauga: mikrofonas, pažadinimas, komanda, atsakymas
   CommandRecorder.kt    komandos įrašymas iki tylos, WAV
   JarvisApi.kt          /hear, /command, /voice, /speak, /state, /health su Bearer slaptažodžiu
+  PhoneBrain.kt         telefono režimas: Claude per Anthropic Java SDK (paieška internete, trumpa pokalbio atmintis)
+  PhoneRecognizer.kt    telefono režimas: Android SpeechRecognizer (lt-LT)
+  PhoneSpeech.kt        telefono režimas: Android TextToSpeech
   MainActivity.kt       HUD ekranas (jarvis/static/hud.html, įdedamas surinkimo metu)
   SettingsActivity.kt   nustatymai
   JarvisTileService.kt  greitųjų nustatymų mygtukas
