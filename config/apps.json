@@ -27,6 +27,20 @@
       "command": ["%ProgramFiles%\\Google\\Chrome\\Application\\chrome.exe"],
       "aliases": ["chrome", "google chrome", "chromas", "chroma", "kromas", "kroma", "narsykle", "narsykles", "narsykle chrome"],
       "processes": ["chrome.exe"]
+    },
+    "spotify": {
+      "name": "Spotify",
+      "description": "Spotify muzikos programa",
+      "uri": "spotify:",
+      "aliases": ["spotify", "spotifai", "spotifaj", "spotifa", "spotifajus", "spotifaju", "spotifaju programa"],
+      "processes": ["Spotify.exe"]
+    },
+    "discord": {
+      "name": "Discord",
+      "description": "Discord pokalbių programa",
+      "command": ["%LOCALAPPDATA%\\Discord\\Update.exe", "--processStart", "Discord.exe"],
+      "aliases": ["discord", "diskord", "diskorda", "diskordas", "discorda", "diskarda"],
+      "processes": ["Discord.exe"]
     }
   },
   "_alternatives": {

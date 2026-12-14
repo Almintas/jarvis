@@ -15,13 +15,17 @@ Asmeninis balso asistentas, kurio „smegenys“ yra Claude. Veikia Windows neš
 
 | Sritis | Pavyzdžiai (veikia be AI) | Įrankis |
 |---|---|---|
-| Programos | „paleisk Raid“, „uždaryk Chrome“ | `launch_app`, `close_app` (`config/apps.json`) |
+| Programos | „paleisk Raid“, „uždaryk Chrome“, „paleisk Spotify“, „uždaryk Discord“ | `launch_app`, `close_app` (`config/apps.json`) |
 | YouTube | „paleisk YouTube Believer“, „paleisk dainą Believer“, „YouTube lofi“, „ieškok YouTube kačių“ | `youtube_play`, `web_search` |
 | Svetainės ir paieška | „atidaryk Delfi“, „eik į 15min“, „Google orai Vilniuje“ | `open_website`, `web_search` (`config/sites.json`) |
 | Chrome kortelės | „nauja kortelė“, „uždaryk kortelę“, „kita kortelė“, „kortelė 3“, „atgal“, „perkrauk“, „per visą ekraną“, „atkurk kortelę“ | `chrome_control` |
 | Muzika ir garsas | „pauzė“, „tęsk“, „kita daina“, „garsiau“, „tyliau“, „nutildyk“, „garsas 30“ | `media_control` |
-| Langai | „parodyk darbalaukį“; per Claude: „uždaryk Notepad“, „perjunk į Discord“ | `window_control`, `list_windows` |
+| Langai | „parodyk darbalaukį“, „perjunk į Discord“; per Claude: „uždaryk Notepad“ | `window_control`, `list_windows` |
 | Terminalai | „uždaryk terminalus“ | `close_terminals` |
+| Spotify | „paleisk Believer per Spotify“, „Spotify Imagine Dragons“ (pauzė, kita daina – kaip ir muzikai) | `spotify_search` |
+| Discord | „išjunk mikrofoną“ / „įjunk mikrofoną“, „nutildyk Discord“ | `discord_control` |
+| Kompiuteris | „padaryk ekrano nuotrauką“, „užrakink kompiuterį“, „užmigdyk kompiuterį“, „išjunk kompiuterį“ → „taip“, „perkrauk kompiuterį“, „atšauk išjungimą“ | `screenshot`, `power_control`, `notifications` |
+| Žaidimų režimas | „žaidimų režimas“, „baik žaidimų režimą“ | `game_mode` (`config/game_mode.json`) |
 
 Kaip tai veikia ir kodėl saugu:
 
@@ -30,6 +34,11 @@ Kaip tai veikia ir kodėl saugu:
 - **Muzika ir garsas** – Windows medijos klavišai: veikia su YouTube, Spotify ir kt., net jei langas nesufokusuotas.
 - **Terminalai**: uždaromi tik tušti terminalai (cmd, PowerShell, Windows Terminal kortelės). Jei terminale kažkas veikia (pvz. serveris), Jarvis pasako, ką paliko, ir uždaro jį tik jums patvirtinus. Jarvio paties langai („JARVIS ... neuzdaryti“), VS Code ir Claude terminalai bei sistemos procesai niekada neliečiami.
 - **Langai** uždaromi gražiai (kaip paspaudus X), tad programa pati paklaus dėl neišsaugotų duomenų.
+- **Spotify** paieška atidaroma Spotify programoje (`spotify:search:...`); dainą iš rezultatų paspaudžiate patys arba sakote „pauzė“ / „tęsk“.
+- **Discord** mikrofonas ir garsas perjungiami Discord numatytaisiais klavišais (Ctrl+Shift+M, Ctrl+Shift+D): Jarvis trumpam perjungia į Discord langą ir grįžta į ankstesnį (pvz. žaidimą). Jei Discord nustatymuose klavišus pakeitėte, šios komandos neveiks.
+- **Išjungimas ir perkrovimas**: Jarvis pirmiausia paklausia „Ar tikrai?“, ir tik jums per 30 s atsakius „taip“ kompiuteris išsijungia po dar 30 s. „Atšauk išjungimą“ viską sustabdo.
+- **Ekrano nuotrauka** – Windows Win+PrintScreen: failas išsaugomas aplanke Paveikslėliai\Ekrano nuotraukos.
+- **Žaidimų režimas** uždaro `config/game_mode.json` nurodytas programas (tik iš `apps.json`) ir tuščius terminalus, nutildo Windows pranešimus ir paleidžia Raid. „Baik žaidimų režimą“ pranešimus vėl įjungia.
 - Visi veiksmai rašomi į `logs/actions.jsonl`.
 
 ## Struktūra

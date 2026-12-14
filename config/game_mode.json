@@ -1,0 +1,7 @@
+{
+  "_comment": "Žaidimų režimas („Jarvis, žaidimų režimas“). 'launch' – ką paleisti (programų ID iš apps.json). 'close_apps' – ką uždaryti prieš žaidžiant (tik programos iš apps.json su 'processes', pvz. \"chrome\", \"spotify\"). 'close_idle_terminals' – uždaryti tuščius terminalus (veikiantys ir Jarvio terminalai neliečiami). 'silence_notifications' – nutildyti Windows pranešimus, kol baigsite žaidimų režimą.",
+  "launch": ["raid"],
+  "close_apps": [],
+  "close_idle_terminals": true,
+  "silence_notifications": true
+}
