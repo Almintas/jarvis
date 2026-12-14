@@ -1,0 +1,320 @@
+"""Jarvio prižiūrėtojas: `python -m jarvis.run` (arba `jarvis.bat`).
+
+Vienu langu paleidžia serverį ir balso klientą, juos prižiūri ir pats atsinaujina:
+- jei serveris ar balso klientas nulūžta, paleidžia iš naujo (vis rečiau, jei lūžta nuolat);
+- kas JARVIS_UPDATE_CHECK minučių (numatyta 60) patikrina GitHub. Radęs naują versiją, palaukia, kol Jarvis
+  nieko nedaro bent JARVIS_UPDATE_IDLE sekundžių (pokalbio nepertraukia), atnaujina kodą, prireikus paketus,
+  paleidžia testus ir perkrauna. Jei testai nepraeina ar naujas serveris neatsako – grąžina seną versiją;
+- „Jarvis, atsinaujink“ – patikrina iškart.
+
+Išeinant kodu 3 prašoma paleisti prižiūrėtoją iš naujo (pasikeitė jo paties kodas); `jarvis.bat` tai daro.
+"""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import os
+import signal
+import subprocess
+import sys
+import time
+from collections import deque
+from pathlib import Path
+from typing import Callable
+
+from .config import ROOT, ConfigError, load_settings
+from .updater import REQUEST_FILE, Pending, Updater
+
+log = logging.getLogger("jarvis.run")
+
+RESTART_SELF = 3
+TICK_S = 2.0
+
+
+def _env_int(name: str, default: int) -> int:
+    try:
+        return max(int(os.environ.get(name, "").strip() or default), 0)
+    except ValueError:
+        return default
+
+
+class Child:
+    """Vienas Jarvio procesas (serveris ar balso klientas)."""
+
+    def __init__(self, name: str, module: str, python: str = sys.executable, root: Path = ROOT,
+                 popen: Callable = subprocess.Popen, clock: Callable[[], float] = time.monotonic):
+        self.name = name
+        self.module = module
+        self.python = python
+        self.root = root
+        self.popen = popen
+        self.clock = clock
+        self.proc = None
+        self.crashes: deque[float] = deque(maxlen=10)
+        self.next_start = 0.0
+        self.given_up = False
+
+    def start(self) -> None:
+        flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)  # kad gautų Ctrl+Break, o ne mūsų Ctrl+C
+        log.info("Paleidžiu %s", self.name)
+        self.proc = self.popen([self.python, "-m", self.module], cwd=self.root, creationflags=flags)
+        self.given_up = False
+
+    def alive(self) -> bool:
+        return self.proc is not None and self.proc.poll() is None
+
+    def stop(self, timeout: float = 15) -> None:
+        proc, self.proc = self.proc, None
+        if proc is None or proc.poll() is not None:
+            return
+        log.info("Stabdau %s", self.name)
+        try:
+            if os.name == "nt":
+                proc.send_signal(signal.CTRL_BREAK_EVENT)  # uvicorn tvarkingai baigia darbą
+            else:
+                proc.terminate()
+            proc.wait(timeout)
+        except (OSError, subprocess.TimeoutExpired):
+            proc.kill()
+            try:
+                proc.wait(5)
+            except subprocess.TimeoutExpired:
+                pass
+
+    def crashed(self) -> bool:
+        """True, jei procesas buvo paleistas ir pats baigėsi (nulūžo)."""
+        return self.proc is not None and self.proc.poll() is not None
+
+    def schedule_restart(self) -> float:
+        now = self.clock()
+        self.crashes.append(now)
+        recent = sum(1 for t in self.crashes if now - t < 600)
+        delay = min(5 * 2 ** max(recent - 1, 0), 300)
+        self.next_start = now + delay
+        self.proc = None
+        return delay
+
+
+class Supervisor:
+    def __init__(self, updater: Updater, children: list[Child], base_url: str, token: str, data_dir: Path,
+                 check_min: int = 60, idle_s: int = 120, http=None,
+                 clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep):
+        self.updater = updater
+        self.children = children
+        self.base_url = base_url.rstrip("/")
+        self.headers = {"Authorization": f"Bearer {token}", "X-Jarvis-Source": "updater"}
+        self.data_dir = Path(data_dir)
+        self.check_s = check_min * 60
+        self.idle_s = idle_s
+        self.http = http
+        self.clock = clock
+        self.sleep = sleep
+        self.next_check = clock() + 120  # pirmas patikrinimas po 2 min., kai viskas jau pasileido
+        self.pending: Pending | None = None
+        self.pending_manual = False
+        self.exit_code: int | None = None
+
+    # ---- ryšys su serveriu ----
+    def _client(self):
+        if self.http is None:
+            import httpx
+
+            self.http = httpx.Client(timeout=5)
+        return self.http
+
+    def _get(self, path: str) -> dict | None:
+        try:
+            r = self._client().get(self.base_url + path, headers=self.headers)
+            return r.json() if r.status_code == 200 else None
+        except Exception:
+            return None
+
+    def healthy(self) -> bool:
+        return (self._get("/health") or {}).get("status") == "ok"
+
+    def quiet(self, idle_s: float) -> bool:
+        """Ar galima perkrauti: Jarvis nekalba, negalvoja ir niekas su juo nebendravo bent idle_s sekundžių."""
+        act = self._get("/activity")
+        if act is None:
+            return True  # serveris neatsako – nėra ko pertraukti
+        return not act.get("busy") and float(act.get("idle_s", 0)) >= idle_s
+
+    def notify(self, text: str) -> None:
+        log.info("%s", text)
+        try:
+            self._client().post(self.base_url + "/notify", headers=self.headers,
+                                json={"text": text[:500], "kind": "update"})
+        except Exception:
+            pass
+
+    def wait_healthy(self, timeout: float = 120) -> bool:
+        end = self.clock() + timeout
+        while self.clock() < end:
+            if self.healthy():
+                return True
+            server = self.children[0]
+            if server.crashed():
+                return False
+            self.sleep(2)
+        return False
+
+    # ---- procesai ----
+    def start_all(self) -> None:
+        for c in self.children:
+            c.start()
+
+    def stop_all(self) -> None:
+        for c in reversed(self.children):
+            c.stop()
+
+    def restart_all(self) -> bool:
+        self.stop_all()
+        self.start_all()
+        return self.wait_healthy()
+
+    def watch_children(self) -> None:
+        now = self.clock()
+        for c in self.children:
+            if c.given_up:
+                continue
+            if c.crashed():
+                code = c.proc.returncode
+                delay = c.schedule_restart()
+                recent = sum(1 for t in c.crashes if now - t < 600)
+                if c.name != "serveris" and recent >= 5:
+                    c.given_up = True
+                    self.notify(f"Jarvio {c.name} nuolat lūžta (kodas {code}), daugiau nebeperleidžiu. "
+                                "Pažiūrėkite Jarvio langą.")
+                    continue
+                log.warning("%s baigėsi (kodas %s), paleisiu po %d s", c.name, code, delay)
+            elif c.proc is None and c.next_start and now >= c.next_start:
+                c.next_start = 0.0
+                c.start()
+
+    # ---- atnaujinimas ----
+    def take_request(self) -> bool:
+        flag = self.data_dir / REQUEST_FILE
+        if flag.exists():
+            try:
+                flag.unlink()
+            except OSError:
+                pass
+            return True
+        return False
+
+    def tick(self) -> None:
+        self.watch_children()
+        manual = self.take_request()
+        now = self.clock()
+        if self.pending is None and (manual or (self.check_s and now >= self.next_check)):
+            self.next_check = now + (self.check_s or 3600)
+            found = self.updater.check()
+            if isinstance(found, str):
+                if manual:
+                    self.notify("Jarvis jau naujausios versijos." if found == "naujausia" else found)
+                elif found != "naujausia":
+                    log.info("Atnaujinimas praleistas: %s", found)
+                return
+            self.pending, self.pending_manual = found, manual
+            log.info("Rasta nauja versija %s (%d pakeitimai), laukiu ramios minutės", found.new[:7], found.commits)
+            if manual:
+                self.notify("Radau naują versiją. Atsinaujinsiu, kai baigsime kalbėti.")
+        if self.pending is not None and self.quiet(10 if self.pending_manual else self.idle_s):
+            pending, self.pending = self.pending, None
+            self.install(pending)
+
+    def install(self, p: Pending) -> None:
+        result = self.updater.apply(p)
+        if not result.ok:
+            self.notify(result.text)
+            return
+        if p.self_changed:
+            # Prižiūrėtojo kodas pasikeitė: jarvis.bat paleis jį (ir viską kitą) iš naujo
+            self.updater.save_state(announce=result.text, pending_files=p.files)
+            self.stop_all()
+            self.exit_code = RESTART_SELF
+            return
+        if not self.restart_all() or not self.voice_survives():
+            self.updater.rollback(p, "Nauja versija nepasileido.")
+            self.restart_all()
+            self.notify("Nauja Jarvio versija nepasileido, todėl grąžinau ankstesnę. Pažiūrėkite Jarvio langą.")
+            return
+        self.notify(result.text)
+
+    def voice_survives(self, wait_s: float = 20) -> bool:
+        voice = [c for c in self.children[1:] if not c.given_up]
+        if not voice:
+            return True
+        self.sleep(wait_s)
+        return all(c.alive() for c in voice)
+
+    def announce_after_self_restart(self) -> None:
+        text = self.updater.state().get("announce")
+        if text:
+            self.updater.save_state(announce="")
+            self.notify(text)
+
+    def rollback_self_update(self) -> bool:
+        """Po prižiūrėtojo atsinaujinimo serveris nepasileido: grąžina ankstesnę versiją ir paleidžia iš naujo."""
+        state = self.updater.state()
+        if not state.get("announce") or not state.get("previous") or not state.get("version"):
+            return False
+        p = Pending(state["previous"], state["version"], 0, list(state.get("pending_files") or []))
+        self.stop_all()
+        self.updater.rollback(p, "Nauja versija nepasileido.")
+        self.updater.save_state(previous="", announce="Nauja Jarvio versija nepasileido, todėl grąžinau "
+                                                      "ankstesnę. Pažiūrėkite Jarvio langą.")
+        return True
+
+    def run(self) -> int:
+        self.updater.save_state(supervisor_pid=os.getpid())
+        self.start_all()
+        if self.wait_healthy():
+            self.announce_after_self_restart()
+        elif self.rollback_self_update():
+            return RESTART_SELF
+        try:
+            while self.exit_code is None:
+                self.tick()
+                self.sleep(TICK_S)
+        except KeyboardInterrupt:
+            log.info("Baigiu darbą")
+            self.exit_code = 0
+        finally:
+            self.stop_all()
+            self.updater.save_state(supervisor_pid=0)
+        return self.exit_code
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="python -m jarvis.run", description="Jarvis: serveris, balsas ir atnaujinimai")
+    parser.add_argument("--no-voice", action="store_true", help="be balso kliento (tik serveris)")
+    args = parser.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s  %(message)s", datefmt="%H:%M:%S")
+
+    try:
+        settings = load_settings()
+    except ConfigError as exc:
+        print(f"Nustatymų klaida: {exc}", file=sys.stderr)
+        return 2
+    voice = not args.no_voice and os.environ.get("JARVIS_RUN_VOICE", "1").strip().lower() not in ("0", "ne", "false")
+    data_dir = settings.data_dir or ROOT / "data"
+    host = "127.0.0.1" if settings.host in ("0.0.0.0", "::", "") else settings.host
+    children = [Child("serveris", "jarvis.server")]
+    if voice:
+        children.append(Child("balso klientas", "jarvis.voice"))
+    updater = Updater(data_dir, branch=os.environ.get("JARVIS_UPDATE_BRANCH", "main").strip() or "main", voice=voice,
+                      run_tests=os.environ.get("JARVIS_UPDATE_TESTS", "1").strip() not in ("0", "ne", "false"))
+    sup = Supervisor(updater, children, f"http://{host}:{settings.port}", settings.token, data_dir,
+                     check_min=_env_int("JARVIS_UPDATE_CHECK", 60), idle_s=_env_int("JARVIS_UPDATE_IDLE", 120))
+    if sup.healthy():
+        print("Jarvio serveris jau veikia. Uždarykite seną serverio langą ir paleiskite iš naujo.", file=sys.stderr)
+        return 1
+    log.info("Jarvis paleistas (%s). Atnaujinimų tikrinimas: %s", updater.version(),
+             f"kas {sup.check_s // 60} min." if sup.check_s else "tik paprašius")
+    return sup.run()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

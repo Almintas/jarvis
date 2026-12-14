@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 
 from .action_log import ActionLog
 from .automations import Automations
+from .backup import Backup
 from .brain import Brain
 from .brain_pro import ProBrain, ProBrainError
 from .config import Settings, load_settings
@@ -37,6 +38,7 @@ from .tools.base import ToolError, Toolbox
 from .tools.launch_app import AppLauncher, load_allowlist
 from .translate import LANGS, TranslateCommands, TranslateError, Translator, parse as parse_translate
 from .tv import LgTv
+from .updater import UpdateCommands, Updater
 from .vacuum import Vacuum, VacuumWatcher
 from .voice.assistant import NOT_HEARD, has_words, split_wake
 from .voice.service import MAX_WAV_BYTES, BadAudio, VoiceService, read_wav
@@ -169,6 +171,8 @@ class DuplicateGuard:
 # Puslapis be slaptažodžio: jame nėra jokių duomenų, o slaptažodį jis klausia pats
 # ir siunčia jį su kiekviena /events ir /command užklausa.
 PUBLIC_PATHS = {"/hud"}
+# POST užklausos, kurios nėra žmogaus veikla (telefonas kas minutę praneša buvimą namie, skriptų pranešimai)
+PASSIVE_POSTS = {"/presence", "/notify"}
 
 
 def create_app(
@@ -193,6 +197,8 @@ def create_app(
     personality: Personality | None = None,
     faces: FaceId | None = None,
     greeter: Greeter | None = None,
+    backup: Backup | None = None,
+    updates: UpdateCommands | None = None,
 ) -> FastAPI:
     hub = hub or StateHub()
     dup_guard = DuplicateGuard()
@@ -282,6 +288,13 @@ def create_app(
     automations.execute = run_automation_command
     router.automations = automations
     toolbox.extra.setdefault("automation", automations.tool())
+    # Atsarginės kopijos („padaryk atsarginę kopiją“) ir paties Jarvio atnaujinimas („Jarvis, atsinaujink“)
+    backup = backup or Backup(data_dir, settings.backup_password, settings.backup_repo, settings.backup_token,
+                              settings.backup_dir, settings.backup_hours, announcer=daily.announcer, log_=log)
+    updates = updates or UpdateCommands(Updater(data_dir))
+    for t in (backup.tool(), updates.tool()):
+        toolbox.extra.setdefault(t.name, t)
+    router.early += [updates, backup]
     daily.scheduler.start()
     vacuum_watch.start()
     jobs.start()
@@ -291,9 +304,32 @@ def create_app(
     guard.start()
     automations.start()
     greeter.start()
+    backup.start()
 
     # Jokių /docs ar /openapi.json: serveris neatskleidžia savo struktūros be slaptažodžio
     app = FastAPI(title="Jarvis", docs_url=None, redoc_url=None, openapi_url=None)
+
+    # Ar Jarvis dabar kuo nors užsiėmęs: prižiūrėtojas (python -m jarvis.run) neperkrauna vidury pokalbio
+    activity = {"last": time.monotonic(), "inflight": 0}
+
+    @app.middleware("http")
+    async def track_activity(request: Request, call_next):
+        if request.method != "POST" or request.url.path in PASSIVE_POSTS:
+            return await call_next(request)
+        activity["inflight"] += 1
+        activity["last"] = time.monotonic()
+        try:
+            return await call_next(request)
+        finally:
+            activity["inflight"] -= 1
+            activity["last"] = time.monotonic()
+
+    @app.get("/activity")
+    def get_activity() -> dict:
+        now = time.monotonic()
+        stuck = now - hub.changed_at > 600  # „kalbu“ be pabaigos (klientas dingo) – nelaikome užimtu
+        busy = activity["inflight"] > 0 or (hub.current.get("state") != "idle" and not stuck)
+        return {"busy": busy, "idle_s": round(now - max(activity["last"], hub.changed_at), 1)}
 
     @app.middleware("http")
     async def require_token(request: Request, call_next):
@@ -620,6 +656,8 @@ def create_app(
     app.state.faces = faces
     app.state.greeter = greeter
     app.state.dashboard = dashboard
+    app.state.backup = backup
+    app.state.updates = updates
     return app
 
 

@@ -26,3 +26,6 @@ data/
 
 # Atsisiųsti modeliai (balso atpažinimas)
 models/
+
+# Failai, išsaugoti prieš atkuriant atsarginę kopiją
+backups/
