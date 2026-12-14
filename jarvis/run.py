@@ -99,6 +99,7 @@ class Child:
 class Supervisor:
     def __init__(self, updater: Updater, children: list[Child], base_url: str, token: str, data_dir: Path,
                  check_min: int = 60, idle_s: int = 120, http=None,
+                 open_hud: Callable[[], None] | None = None,
                  clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep):
         self.updater = updater
         self.children = children
@@ -108,6 +109,7 @@ class Supervisor:
         self.check_s = check_min * 60
         self.idle_s = idle_s
         self.http = http
+        self.open_hud = open_hud
         self.clock = clock
         self.sleep = sleep
         self.next_check = clock() + 120  # pirmas patikrinimas po 2 min., kai viskas jau pasileido
@@ -271,7 +273,13 @@ class Supervisor:
         self.updater.save_state(supervisor_pid=os.getpid())
         self.start_all()
         if self.wait_healthy():
+            self_restart = bool(self.updater.state().get("announce"))
             self.announce_after_self_restart()
+            if self.open_hud and not self_restart:  # po savaiminio atnaujinimo HUD langas jau atidarytas
+                try:
+                    self.open_hud()
+                except Exception as exc:
+                    log.warning("Nepavyko atidaryti HUD: %s", exc)
         elif self.rollback_self_update():
             return RESTART_SELF
         try:
@@ -287,9 +295,42 @@ class Supervisor:
         return self.exit_code
 
 
+def _edge_path() -> str | None:
+    for base in (os.environ.get("ProgramFiles(x86)"), os.environ.get("ProgramFiles"), os.environ.get("LOCALAPPDATA")):
+        if base:
+            exe = Path(base) / "Microsoft" / "Edge" / "Application" / "msedge.exe"
+            if exe.exists():
+                return str(exe)
+    return None
+
+
+def hud_opener(base_url: str, token: str, popen: Callable = subprocess.Popen,
+               edge: Callable[[], str | None] = _edge_path, browser: Callable[[str], object] | None = None):
+    """Grąžina funkciją, kuri atidaro HUD atskirame Edge lange (be adreso juostos).
+
+    Slaptažodis perduodamas po # (į serverį nesiunčiamas): HUD jį išsaugo ir iškart pašalina iš adreso.
+    """
+    from urllib.parse import quote
+
+    url = f"{base_url.rstrip('/')}/hud#token={quote(token, safe='')}"
+
+    def open_hud() -> None:
+        exe = edge()
+        if exe:
+            popen([exe, f"--app={url}"])
+        else:
+            import webbrowser
+
+            (browser or webbrowser.open)(url)
+        log.info("Atidariau HUD ekraną")
+
+    return open_hud
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m jarvis.run", description="Jarvis: serveris, balsas ir atnaujinimai")
     parser.add_argument("--no-voice", action="store_true", help="be balso kliento (tik serveris)")
+    parser.add_argument("--no-hud", action="store_true", help="neatidaryti HUD ekrano")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s  %(message)s", datefmt="%H:%M:%S")
 
@@ -306,7 +347,10 @@ def main(argv: list[str] | None = None) -> int:
         children.append(Child("balso klientas", "jarvis.voice"))
     updater = Updater(data_dir, branch=os.environ.get("JARVIS_UPDATE_BRANCH", "main").strip() or "main", voice=voice,
                       run_tests=os.environ.get("JARVIS_UPDATE_TESTS", "1").strip() not in ("0", "ne", "false"))
-    sup = Supervisor(updater, children, f"http://{host}:{settings.port}", settings.token, data_dir,
+    base_url = f"http://{host}:{settings.port}"
+    hud = not args.no_hud and os.environ.get("JARVIS_RUN_HUD", "1").strip().lower() not in ("0", "ne", "false")
+    sup = Supervisor(updater, children, base_url, settings.token, data_dir,
+                     open_hud=hud_opener(base_url, settings.token) if hud else None,
                      check_min=_env_int("JARVIS_UPDATE_CHECK", 60), idle_s=_env_int("JARVIS_UPDATE_IDLE", 120))
     if sup.healthy():
         print("Jarvio serveris jau veikia. Uždarykite seną serverio langą ir paleiskite iš naujo.", file=sys.stderr)

@@ -407,7 +407,9 @@ Jarvis turi animuotą švytintį apskritimą, kuris rodo, ką asistentas daro:
 | Galvoju | gintarinė | Žiedai sukasi greičiau, bėga „radaro“ šviesa |
 | Kalbu | šviesiai mėlyna | Spinduliai juda pagal kalbą, apačioje rodomas atsakymas |
 
-Kai serveris veikia, atidarykite **http://127.0.0.1:8765/hud** ir įveskite `JARVIS_TOKEN` (išsaugomas tik toje naršyklėje). Komandas galima rašyti apačioje esančiame laukelyje.
+Paleidus per `jarvis.bat`, HUD atsidaro pats atskirame Edge lange (be adreso juostos) ir slaptažodžio klausti nereikia. Kad neatsidarytų: `.env` faile `JARVIS_RUN_HUD=0`.
+
+Rankiniu būdu: kai serveris veikia, atidarykite **http://127.0.0.1:8765/hud** ir įveskite `JARVIS_TOKEN` (išsaugomas tik toje naršyklėje). Komandas galima rašyti apačioje esančiame laukelyje.
 
 Kaip atskirą langą be naršyklės juostų (Windows, Edge):
 
