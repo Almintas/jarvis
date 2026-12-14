@@ -18,7 +18,7 @@ SAMPLE_RATE = 16000
 # Neutralus sakinys: Whisper kartais „pakartoja“ užuominą triukšme, todėl joje neturi būti komandų.
 PROMPT = "Pokalbis su asistentu Jarvis."
 # Dažni žodžiai, kuriuos Whisper turi užrašyti teisingai (be „Jarvis“, kad triukšme nekiltų pažadinimas)
-HOTWORDS = "paleisk uždaryk išjunk atidaryk Raid"
+HOTWORDS = "paleisk įjunk uždaryk išjunk atidaryk Raid"
 
 
 def _add_cuda_dll_dirs() -> None:

@@ -27,6 +27,9 @@ CLOSE_VERBS = {
     "baik", "baikite", "stabdyk", "sustabdyk", "close", "quit", "exit", "kill",
     "isciunk", "isciung",  # taip Whisper kartais užrašo „išjunk“
 }
+# Whisper „įjunk“ dažnai užrašo kaip „išjunk“. Jei „išjunk X“, o X neveikia, vartotojas beveik visada
+# norėjo jį įjungti, todėl paleidžiame (o „uždaryk X“ lieka tik uždarymu).
+MISHEARD_ON_VERBS = {"isjunk", "isjunkite", "isjungti", "isciunk", "isciung"}
 # Kiek panašus turi būti žodis, kad atpažintume ir kreivai užrašytą („uzdarik“, „kreid“)
 FUZZY_CUTOFF = 0.75
 FILLER = {"jarvis", "jarvi", "prasau", "pone", "man", "gal", "gali", "galetum", "galite", "please", "jau", "dabar", "greitai", "tuoj", "tuojau", "nu"}
@@ -64,6 +67,7 @@ class CommandRouter:
         self.automations = None  # automatizacijos („kai išeinu iš namų, įjunk siurblį“); nustato serveris
         self.early: list = []  # tikrinama prieš atmintį („išmok mano veidą“ – ne faktas įsiminti); nustato serveris
         self.personality = None  # Jarvio charakteris: kartais šmaikšti frazė prie atsakymo; nustato serveris
+        self._last_verb = ""
         self.aliases: dict[str, str] = {}
         for app in launcher.apps.values():
             for alias in (app.app_id, *app.aliases):
@@ -78,6 +82,7 @@ class CommandRouter:
         if verb is None:
             return None
         tool = "launch_app" if verb in LAUNCH_VERBS else "close_app"
+        self._last_verb = verb
         name = _closest(" ".join(words[1:]), self.aliases)
         app_id = self.aliases.get(name) if name else None
         if app_id is None or (tool == "close_app" and app_id not in self.launcher.closable):
@@ -140,6 +145,10 @@ class CommandRouter:
             else:
                 app, was_running = self.launcher.close(app_id)
                 reply = f"Uždariau {app.name}." if was_running else f"{app.name} ir taip neveikia."
+                if not was_running and self._last_verb in MISHEARD_ON_VERBS:
+                    tool = "launch_app"  # tikriausiai buvo „įjunk“
+                    app = self.launcher.launch(app_id)
+                    reply = f"Paleidžiu {app.name}."
         except (AppNotAllowed, LaunchFailed) as exc:
             entry = {"tool": tool, "app_id": app_id, "ok": False, "error": str(exc), "via": "router"}
             self.log.write("tool_call", request=text, **entry)
