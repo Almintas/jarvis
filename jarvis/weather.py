@@ -111,6 +111,30 @@ class Weather:
         desc = WMO.get(code, "")
         return f"{DAY_WORDS[day]} {where} {span}{', ' + desc if desc else ''}{rain_part}."
 
+    def data(self, city: str = "") -> dict:
+        """Orai ekrano skydeliui (HUD): dabar ir trijų dienų prognozė skaičiais."""
+        city = (city or "").strip() or self.default_city
+        try:
+            lat, lon, name = self._place(city)
+            data = self._forecast(lat, lon)
+        except httpx.HTTPError as exc:
+            raise ToolError("Nepavyko gauti orų (ar yra internetas?).") from exc
+        cur = data.get("current") or {}
+        out: dict = {"city": name, "now": None, "days": []}
+        if "temperature_2m" in cur:
+            code = cur.get("weather_code")
+            out["now"] = {"temp": cur.get("temperature_2m"), "feels": cur.get("apparent_temperature"),
+                          "wind": cur.get("wind_speed_10m"), "code": code, "desc": WMO.get(code, "")}
+        daily = data.get("daily") or {}
+        lows, highs = daily.get("temperature_2m_min") or [], daily.get("temperature_2m_max") or []
+        codes, rains = daily.get("weather_code") or [], daily.get("precipitation_probability_max") or []
+        dates = daily.get("time") or []
+        for i in range(min(len(lows), len(highs), 3)):
+            code = codes[i] if i < len(codes) else None
+            out["days"].append({"date": dates[i] if i < len(dates) else "", "lo": lows[i], "hi": highs[i],
+                                "code": code, "desc": WMO.get(code, ""), "rain": rains[i] if i < len(rains) else None})
+        return out
+
     def tool(self) -> Tool:
         return tool(
             "weather",
