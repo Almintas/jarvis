@@ -1,0 +1,395 @@
+package lt.jarvis.android
+
+import android.util.Log
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.IOException
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.HttpURLConnection
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.net.URL
+import java.net.URLEncoder
+import java.security.SecureRandom
+import java.security.cert.X509Certificate
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLContext
+import javax.net.ssl.TrustManager
+import javax.net.ssl.X509TrustManager
+
+/**
+ * Siurblys ir LG televizorius tiesiai iš telefono, kai kompiuteris išjungtas (telefonas turi būti namų Wi-Fi).
+ * Nustatymus (IP, tokeną, televizoriaus raktą) telefonas pasiima iš kompiuterio, kol šis įjungtas: GET /home/devices.
+ */
+class HomeDevices(private val prefs: Prefs) {
+    private var miio: Pair<String, Miio>? = null
+
+    private fun config(): JSONObject = runCatching { JSONObject(prefs.homeDevices) }.getOrDefault(JSONObject())
+
+    val vacuumName: String
+        get() = config().optJSONObject("vacuum")?.optString("name")?.ifBlank { null } ?: "Siurbikas"
+
+    /** Komanda -> atsakymas, arba null, jei tai ne siurblio ar televizoriaus komanda. */
+    fun handle(text: String): String? {
+        val cmd = HomeCommands.parse(text, vacuumName) ?: return null
+        return try {
+            when (cmd) {
+                is HomeCommand.Vacuum -> vacuum(cmd.action)
+                is HomeCommand.Tv -> tv(cmd)
+            }
+        } catch (e: HomeException) {
+            e.message
+        } catch (e: Exception) {
+            Log.e(TAG, "home", e)
+            "Nepavyko: ${e.message ?: "nežinoma klaida"}."
+        }
+    }
+
+    // ---------------- Siurblys ----------------
+
+    private fun vacuum(action: String): String {
+        val v = config().optJSONObject("vacuum")
+            ?: return "Siurblio nustatymų telefone dar nėra. Kai kompiuteris bus įjungtas, telefonas juos pasiims pats."
+        val name = v.optString("name", "Siurbikas")
+        val client = client(v.getString("ip"), v.getString("token"))
+        val model = v.optString("model")
+        if (model.startsWith("roborock.") || model.startsWith("rockrobo.")) {
+            when (action) {
+                "status" -> {
+                    val st = (client.send("get_status") as? JSONArray)?.optJSONObject(0) ?: JSONObject()
+                    val state = ROBOROCK[st.optInt("state", -1)] ?: "nežinomos būsenos"
+                    return "$name $state, baterija ${st.optInt("battery")} procentų."
+                }
+                "dock" -> { client.send("app_stop"); client.send("app_charge") }
+                "start" -> client.send("app_start")
+                "pause" -> client.send("app_pause")
+                else -> client.send("app_stop")
+            }
+            return done(name, action)
+        }
+        val spec = v.optJSONObject("spec") ?: JSONObject()
+        fun ids(key: String, fallback: IntArray?): IntArray? =
+            spec.optJSONArray(key)?.let { intArrayOf(it.getInt(0), it.getInt(1)) } ?: fallback
+        if (action == "status") {
+            val status = ids("status", intArrayOf(2, 1))!!
+            val battery = ids("battery", intArrayOf(3, 1))!!
+            val params = JSONArray()
+                .put(JSONObject().put("did", "0").put("siid", status[0]).put("piid", status[1]))
+                .put(JSONObject().put("did", "1").put("siid", battery[0]).put("piid", battery[1]))
+            val result = client.send("get_properties", params) as? JSONArray ?: JSONArray()
+            var state = ""
+            var level = -1
+            for (i in 0 until result.length()) {
+                val item = result.getJSONObject(i)
+                if (item.optInt("code", 0) != 0) continue
+                when (item.optString("did")) {
+                    "0" -> state = statusText(spec.optJSONObject("status_names")?.optString(item.optString("value")).orEmpty())
+                    "1" -> level = item.optInt("value", -1)
+                }
+            }
+            val parts = listOfNotNull(if (state.isNotEmpty()) "$name $state" else name,
+                if (level >= 0) "baterija $level ${PhoneTools.plural(level.toLong(), "procentas", "procentai", "procentų")}" else null)
+            return parts.joinToString(", ") + "."
+        }
+        val target = when (action) {
+            "start" -> ids("start", intArrayOf(2, 1))
+            "dock" -> ids("dock", intArrayOf(3, 1))
+            "pause" -> ids("pause", null) ?: ids("stop", intArrayOf(2, 2))
+            else -> ids("stop", null) ?: ids("pause", intArrayOf(2, 2))
+        }!!
+        val result = client.send(
+            "action",
+            JSONObject().put("did", "jarvis").put("siid", target[0]).put("aiid", target[1]).put("in", JSONArray()),
+        )
+        val code = (result as? JSONObject)?.optInt("code", 0) ?: 0
+        if (code != 0) return "Siurblys šios komandos nepriėmė (kodas $code)."
+        return done(name, action)
+    }
+
+    private fun client(ip: String, token: String): Miio {
+        miio?.let { (k, c) -> if (k == "$ip/$token") return c }
+        return Miio(ip, token).also { miio = "$ip/$token" to it }
+    }
+
+    private fun done(name: String, action: String) = when (action) {
+        "start" -> "$name pradeda valyti."
+        "dock" -> "$name grįžta į bazę."
+        else -> "$name sustabdytas."
+    }
+
+    // ---------------- Televizorius ----------------
+
+    private fun tv(cmd: HomeCommand.Tv): String {
+        val t = config().optJSONObject("tv")
+            ?: return "Televizoriaus nustatymų telefone dar nėra. Kai kompiuteris bus įjungtas, telefonas juos pasiims pats."
+        val ip = t.getString("ip")
+        if (cmd.action == "on") {
+            val mac = t.optString("mac")
+            if (mac.isBlank()) return "Nežinau televizoriaus MAC adreso, todėl įjungti negaliu."
+            wakeOnLan(mac)
+            return "Įjungiu televizorių."
+        }
+        val netcast = when (t.optString("kind")) {
+            "netcast" -> true
+            "webos" -> false
+            else -> !portOpen(ip, 3001) && !portOpen(ip, 3000) && portOpen(ip, 8080)
+        }
+        return if (netcast) netcast(ip, t.optString("netcast_key"), cmd) else webos(ip, t, cmd)
+    }
+
+    private fun webos(ip: String, t: JSONObject, cmd: HomeCommand.Tv): String {
+        val step = cmd.amount.coerceIn(1, 20).takeIf { cmd.amount > 0 } ?: 3
+        val (calls, reply) = when (cmd.action) {
+            "off" -> listOf("ssap://system/turnOff" to null) to "Išjungiu televizorių."
+            "volume_up" -> List(step) { "ssap://audio/volumeUp" to null } to "Televizorius garsiau."
+            "volume_down" -> List(step) { "ssap://audio/volumeDown" to null } to "Televizorius tyliau."
+            "set_volume" -> listOf("ssap://audio/setVolume" to JSONObject().put("volume", cmd.amount.coerceIn(0, 100))) to
+                "Televizoriaus garsas ${cmd.amount.coerceIn(0, 100)}."
+            "mute" -> listOf("ssap://audio/setMute" to JSONObject().put("mute", true)) to "Televizorius nutildytas."
+            "channel_up" -> listOf("ssap://tv/channelUp" to null) to "Kitas kanalas."
+            "channel_down" -> listOf("ssap://tv/channelDown" to null) to "Ankstesnis kanalas."
+            "play" -> listOf("ssap://media.controls/play" to null) to "Tęsiu."
+            "pause" -> listOf("ssap://media.controls/pause" to null) to "Pauzė."
+            "pair" -> listOf("ssap://system.notifications/createToast" to JSONObject().put("message", "Jarvis prijungtas")) to
+                "Televizorius susietas su Jarvis."
+            "input" -> {
+                val id = "HDMI_" + (cmd.value.filter(Char::isDigit).ifEmpty { "1" })
+                listOf("ssap://tv/switchInput" to JSONObject().put("inputId", id)) to "Perjungiu į ${id.replace('_', ' ')}."
+            }
+            "open_app" -> {
+                val app = APPS[cmd.value] ?: return "Nežinau, kaip atidaryti „${cmd.value}“."
+                listOf("ssap://system.launcher/launch" to JSONObject().put("id", app.first)) to "Atidarau ${app.second} televizoriuje."
+            }
+            "youtube" -> {
+                val video = if (cmd.value.isNotBlank()) firstVideo(cmd.value) else null
+                val payload = JSONObject().put("id", "youtube.leanback.v4")
+                if (video != null) payload.put("contentId", video).put("params", JSONObject().put("contentTarget", "v=$video"))
+                listOf("ssap://system.launcher/launch" to payload) to
+                    (if (video != null) "Paleidžiu YouTube televizoriuje: ${cmd.value}." else "Atidarau YouTube televizoriuje.")
+            }
+            else -> return "Šios komandos televizorius nepalaiko."
+        }
+        WebOsSession(ip, t.optString("client_key")) { newKey ->
+            val cfg = config()
+            cfg.optJSONObject("tv")?.put("client_key", newKey)
+            prefs.homeDevices = cfg.toString()
+        }.use { session -> calls.forEach { (uri, payload) -> session.request(uri, payload) } }
+        return reply
+    }
+
+    private fun netcast(ip: String, key: String, cmd: HomeCommand.Tv): String {
+        val codes = mapOf("off" to 1, "volume_up" to 24, "volume_down" to 25, "mute" to 26, "channel_up" to 27,
+            "channel_down" to 28, "play" to 33, "pause" to 34, "input" to 47)
+        val code = codes[cmd.action] ?: return "Senas LG televizorius šios komandos nepalaiko."
+        if (key.isBlank()) return "Senam LG televizoriui reikia poravimo kodo: susiekite jį per kompiuterį."
+        fun post(path: String, xml: String): Int {
+            val conn = URL("http://$ip:8080$path").openConnection() as HttpURLConnection
+            try {
+                conn.requestMethod = "POST"
+                conn.connectTimeout = 4000
+                conn.readTimeout = 5000
+                conn.doOutput = true
+                conn.setRequestProperty("Content-Type", "application/atom+xml")
+                conn.setRequestProperty("User-Agent", "Linux/2.6.18 UDAP/2.0")
+                conn.outputStream.use { it.write(xml.toByteArray()) }
+                return conn.responseCode
+            } finally {
+                conn.disconnect()
+            }
+        }
+        try {
+            val head = "<?xml version=\"1.0\" encoding=\"utf-8\"?>"
+            if (post("/roap/api/auth", "$head<auth><type>AuthReq</type><value>$key</value></auth>") != 200) {
+                return "Televizorius nepriėmė poravimo kodo."
+            }
+            val times = if (cmd.action.startsWith("volume")) (cmd.amount.takeIf { it > 0 } ?: 3).coerceAtMost(20) else 1
+            repeat(times) {
+                post("/roap/api/command", "$head<command><name>HandleKeyInput</name><value>$code</value></command>")
+            }
+        } catch (e: IOException) {
+            throw HomeException(TV_OFF)
+        }
+        return mapOf("off" to "Išjungiu televizorių.", "volume_up" to "Televizorius garsiau.",
+            "volume_down" to "Televizorius tyliau.", "channel_up" to "Kitas kanalas.",
+            "channel_down" to "Ankstesnis kanalas.", "pause" to "Pauzė.", "play" to "Tęsiu.")[cmd.action] ?: "Gerai."
+    }
+
+    /** Pirmas YouTube paieškos rezultatas (video ID); be interneto – null. */
+    private fun firstVideo(query: String): String? = try {
+        val conn = URL("https://www.youtube.com/results?search_query=" + URLEncoder.encode(query, "UTF-8"))
+            .openConnection() as HttpURLConnection
+        conn.connectTimeout = 5000
+        conn.readTimeout = 6000
+        conn.setRequestProperty("Accept-Language", "lt,en;q=0.8")
+        conn.setRequestProperty("Cookie", "SOCS=CAI")
+        val html = conn.inputStream.use { String(it.readBytes()) }
+        Regex("\"videoRenderer\":\\{\"videoId\":\"([\\w-]{11})\"").find(html)?.groupValues?.get(1)
+    } catch (e: IOException) {
+        null
+    }
+
+    companion object {
+        private const val TAG = "JarvisHome"
+        const val TV_OFF = "Televizorius išjungtas arba nepasiekiamas. Ar telefonas namų Wi-Fi tinkle?"
+        private val APPS = mapOf(
+            "youtube" to ("youtube.leanback.v4" to "YouTube"), "netflix" to ("netflix" to "Netflix"),
+            "spotify" to ("spotify-beehive" to "Spotify"), "prime" to ("amazon" to "Prime Video"),
+            "disney" to ("com.disney.disneyplus-prod" to "Disney+"), "browser" to ("com.webos.app.browser" to "naršyklę"),
+        )
+        private val ROBOROCK = mapOf(
+            2 to "miega", 3 to "stovi ir laukia", 5 to "valo", 6 to "grįžta į bazę", 8 to "kraunasi bazėje",
+            10 to "sustabdytas", 12 to "turi klaidą", 100 to "stovi bazėje, pilnai įkrautas",
+        )
+        private val STATUS = listOf(
+            "go charging" to "grįžta į bazę", "returning" to "grįžta į bazę",
+            "charging completed" to "stovi bazėje, pilnai įkrautas", "fully charged" to "stovi bazėje, pilnai įkrautas",
+            "charging" to "kraunasi bazėje", "mopping" to "plauna grindis", "sweep" to "valo", "clean" to "valo",
+            "pause" to "sustabdytas", "idle" to "stovi ir laukia", "sleep" to "miega", "error" to "turi klaidą",
+        )
+
+        fun statusText(description: String): String {
+            val d = description.lowercase()
+            return STATUS.firstOrNull { it.first in d }?.second ?: description
+        }
+
+        fun wakeOnLan(mac: String) {
+            val raw = mac.filter { it.isLetterOrDigit() }
+            if (raw.length != 12) throw HomeException("Neteisingas televizoriaus MAC adresas.")
+            val macBytes = Miio.hex(raw.lowercase())
+            val packet = ByteArray(6) { 0xff.toByte() } + (1..16).flatMap { macBytes.toList() }.toByteArray()
+            DatagramSocket().use { s ->
+                s.broadcast = true
+                for (port in listOf(9, 7)) {
+                    s.send(DatagramPacket(packet, packet.size, InetAddress.getByName("255.255.255.255"), port))
+                }
+            }
+        }
+
+        fun portOpen(ip: String, port: Int) = try {
+            Socket().use { it.connect(InetSocketAddress(ip, port), 1000); true }
+        } catch (e: IOException) {
+            false
+        }
+    }
+}
+
+/** webOS WebSocket ryšys: registracija su raktu (ar patvirtinimu televizoriuje) ir užklausos. */
+private class WebOsSession(ip: String, key: String, onNewKey: (String) -> Unit) : AutoCloseable {
+    private val inbox = LinkedBlockingQueue<String>()
+    private val socket: WebSocket
+    private var counter = 0
+
+    init {
+        socket = open(ip) ?: throw HomeException(HomeDevices.TV_OFF)
+        val register = JSONObject(REGISTER)
+        if (key.isNotBlank()) register.getJSONObject("payload").put("client-key", key)
+        socket.send(register.toString())
+        val deadline = System.currentTimeMillis() + if (key.isBlank()) 60_000 else 10_000
+        while (true) {
+            val left = deadline - System.currentTimeMillis()
+            val raw = if (left > 0) inbox.poll(left, TimeUnit.MILLISECONDS) else null
+            if (raw == null) {
+                close()
+                throw HomeException("Televizoriuje ryšio niekas nepatvirtino. Spauskite pulteliu „Leisti“.")
+            }
+            if (raw == CLOSED) throw HomeException(HomeDevices.TV_OFF)
+            val msg = JSONObject(raw)
+            if (msg.optString("type") == "registered") {
+                val newKey = msg.optJSONObject("payload")?.optString("client-key").orEmpty()
+                if (newKey.isNotEmpty() && newKey != key) onNewKey(newKey)
+                break
+            }
+            if (msg.optString("type") == "error") {
+                close()
+                throw HomeException("Televizorius atmetė ryšį.")
+            }
+        }
+    }
+
+    private fun open(ip: String): WebSocket? {
+        for (url in listOf("wss://$ip:3001", "ws://$ip:3000")) {
+            val opened = LinkedBlockingQueue<Boolean>()
+            val ws = CLIENT.newWebSocket(Request.Builder().url(url).build(), object : WebSocketListener() {
+                override fun onOpen(webSocket: WebSocket, response: Response) { opened.offer(true) }
+                override fun onMessage(webSocket: WebSocket, text: String) { inbox.offer(text) }
+                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                    opened.offer(false)
+                    inbox.offer(CLOSED)
+                }
+                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { inbox.offer(CLOSED) }
+            })
+            if (opened.poll(6, TimeUnit.SECONDS) == true) return ws
+            ws.cancel()
+            inbox.clear()
+        }
+        return null
+    }
+
+    fun request(uri: String, payload: JSONObject?) {
+        val id = "jarvis_${counter++}"
+        val req = JSONObject().put("type", "request").put("id", id).put("uri", uri)
+        if (payload != null) req.put("payload", payload)
+        socket.send(req.toString())
+        while (true) {
+            val raw = inbox.poll(8, TimeUnit.SECONDS) ?: throw HomeException("Televizorius neatsakė laiku.")
+            if (raw == CLOSED) throw HomeException(HomeDevices.TV_OFF)
+            val msg = JSONObject(raw)
+            if (msg.optString("id") != id) continue
+            if (msg.optString("type") == "error") throw HomeException("Televizorius nepriėmė komandos.")
+            return
+        }
+    }
+
+    override fun close() {
+        socket.close(1000, null)
+    }
+
+    companion object {
+        private const val CLOSED = "\u0000closed"
+
+        // Televizoriaus sertifikatas pasirašytas jo paties: tikriname tik namų tinkle, tik šiam ryšiui
+        private val TRUST_ALL = object : X509TrustManager {
+            override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) {}
+            override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {}
+            override fun getAcceptedIssuers(): Array<X509Certificate> = arrayOf()
+        }
+        private val CLIENT: OkHttpClient = OkHttpClient.Builder()
+            .sslSocketFactory(
+                SSLContext.getInstance("TLS").apply { init(null, arrayOf<TrustManager>(TRUST_ALL), SecureRandom()) }.socketFactory,
+                TRUST_ALL,
+            )
+            .hostnameVerifier { _, _ -> true }
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(0, TimeUnit.SECONDS)
+            .build()
+
+        private val PERMISSIONS = listOf(
+            "LAUNCH", "LAUNCH_WEBAPP", "APP_TO_APP", "CONTROL_AUDIO", "CONTROL_DISPLAY", "CONTROL_INPUT_MEDIA_PLAYBACK",
+            "CONTROL_POWER", "READ_INSTALLED_APPS", "CONTROL_INPUT_TV", "READ_INPUT_DEVICE_LIST", "READ_TV_CHANNEL_LIST",
+            "WRITE_NOTIFICATION_TOAST", "READ_CURRENT_CHANNEL", "READ_RUNNING_APPS", "READ_POWER_STATE",
+            "CONTROL_TV_SCREEN", "CONTROL_MOUSE_AND_KEYBOARD",
+        )
+        private val REGISTER: String = JSONObject()
+            .put("type", "register").put("id", "register_0")
+            .put("payload", JSONObject()
+                .put("forcePairing", false).put("pairingType", "PROMPT")
+                .put("manifest", JSONObject()
+                    .put("manifestVersion", 1).put("appVersion", "1.1")
+                    .put("permissions", JSONArray(PERMISSIONS))
+                    .put("signed", JSONObject()
+                        .put("appId", "lt.jarvis").put("vendorId", "lt.jarvis").put("created", "20261214")
+                        .put("localizedAppNames", JSONObject().put("", "Jarvis"))
+                        .put("localizedVendorNames", JSONObject().put("", "Jarvis"))
+                        .put("permissions", JSONArray(PERMISSIONS)).put("serial", "jarvis"))
+                    .put("signatures", JSONArray().put(JSONObject().put("signatureVersion", 1).put("signature", "jarvis")))))
+            .toString()
+    }
+}

@@ -322,6 +322,11 @@ def create_app(
         Klientas kas kelias sekundes klausia su paskutiniu gautu id."""
         return daily.announcer.since(after)
 
+    @app.get("/home/devices")
+    def home_devices() -> dict:
+        """Siurblio ir televizoriaus nustatymai telefonui, kad jis juos valdytų ir be kompiuterio (namų Wi-Fi)."""
+        return {"vacuum": vacuum.export(), "tv": tv.export()}
+
     @app.get("/log")
     def recent_log(n: int = 50) -> list[dict]:
         return log.tail(min(max(n, 1), 500))

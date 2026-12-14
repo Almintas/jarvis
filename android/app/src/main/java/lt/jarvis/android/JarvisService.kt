@@ -57,6 +57,8 @@ class JarvisService : Service() {
     private lateinit var phoneBrain: PhoneBrain
     private lateinit var phoneRecognizer: PhoneRecognizer
     private lateinit var phoneControl: PhoneControl
+    private lateinit var home: HomeDevices
+    @Volatile private var homeSyncedAt = 0L
     private var phoneSpeech: PhoneSpeech? = null
     // Ar kompiuterio serveris pasiekiamas (tikrinama paleidžiant ir kas 30 s)
     @Volatile private var laptopOnline = false
@@ -72,6 +74,7 @@ class JarvisService : Service() {
         phoneBrain = PhoneBrain(prefs) { seconds, label -> scheduleTimer(seconds, label) }
         phoneRecognizer = PhoneRecognizer(this)
         phoneControl = PhoneControl(this)
+        home = HomeDevices(prefs)
         createChannel()
     }
 
@@ -129,6 +132,24 @@ class JarvisService : Service() {
     private fun checkLaptop() {
         val online = prefs.isConfigured && runCatching { JarvisApi(prefs.serverUrl, prefs.token).health() }.isSuccess
         setLaptop(online)
+        if (online && System.currentTimeMillis() - homeSyncedAt > HOME_SYNC_MS) syncHome()
+    }
+
+    /** Pasiima siurblio ir televizoriaus nustatymus iš kompiuterio, kad juos valdytų ir be jo. */
+    private fun syncHome() {
+        try {
+            val fresh = org.json.JSONObject(JarvisApi(prefs.serverUrl, prefs.token).homeDevices())
+            // Telefono gautas televizoriaus raktas lieka, jei kompiuteris savo dar neturi
+            val oldKey = runCatching { org.json.JSONObject(prefs.homeDevices).optJSONObject("tv")?.optString("client_key") }
+                .getOrNull().orEmpty()
+            fresh.optJSONObject("tv")?.let { if (it.optString("client_key").isBlank() && oldKey.isNotBlank()) it.put("client_key", oldKey) }
+            prefs.homeDevices = fresh.toString()
+            homeSyncedAt = System.currentTimeMillis()
+        } catch (e: Exception) {
+            // Senas serveris be /home/devices ar laikina klaida: bandysime kitą kartą
+            Log.w(TAG, "home sync", e)
+            homeSyncedAt = System.currentTimeMillis() - HOME_SYNC_MS + 5 * 60_000L
+        }
     }
 
     private fun setLaptop(online: Boolean) {
@@ -402,6 +423,13 @@ class JarvisService : Service() {
     /** Telefono režimas: atsako Claude tiesiai iš telefono ir Android balsas. */
     private fun respondOnPhone(command: String) {
         setPhase(Phase.THINKING)
+        // Siurblys ir televizorius tiesiai iš telefono (namų Wi-Fi), kai kompiuteris išjungtas
+        home.handle(command)?.let { reply ->
+            Log.i(TAG, "Namai: $command -> $reply")
+            JarvisStatus.update { it.copy(reply = reply, error = "") }
+            say(reply, null)
+            return
+        }
         if (handleOnPhone(command, null)) return
         val reply = phoneBrain.answer(command)
         JarvisStatus.update { it.copy(reply = reply, error = "") }
@@ -610,6 +638,7 @@ class JarvisService : Service() {
         private const val CHANNEL_ID = "jarvis_listening"
         private const val NOTIFICATION_ID = 1
         private const val TIMER_NOTIFICATION_ID = 1000
+        private const val HOME_SYNC_MS = 30 * 60_000L
         const val ACTION_START = "lt.jarvis.android.START"
         const val ACTION_STOP = "lt.jarvis.android.STOP"
         const val ACTION_LISTEN_NOW = "lt.jarvis.android.LISTEN_NOW"

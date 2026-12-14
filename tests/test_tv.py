@@ -177,3 +177,26 @@ def test_server_routes_tv(tmp_path):
     # be televizoriaus žodžio – kompiuterio garsas, ne televizorius
     r = c.post("/command", json={"text": "garsiau"}, headers=auth)
     assert "Televizorius" not in r.json()["reply"]
+
+
+def test_home_devices_export(tmp_path):
+    from jarvis.vacuum import Miio, Vacuum, parse_spec
+
+    from .test_vacuum import DEVICE_TOKEN, SPEC, FakeDevice
+
+    tv, _, _ = make_tv(tmp_path)
+    tv.run("status")  # suporuoja ir sužino MAC
+    dev = FakeDevice()
+    v = Vacuum("192.168.1.50", DEVICE_TOKEN, "Siurbikas", tmp_path,
+               client=Miio("192.168.1.50", DEVICE_TOKEN, transport=dev), spec_fetch=lambda m: parse_spec(SPEC))
+    c = TestClient(create_app(make_settings(tmp_path), tv=tv, vacuum=v))
+    r = c.get("/home/devices", headers={"Authorization": f"Bearer {TOKEN}"})
+    data = r.json()
+    assert data["tv"] == {"ip": "192.168.1.60", "mac": "A8:23:FE:12:34:56", "kind": "webos",
+                          "client_key": "KEY123", "netcast_key": ""}
+    assert data["vacuum"]["token"] == DEVICE_TOKEN and data["vacuum"]["model"] == "xiaomi.vacuum.c102gl"
+    assert data["vacuum"]["spec"]["start"] == [2, 1] and data["vacuum"]["spec"]["dock"] == [3, 1]
+    assert c.get("/home/devices").status_code == 401
+    # nenustatyti įrenginiai
+    c2 = TestClient(create_app(make_settings(tmp_path / "x")))
+    assert c2.get("/home/devices", headers={"Authorization": f"Bearer {TOKEN}"}).json() == {"vacuum": None, "tv": None}

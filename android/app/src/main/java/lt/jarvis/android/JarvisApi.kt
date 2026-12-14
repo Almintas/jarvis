@@ -17,6 +17,9 @@ class JarvisApiException(message: String, val unreachable: Boolean = false) : IO
 /** Jarvis serverio klientas. Kiekviena užklausa su Authorization: Bearer <JARVIS_TOKEN>. */
 class JarvisApi(private val baseUrl: String, private val token: String) {
 
+    /** Siurblio ir televizoriaus nustatymai (JSON), kad telefonas juos valdytų ir be kompiuterio. */
+    fun homeDevices(): String = String(request("GET", "/home/devices", readTimeoutMs = 20_000))
+
     fun health() {
         request("GET", "/health", readTimeoutMs = 10_000)
     }
