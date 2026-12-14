@@ -52,6 +52,16 @@ class Settings:
     ntfy_kinds: str = ""
     # Kur ieškoti failų („rask failą ...“); tuščia – Darbalaukis, Dokumentai, Atsisiuntimai ir kt.
     file_dirs: tuple[str, ...] = ()
+    # Kompiuterio būklė: kas kiek minučių tikrinti (0 – netikrinti fone) ir įspėjimų ribos
+    health_check_min: int = 10
+    health_cpu_max: int = 90
+    health_gpu_max: int = 85
+    health_disk_min_gb: int = 10
+    health_lhm_url: str = "http://127.0.0.1:8085/data.json"
+    # Apsaugos režimas: po kiek sekundžių įsijungia, ar užrakinti kompiuterį, kurią kamerą naudoti
+    guard_delay_s: int = 30
+    guard_lock: bool = True
+    camera_index: int = 0
 
 
 def _path(value: str) -> Path:
@@ -105,6 +115,14 @@ def load_settings(env_file: Path | None = None) -> Settings:
         ntfy_kinds=os.environ.get("JARVIS_NTFY_KINDS", "").strip(),
         file_dirs=tuple(p.strip() for p in os.environ.get("JARVIS_FILE_DIRS", "").replace(";", ",").split(",")
                         if p.strip()),
+        health_check_min=_int("JARVIS_HEALTH_CHECK", 10),
+        health_cpu_max=_int("JARVIS_HEALTH_CPU_MAX", 90),
+        health_gpu_max=_int("JARVIS_HEALTH_GPU_MAX", 85),
+        health_disk_min_gb=_int("JARVIS_HEALTH_DISK_MIN_GB", 10),
+        health_lhm_url=os.environ.get("JARVIS_LHM_URL", "http://127.0.0.1:8085/data.json").strip(),
+        guard_delay_s=_int("JARVIS_GUARD_DELAY", 30),
+        guard_lock=os.environ.get("JARVIS_GUARD_LOCK", "1").strip().lower() not in ("0", "false", "ne"),
+        camera_index=_int("JARVIS_CAMERA", 0),
     )
 
 
@@ -113,4 +131,4 @@ def _int(name: str, default: int) -> int:
     try:
         return max(int(value), 0) if value else default
     except ValueError:
-        raise ConfigError(f"{name} turi būti skaičius (minutės).") from None
+        raise ConfigError(f"{name} turi būti skaičius.") from None
