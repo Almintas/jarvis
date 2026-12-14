@@ -102,3 +102,15 @@ def test_fx_is_off_when_encoder_missing(monkeypatch):
     monkeypatch.setattr(fx, "fx_available", lambda: False)
     tts = EdgeTTS(cache_dir=None, fx=True)
     assert tts.fx is False and "fx=False" in tts.voice_id
+
+
+def test_effect_version_is_part_of_voice_id_and_cache(tmp_path, monkeypatch):
+    import jarvis.voice.tts as tts_mod
+
+    old = EdgeTTS(cache_dir=tmp_path, fetch=lambda t: b"old", fx=True, apply_fx=lambda d: d)
+    old.synthesize("Labas")
+    old_id = old.voice_id
+    monkeypatch.setattr(tts_mod, "FX_VERSION", tts_mod.FX_VERSION + 1)
+    new = EdgeTTS(cache_dir=tmp_path, fetch=lambda t: b"new", fx=True, apply_fx=lambda d: d)
+    assert new.voice_id != old_id  # telefonas išmes senus įrašus
+    assert new.synthesize("Labas") == b"new"  # senas efektas iš talpyklos nebegrojamas
