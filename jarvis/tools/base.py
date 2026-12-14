@@ -64,6 +64,8 @@ class Toolbox:
         self.sites = sites or {}  # svetainės greitoms komandoms („atidaryk Delfi“)
         # Papildomi greitų komandų atpažintojai (rutinos, Raid): objektai su match(text) -> (įrankis, args) | None
         self.matchers: list = []
+        # Atpažintojai, tikrinami paskutiniai, kai niekas kitas neatpažino (pvz. „atidaryk <bet kuri programa>“)
+        self.fallbacks: list = []
 
     def add(self, *tools: Tool) -> None:
         for t in tools:

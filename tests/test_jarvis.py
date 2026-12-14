@@ -8,7 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from jarvis.action_log import ActionLog
-from jarvis.brain import Brain
+from jarvis.brain import MAX_TOOL_ROUNDS, Brain
 from jarvis.config import ConfigError, Settings, load_settings
 from jarvis.server import create_app
 from jarvis.tools.launch_app import AppLauncher, AppNotAllowed, load_allowlist
@@ -163,9 +163,10 @@ def test_plain_answer_without_tools(apps, log):
 
 def test_tool_loop_is_capped(apps, log):
     rec = Recorder()
-    claude = FakeClaude([resp("tool_use", tool_use("raid", f"tu_{i}")) for i in range(10)])
-    Brain(claude, "m", rec.launcher(apps), log).handle("paleisk Raid daug kartų")
-    assert len(claude.calls) == 5
+    claude = FakeClaude([resp("tool_use", tool_use("raid", f"tu_{i}")) for i in range(MAX_TOOL_ROUNDS + 5)])
+    reply = Brain(claude, "m", rec.launcher(apps), log).handle("paleisk Raid daug kartų")
+    assert len(claude.calls) == MAX_TOOL_ROUNDS
+    assert "nutraukiau" in reply.text
 
 
 # ---------- serveris ir slaptažodis ----------

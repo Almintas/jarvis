@@ -114,6 +114,23 @@ class CommandRouter:
         self.log.write("tool_call", request=text, **entry)
         return Reply(f"Atsiprašau, {result}" if is_error else str(result), [entry])
 
+    def handle_fallback(self, text: str) -> Reply | None:
+        """„atidaryk Word“, „uždaryk Notepad“: bet kuri programa, kai niekas kitas komandos neatpažino."""
+        for matcher in getattr(self.toolbox, "fallbacks", []):
+            try:
+                found = matcher.match(text)
+            except Exception:  # atpažinimas niekada neturi sugadinti komandos – tegul sprendžia Claude
+                found = None
+            if found and found[0] in self.toolbox.names:
+                name, args = found
+                result, is_error, entry = run_tool(self.toolbox, name, args)
+                if is_error:
+                    return None  # tegul Claude paaiškina ar pabando kitaip
+                entry["via"] = "router"
+                self.log.write("tool_call", request=text, **entry)
+                return Reply(str(result), [entry])
+        return None
+
     def handle(self, text: str) -> Reply | None:
         if self.translator is not None:
             reply = self.translator.handle(text)
@@ -136,6 +153,8 @@ class CommandRouter:
                     entry = {"tool": "automation_offer", "ok": True, "via": "router"}
                     self.log.write("tool_call", request=text, **entry)
                     return Reply(answer, [entry])
+            if reply is None and self.toolbox is not None:
+                reply = self.handle_fallback(text)
             return reply
         tool, app_id = found
         try:
