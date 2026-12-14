@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any
+from typing import Any, Callable
 
 import anthropic
 
@@ -38,10 +38,11 @@ Niekada neapsimesk, kad veiksmą atlikai, jei įrankis grąžino klaidą."""
 WEEKDAYS = ("pirmadienis", "antradienis", "trečiadienis", "ketvirtadienis", "penktadienis", "šeštadienis", "sekmadienis")
 
 
-def system_prompt(now: datetime | None = None) -> str:
-    """Sistemos nurodymai su dabartine data ir laiku (Claude jų pats nežino)."""
+def system_prompt(now: datetime | None = None, context: str = "") -> str:
+    """Sistemos nurodymai su dabartine data ir laiku (Claude jų pats nežino), atmintimi ir pokalbiu."""
     now = now or datetime.now().astimezone()
-    return f"{SYSTEM_PROMPT}\n\nDabar: {now:%Y-%m-%d}, {WEEKDAYS[now.weekday()]}, {now:%H:%M} (vietos laikas)."
+    prompt = f"{SYSTEM_PROMPT}\n\nDabar: {now:%Y-%m-%d}, {WEEKDAYS[now.weekday()]}, {now:%H:%M} (vietos laikas)."
+    return f"{prompt}\n\n{context}" if context else prompt
 
 MAX_TOOL_ROUNDS = 5
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
@@ -67,6 +68,8 @@ class Brain:
         self.launcher = launcher
         self.log = log
         self.toolbox = toolbox or Toolbox(launcher)
+        # Papildomas kontekstas sistemos nurodymams (atmintis, paskutinis pokalbis); nustato serveris
+        self.context: Callable[[], str] | None = None
 
     def _tools(self) -> list[dict]:
         return self.toolbox.definitions()
@@ -83,7 +86,7 @@ class Brain:
             response = self.client.beta.messages.create(
                 model=self.model,
                 max_tokens=4096,
-                system=system_prompt(),
+                system=system_prompt(context=self.context() if self.context else ""),
                 tools=self._tools(),
                 messages=messages,
                 output_config={"effort": "low"},

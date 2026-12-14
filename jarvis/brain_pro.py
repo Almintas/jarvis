@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import tempfile
-from typing import Any
+from typing import Any, Callable
 
 from .action_log import ActionLog
 from .brain import MAX_TOOL_ROUNDS, Reply, run_tool, system_prompt
@@ -36,6 +36,8 @@ class ProBrain:
         self.toolbox = toolbox or Toolbox(launcher)
         # Tuščias darbo aplankas: Claude Code neįkelia jokių projekto failų ar nustatymų
         self._cwd = tempfile.mkdtemp(prefix="jarvis-")
+        # Papildomas kontekstas sistemos nurodymams (atmintis, paskutinis pokalbis); nustato serveris
+        self.context: Callable[[], str] | None = None
 
     def handle(self, text: str) -> Reply:
         return asyncio.run(self._handle(text))
@@ -87,7 +89,7 @@ class ProBrain:
             yield {"type": "user", "message": {"role": "user", "content": text}}
 
         options = self.options = ClaudeAgentOptions(
-            system_prompt=system_prompt(),
+            system_prompt=system_prompt(context=self.context() if self.context else ""),
             model=self.model,
             tools=BUILTIN_TOOLS,  # tik WebSearch; jokių Bash, Read, Write, WebFetch ...
             mcp_servers={"jarvis": create_sdk_mcp_server("jarvis", tools=jarvis_tools)},

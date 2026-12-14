@@ -32,6 +32,23 @@ Kaip tai veikia ir kodėl saugu:
 - **Langai** uždaromi gražiai (kaip paspaudus X), tad programa pati paklaus dėl neišsaugotų duomenų.
 - Visi veiksmai rašomi į `logs/actions.jsonl`.
 
+## Atmintis, priminimai ir kasdienė informacija
+
+| Sritis | Pavyzdžiai (veikia be AI) |
+|---|---|
+| Laikas ir data | „kiek valandų“, „kokia šiandien diena“ |
+| Orai | „koks oras“, „kokie orai rytoj“, „ar lis rytoj“, „koks oras Kaune“ |
+| Priminimai | „primink po 20 min išjungti orkaitę“, „primink 18:30 paskambinti mamai“, „primink rytoj nupirkti pieno“, „pažadink mane 7 ryto“ |
+| Laikmačiai | „laikmatis 5 minutėms“, „užvesk laikmatį 10 min“, „kokie mano priminimai“, „atšauk laikmatį“, „atšauk visus priminimus“ |
+| Atmintis | „prisimink, kad mėgstu Imagine Dragons“, „ką apie mane žinai“, „pamiršk Imagine Dragons“ |
+| Rytinė santrauka | „labas rytas“ (data, orai, šiandienos priminimai) |
+
+- **Atmintis.** Jarvis visam laikui įsimena tai, ką paprašote (ar ką Claude nuspręs verta įsiminti), ir prisimena paskutinį pusvalandžio pokalbį, todėl supranta „paleisk jį dar kartą“. Saugoma `data/memory.json` jūsų kompiuteryje, į GitHub nekeliama.
+- **Priminimai** saugomi `data/reminders.json` ir išlieka perkrovus serverį. Kai ateina laikas, balso klientas (`python -m jarvis.voice`) suskamba ir ištaria priminimą. Jei serveris tuo metu buvo išjungtas, priminimas pasakomas jį paleidus („Praleistas priminimas …“). Telefonas priminimus gali gauti per `GET /announcements?after=<id>`.
+- **Orai** iš [Open-Meteo](https://open-meteo.com) (nemokama, be rakto). Miestą nustato `JARVIS_CITY` (numatyta Vilnius).
+- **Rytinė santrauka** pasakoma paprašius, o nustačius `JARVIS_MORNING=08:00` – kasdien tuo metu automatiškai.
+- Sudėtingesnius klausimus („ar reikės skėčio savaitgalį?“, „primink kitą pirmadienį“) supranta Claude: jis turi tuos pačius įrankius (`weather`, `set_reminder`, `remember` ir kt.).
+
 ## Struktūra
 
 ```
@@ -42,6 +59,10 @@ jarvis/
   brain.py             Claude API su tool use
   tools/launch_app.py  Įrankis launch_app ir leidžiamų programų sąrašas
   action_log.py        Veiksmų žurnalas (logs/actions.jsonl)
+  daily.py             Laikas, orai, priminimai ir atmintis be AI (greitos komandos)
+  memory.py            Atmintis: faktai apie vartotoją ir paskutinis pokalbis (data/memory.json)
+  reminders.py         Priminimai ir laikmačiai (data/reminders.json), pranešimai balsu
+  weather.py           Orai iš Open-Meteo
   config.py            Nustatymai iš .env
   cli.py               Tekstinis klientas testavimui
   voice/               Balso klientas: pažadinimas, atpažinimas, balsas
@@ -173,6 +194,7 @@ Visos užklausos privalo turėti antraštę `Authorization: Bearer <JARVIS_TOKEN
 | `POST` | `/command` | `{"text": "paleisk Raid"}` → `{"reply": "...", "actions": [...]}` |
 | `POST` | `/voice` | Įrašas (`Content-Type: audio/wav`, WAV 16 kHz mono 16-bit, iki 4 MB) → `{"text": "atpažinta", "reply": "...", "actions": [...]}` |
 | `POST` | `/speak` | `{"text": "..."}` → MP3 (`audio/mpeg`) su Jarvis balsu |
+| `GET` | `/announcements?after=0` | Priminimai ir rytinė santrauka ištarti: `{"last_id": 5, "items": [{"id": 5, "text": "Primenu: ..."}]}` |
 | `GET` | `/health` | Patikrina, ar serveris veikia |
 | `GET` | `/log?n=50` | Paskutiniai žurnalo įrašai |
 | `GET` | `/hud` | Ekrano puslapis (vienintelis be slaptažodžio, slaptažodį klausia pats) |
