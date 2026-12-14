@@ -46,8 +46,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # version.json: programėlė pagal jį sužino, kad yra naujesnė versija, ir pasiūlo atsinaujinti
+          echo "{\"versionCode\": $GITHUB_RUN_NUMBER, \"versionName\": \"0.1.$GITHUB_RUN_NUMBER\", \"sha\": \"$GITHUB_SHA\"}" > version.json
           gh release delete android-latest --yes --cleanup-tag || true
-          gh release create android-latest jarvis.apk \
+          gh release create android-latest jarvis.apk version.json \
             --target "$GITHUB_SHA" \
             --title "Jarvis Android (naujausia)" \
             --notes "Atsisiųskite jarvis.apk telefone ir įdiekite. Surinkta iš $GITHUB_SHA." \

@@ -101,6 +101,9 @@ class SettingsActivity : AppCompatActivity() {
         findViewById<Button>(R.id.testClaude).setOnClickListener { saveAndTestClaude() }
         findViewById<Button>(R.id.testGemini).setOnClickListener { saveAndTestGemini() }
         battery.setOnClickListener { askBatteryExemption() }
+        findViewById<Button>(R.id.checkUpdate).setOnClickListener { UpdateUi.checkAndOffer(this, interactive = true) }
+        findViewById<TextView>(R.id.version).text =
+            "Versija ${BuildConfig.VERSION_NAME}. Atnaujinimai tikrinami ir automatiškai kartą per parą."
 
         phoneStatus = findViewById(R.id.phoneStatus)
         findViewById<Button>(R.id.phonePermissions).setOnClickListener {

@@ -145,7 +145,10 @@ class JarvisService : Service() {
             .apply { acquire() }
         audioThread = Thread({ audioLoop() }, "jarvis-audio").apply { start() }
         monitorTask?.cancel(false)
-        monitorTask = monitor.scheduleWithFixedDelay({ checkLaptop() }, 30, 30, TimeUnit.SECONDS)
+        monitorTask = monitor.scheduleWithFixedDelay({
+            checkLaptop()
+            checkUpdate()
+        }, 30, 30, TimeUnit.SECONDS)
         phoneSyncTask?.cancel(false)
         phoneSyncTask = monitor.scheduleWithFixedDelay({ syncPhone() }, 5, 15, TimeUnit.SECONDS)
         presenceTask?.cancel(false)
@@ -219,6 +222,31 @@ class JarvisService : Service() {
                 notesSyncedAt = System.currentTimeMillis()
             }
         }
+    }
+
+    /** Kartą per parą: jei GitHub yra nauja versija, pranešimas „Atnaujinti“ (diegimas – atidarius programėlę). */
+    private fun checkUpdate() {
+        val updater = Updater(this)
+        if (!updater.due(Updater.DAY_MS)) return
+        val release = updater.check() ?: return
+        if (release.versionCode == updater.dismissedVersion) return
+        val open = PendingIntent.getActivity(
+            this, 3,
+            Intent(this, MainActivity::class.java)
+                .putExtra(MainActivity.EXTRA_CHECK_UPDATE, true)
+                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        getSystemService(NotificationManager::class.java).notify(
+            UPDATE_NOTIFICATION_ID,
+            NotificationCompat.Builder(this, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_notification)
+                .setContentTitle("Nauja Jarvis versija")
+                .setContentText("Paspauskite, kad atnaujintumėte (${release.versionName})")
+                .setContentIntent(open)
+                .setAutoCancel(true)
+                .build(),
+        )
     }
 
     /** Patikrina, ar kompiuterio serveris pasiekiamas, ir prireikus perjungia režimą. */
@@ -899,6 +927,7 @@ class JarvisService : Service() {
         private const val CHANNEL_ID = "jarvis_listening"
         private const val NOTIFICATION_ID = 1
         private const val TIMER_NOTIFICATION_ID = 1000
+        private const val UPDATE_NOTIFICATION_ID = 2
         private const val HOME_SYNC_MS = 30 * 60_000L
         private const val NOTES_SYNC_MS = 2 * 60_000L
         private const val PRESENCE_CHECK_S = 60L

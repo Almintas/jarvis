@@ -314,5 +314,21 @@
             android:backgroundTint="#5A3B10"
             android:text="Leisti veikti fone (baterijos optimizavimas)"
             android:textColor="#FFFFFF" />
+
+        <Button
+            android:id="@+id/checkUpdate"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:backgroundTint="#123A57"
+            android:text="Tikrinti atnaujinimus"
+            android:textColor="#FFFFFF" />
+
+        <TextView
+            android:id="@+id/version"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:textSize="13sp" />
     </LinearLayout>
 </ScrollView>

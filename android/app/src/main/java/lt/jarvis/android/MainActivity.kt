@@ -108,6 +108,8 @@ class MainActivity : AppCompatActivity() {
         hud.onResume()
         findViewById<TextView>(R.id.hint).text = hintText(JarvisStatus.state.value)
         showHomeButtons()
+        // Atnaujinimų tikrinimas atidarius programėlę, ne dažniau kaip kartą per 6 valandas
+        if (Updater(this).due(6 * Updater.HOUR_MS)) UpdateUi.checkAndOffer(this, interactive = false)
     }
 
     /** Mygtukai rodomi tik tiems įrenginiams, kurių nustatymus telefonas jau gavo iš kompiuterio. */
@@ -152,6 +154,10 @@ class MainActivity : AppCompatActivity() {
     private fun talk() = startService(JarvisService.ACTION_LISTEN_NOW)
 
     private fun handleAutoStart(intent: Intent?) {
+        if (intent?.getBooleanExtra(EXTRA_CHECK_UPDATE, false) == true) {
+            intent.removeExtra(EXTRA_CHECK_UPDATE)
+            UpdateUi.checkAndOffer(this, interactive = true)
+        }
         if (intent?.getBooleanExtra(EXTRA_AUTO_START, false) == true) {
             intent.removeExtra(EXTRA_AUTO_START)
             startService(JarvisService.ACTION_START)
@@ -230,5 +236,6 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         const val EXTRA_AUTO_START = "auto_start"
+        const val EXTRA_CHECK_UPDATE = "check_update"
     }
 }
