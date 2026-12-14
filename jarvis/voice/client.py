@@ -79,7 +79,7 @@ class JarvisAPI:
             data = r.json() if r.status_code == 200 else {}
         except (httpx.HTTPError, ValueError):
             return after, []
-        items = [i for i in data.get("items", []) if isinstance(i, dict) and i.get("text")]
+        items = [i for i in data.get("items", []) if isinstance(i, dict) and i.get("text") and i.get("kind") != "security"]
         last = max([after, int(data.get("last_id", after))] + [int(i.get("id", 0)) for i in items])
         return last, [str(i["text"]) for i in items]
 

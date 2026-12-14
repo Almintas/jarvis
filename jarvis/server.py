@@ -19,11 +19,13 @@ from .brain_pro import ProBrain, ProBrainError
 from .config import Settings, load_settings
 from .daily import Daily
 from .google import Calendar, Gmail, Google
+from .guard import Guard, _camera_photos
 from .hud import HUD_FILE, STATES, StateHub
+from .pc_health import PcHealth, SystemProbe
 from .quick import QuickCommands
 from .router import CommandRouter
 from .tools import build_toolbox
-from .tools.base import Toolbox
+from .tools.base import ToolError, Toolbox
 from .tools.launch_app import AppLauncher, load_allowlist
 from .translate import LANGS, TranslateCommands, TranslateError, Translator, parse as parse_translate
 from .tv import LgTv
@@ -150,9 +152,11 @@ def create_app(
     vacuum: Vacuum | None = None,
     tv: LgTv | None = None,
     translator: Translator | None = None,
+    health: PcHealth | None = None,
+    guard: Guard | None = None,
 ) -> FastAPI:
     hub = hub or StateHub()
-    guard = DuplicateGuard()
+    dup_guard = DuplicateGuard()
     voice = voice or VoiceService()
     log = log or ActionLog(settings.log_file)
     launcher = launcher or AppLauncher(load_allowlist(settings.apps_file))
@@ -177,9 +181,17 @@ def create_app(
     # LG televizorius: „įjunk televizorių“, „televizorius garsiau“, „YouTube televizoriuje …“
     tv = tv or LgTv(settings.tv_ip, settings.tv_mac, settings.tv_key,
                     settings.data_dir or settings.log_file.parent / "data", settings.tv_kind)
-    for t in (vacuum.tool(), tv.tool()):
+    data_dir = settings.data_dir or settings.log_file.parent / "data"
+    # Kompiuterio būklė („kaip kompiuteris?“) ir įspėjimai fone (diskas, temperatūra, baterija, Defender)
+    health = health or PcHealth(SystemProbe(settings.health_lhm_url), daily.announcer, log,
+                                settings.health_check_min, settings.health_cpu_max, settings.health_gpu_max,
+                                settings.health_disk_min_gb)
+    # Apsaugos režimas („įjunk apsaugą“): paliestas kompiuteris -> kameros nuotrauka į telefoną
+    guard = guard or Guard(data_dir, daily.announcer, log, settings.guard_delay_s, settings.guard_lock,
+                           camera=lambda: _camera_photos(settings.camera_index))
+    for t in (vacuum.tool(), tv.tool(), health.tool(), guard.tool()):
         toolbox.extra.setdefault(t.name, t)
-    router.home = [vacuum, tv]
+    router.home = [vacuum, tv, guard, health]
     # Vertėjas: „kaip angliškai ...“, „vertimo režimas“ (nemokamai, be rakto)
     translator = translator or Translator()
     router.translator = TranslateCommands(translator, log)
@@ -195,6 +207,8 @@ def create_app(
     daily.scheduler.start()
     if daily.google is not None:
         daily.google.start()
+    health.start()
+    guard.start()
 
     # Jokių /docs ar /openapi.json: serveris neatskleidžia savo struktūros be slaptažodžio
     app = FastAPI(title="Jarvis", docs_url=None, redoc_url=None, openapi_url=None)
@@ -215,7 +229,7 @@ def create_app(
         return brain
 
     @app.get("/health")
-    def health() -> dict:
+    def health_check() -> dict:
         return {"status": "ok"}
 
     def run_command(text: str, b) -> CommandOut:
@@ -250,7 +264,7 @@ def create_app(
             log.write("memory_error", message=str(exc))
 
     def run_once(text: str, b, source: str) -> CommandOut:
-        first = guard.claim(text, source)
+        first = dup_guard.claim(text, source)
         if first is not None:
             log.write("duplicate", text=text, source=source, first=first["source"])
             first["done"].wait(timeout=180)
@@ -262,7 +276,7 @@ def create_app(
             out = run_command(text, b)
             return out
         finally:
-            guard.done(text, source, out)
+            dup_guard.done(text, source, out)
 
     def source_of(request: Request) -> str:
         return (request.headers.get("x-jarvis-source") or "pc").strip().lower()[:20]
@@ -409,6 +423,38 @@ def create_app(
         """Siurblio ir televizoriaus nustatymai telefonui, kad jis juos valdytų ir be kompiuterio (namų Wi-Fi)."""
         return {"vacuum": vacuum.export(), "tv": tv.export()}
 
+    @app.get("/pc/health")
+    def pc_health(what: str = "all") -> dict:
+        """Kompiuterio būklė tekstu (telefonui): what = all, disk, temperature, battery, updates."""
+        if what not in ("all", "disk", "temperature", "battery", "updates"):
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "what: all, disk, temperature, battery, updates")
+        return {"text": health.report(what)}
+
+    @app.get("/security")
+    def security_status() -> dict:
+        """Apsaugos būsena ir šio įjungimo įvykiai su nuotraukų adresais."""
+        return guard.status()
+
+    @app.post("/security/arm")
+    def security_arm() -> dict:
+        try:
+            text = guard.arm()
+        except ToolError as exc:
+            raise HTTPException(status.HTTP_501_NOT_IMPLEMENTED, str(exc)) from exc
+        return {"text": text, **guard.status()}
+
+    @app.post("/security/disarm")
+    def security_disarm() -> dict:
+        text = guard.disarm()
+        return {"text": text, **guard.status()}
+
+    @app.get("/security/photos/{name}")
+    def security_photo(name: str) -> FileResponse:
+        path = guard.photo_path(name)
+        if path is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Nuotraukos nėra")
+        return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
+
     @app.get("/log")
     def recent_log(n: int = 50) -> list[dict]:
         return log.tail(min(max(n, 1), 500))
@@ -416,6 +462,8 @@ def create_app(
     app.state.hub = hub
     app.state.daily = daily
     app.state.toolbox = toolbox
+    app.state.health = health
+    app.state.guard = guard
     return app
 
 

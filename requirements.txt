@@ -11,3 +11,4 @@ icalendar>=6.0
 recurring-ical-events>=3.3
 cryptography>=42
 websockets>=13
+opencv-python-headless>=4.9  # apsaugos režimo kameros nuotraukos

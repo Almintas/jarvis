@@ -57,7 +57,7 @@ def main(argv: list[str] | None = None) -> int:
     from .audio import Endpointer, Microphone, Speaker
     from .tts import EdgeTTS
 
-    tts = EdgeTTS(vs.tts_voice, vs.tts_rate, vs.tts_pitch)
+    tts = EdgeTTS(vs.tts_voice, vs.tts_rate, vs.tts_pitch, fx=vs.tts_fx)
     speaker = Speaker(vs.output_device)
 
     if args.say:

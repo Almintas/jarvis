@@ -203,9 +203,11 @@ class Announcer:
         self._items: list[dict] = []
         self._next = 1
 
-    def add(self, text: str, kind: str = "reminder") -> dict:
+    def add(self, text: str, kind: str = "reminder", image: str | None = None) -> dict:
         with self._lock:
             item = {"id": self._next, "text": text, "kind": kind, "at": self.clock()}
+            if image:
+                item["image"] = image
             self._next += 1
             self._items = [i for i in self._items if self.clock() - i["at"] <= self.KEEP_S] + [item]
             return item

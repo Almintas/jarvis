@@ -84,5 +84,5 @@ class VoiceService:
             from .tts import EdgeTTS
 
             vs = self._settings()
-            self._tts = EdgeTTS(vs.tts_voice, vs.tts_rate, vs.tts_pitch)
+            self._tts = EdgeTTS(vs.tts_voice, vs.tts_rate, vs.tts_pitch, fx=vs.tts_fx)
         return self._tts.synthesize(text, lang) if lang else self._tts.synthesize(text)

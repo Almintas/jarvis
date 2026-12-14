@@ -161,6 +161,48 @@ Valdoma tiesiai namų Wi-Fi tinkle, nemokamai. Jarvis pats nustato, koks televiz
 
 Televizoriaus MAC adresą įjungimui Jarvis sužino pats pirmą kartą prisijungęs. Jei „įjunk televizorių“ neveikia, įrašykite jį ranka: `JARVIS_TV_MAC` (*Nustatymai → Tinklas → Wi-Fi → Išplėstiniai nustatymai*). Kad IP nepasikeistų, maršrutizatoriuje televizoriui galima priskirti pastovų adresą.
 
+## Kompiuterio būklė
+
+| Komanda (veikia be AI) | Ką atsako |
+|---|---|
+| „kaip jaučiasi kompiuteris“, „kompiuterio būklė“, „patikrink kompiuterį“ | Bėdos (jei yra), apkrova, atmintis, temperatūra, vieta diskuose, baterija |
+| „kokia procesoriaus temperatūra“, „kokia kompiuterio temperatūra“ | Procesoriaus ir vaizdo plokštės temperatūra |
+| „kiek vietos diske“ | Laisva vieta kiekviename diske |
+| „kiek baterijos“ | Baterija ir ar kraunasi |
+| „ar yra atnaujinimų“ | Kiek laukia Windows atnaujinimų (paieška užtrunka iki minutės) |
+
+Jarvis kas 10 min. (`JARVIS_HEALTH_CHECK`) pats patikrina kompiuterį ir, jei kas negerai, pasako balsu ir atsiunčia pranešimą į telefoną:
+
+| Bėda | Riba | Kartojama ne dažniau nei |
+|---|---|---|
+| Baigiasi vieta diske | mažiau nei 10 GB (`JARVIS_HEALTH_DISK_MIN_GB`) arba 8 % | kas 12 val. |
+| Perkaito procesorius / vaizdo plokštė | 90 °C / 85 °C (`JARVIS_HEALTH_CPU_MAX`, `JARVIS_HEALTH_GPU_MAX`) | kas 30 min. |
+| Baigiasi operatyvioji atmintis | 92 % | kas valandą |
+| Išsikrauna baterija (be kroviklio) | 15 % | kas 30 min. |
+| Išjungtas Windows Defender | – | kas 12 val. |
+| Diskas praneša apie gedimą (SMART) | – | kas parą |
+| Laukia Windows atnaujinimai, reikia perkrauti, pasenę antivirusiniai duomenys | – | kas parą, tik 9–21 val. |
+
+Viskas nemokama ir be administratoriaus teisių. **Temperatūros:** Windows pats procesoriaus temperatūrą rodo ne visuose kompiuteriuose, todėl tiksliausia paleisti nemokamą [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/releases): *Options → Remote Web Server → Run* (ir *Options → Run On Windows Startup*). Jarvis skaito jo duomenis iš `http://127.0.0.1:8085/data.json` (`JARVIS_LHM_URL`). NVIDIA vaizdo plokštės temperatūrą Jarvis mato ir be jo (`nvidia-smi`).
+
+## Apsaugos režimas
+
+| Komanda (kompiuteriui ar telefonui) | Kas vyksta |
+|---|---|
+| „įjunk apsaugą“, „saugok kompiuterį“, „apsaugos režimas“ | Po 30 s (`JARVIS_GUARD_DELAY`, kad spėtumėte atsitraukti) Jarvis ima saugoti kompiuterį |
+| „išjunk apsaugą“, „aš grįžau“ | Išjungia ir pasako, ar kas nors lietė kompiuterį |
+| „ar įjungta apsauga“, „kas naudojosi kompiuteriu“ | Būsena |
+
+Kai apsauga įjungta ir kas nors paspaudžia klavišą, pajudina pelę ar atrakina kompiuterį:
+
+1. kamera padaro 2 nuotraukas, o jei kompiuteris neužrakintas, ir ekrano nuotrauką;
+2. į telefoną ateina pranešimas „Dėmesio! Kažkas naudoja kompiuterį (14:05).“ su nuotrauka;
+3. kompiuteris užrakinamas (`JARVIS_GUARD_LOCK=0` – neužrakinti).
+
+Jei kompiuteriu naudojamasi toliau, pranešimas kartojamas kas 2 min., daugiausia 5 kartus. Kompiuteris įspėjimo garsiai nesako, kad žmogus nesužinotų. Apie išjungimą telefonas gauna pranešimą visada, o jei tuo metu kas nors sėdi prie kompiuterio, ir nuotrauką: taip svetimas negali tyliai išjungti apsaugos balsu. Perkrovus serverį apsauga lieka įjungta.
+
+Nuotraukos saugomos tik šiame kompiuteryje (`data/security/`, paskutinės 60), telefonas jas parsisiunčia per Tailscale su slaptažodžiu. Kamerą nustato `JARVIS_CAMERA` (0 – pirmoji). Reikia `opencv-python-headless` (jau `requirements.txt`): po atnaujinimo paleiskite `pip install -r requirements.txt`. Jei Windows neleidžia programoms naudoti kameros: *Parametrai → Privatumas ir sauga → Kamera → Leisti darbalaukio programoms pasiekti kamerą*.
+
 ## Struktūra
 
 ```
@@ -178,6 +220,8 @@ jarvis/
   vacuum.py            Xiaomi siurblys robotas (miio tinkle, MIoT specifikacija)
   tv.py                LG televizorius (webOS WebSocket, NetCast, Wake-on-LAN)
   weather.py           Orai iš Open-Meteo
+  pc_health.py         Kompiuterio būklė ir įspėjimai (diskai, temperatūra, baterija, Defender, atnaujinimai)
+  guard.py             Apsaugos režimas: paliestas kompiuteris -> kameros nuotrauka į telefoną
   config.py            Nustatymai iš .env
   cli.py               Tekstinis klientas testavimui
   voice/               Balso klientas: pažadinimas, atpažinimas, balsas
@@ -297,7 +341,15 @@ Pirmą kartą atsisiunčiamas Whisper modelis (~1,6 GB) ir pažadinimo modelis (
 - **Nutraukia nebaigus sakinio** – padidinkite `JARVIS_SILENCE_MS` (pvz. `1300`).
 - **Nėra interneto** – atpažinimas veikia, bet balso nebus: atsakymas tik parodomas HUD ekrane.
 
-Apie balsą: lietuviškai kalbančio britiško balso nemokamai nėra, todėl „Leonas“ yra lietuviškas vyriškas balsas, sulėtintas ir pažemintas, kad skambėtų ramiau. Kitą balsą galima išbandyti per `JARVIS_TTS_VOICE`, `JARVIS_TTS_RATE`, `JARVIS_TTS_PITCH`. Pažadinimo modelio licencija CC BY-NC-SA 4.0 (asmeniniam naudojimui tinka).
+Apie balsą: tikro filmo Jarvio balso nusipirkti negalima, o klonuoti jo nedarome. Vietoj to – nemokami Microsoft Edge balsai su „Jarvio“ stiliaus efektais (`JARVIS_VOICE_FX=jarvis`: lengvas metalinis atspalvis ir trumpas aidas, `jarvis/voice/fx.py`). Efektai taikomi ir telefonui (`/speak`).
+
+| `JARVIS_VOICE` | Balsas | Claude atsako |
+|---|---|---|
+| `leonas` (numatyta) | lietuviškas vyriškas, sulėtintas ir pažemintas | lietuviškai |
+| `ryan` | britų anglų vyriškas | angliškai |
+| `thomas` | britų anglų vyriškas, žemesnis | angliškai |
+
+Pakeitus `.env`, perkraukite serverį ir balso klientą. Išbandyti: `python -m jarvis.voice --say "Labas vakaras."`. Su angliškais balsais greitieji atsakymai („Paleidžiu Raid.“) kol kas lieka lietuviški. Pažadinimo modelio licencija CC BY-NC-SA 4.0 (asmeniniam naudojimui tinka).
 
 ## Natūralus pokalbis
 
@@ -355,6 +407,10 @@ Visos užklausos privalo turėti antraštę `Authorization: Bearer <JARVIS_TOKEN
 | `POST` | `/translate` | `{"text": "labas", "to": "en"}` → `{"text": "hello", "lang": "en", "source": "lt"}` |
 | `POST` | `/interpret?to=en` | Gyvas vertimas: frazė (WAV) → `{"heard", "source", "text", "lang", "stop"}` |
 | `GET` | `/announcements?after=0` | Priminimai ir rytinė santrauka ištarti: `{"last_id": 5, "items": [{"id": 5, "text": "Primenu: ..."}]}` |
+| `GET` | `/pc/health?what=all` | Kompiuterio būklė tekstu (`all`, `disk`, `temperature`, `battery`, `updates`) |
+| `GET` | `/security` | Apsaugos būsena ir įvykiai su nuotraukų adresais |
+| `POST` | `/security/arm`, `/security/disarm` | Įjungti / išjungti apsaugą |
+| `GET` | `/security/photos/<vardas>.jpg` | Apsaugos nuotrauka (JPEG) |
 | `GET` | `/health` | Patikrina, ar serveris veikia |
 | `GET` | `/log?n=50` | Paskutiniai žurnalo įrašai |
 | `GET` | `/hud` | Ekrano puslapis (vienintelis be slaptažodžio, slaptažodį klausia pats) |

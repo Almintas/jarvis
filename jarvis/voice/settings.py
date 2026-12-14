@@ -9,6 +9,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 from ..config import ROOT, ConfigError
+from ..voices import UnknownVoice, current_voice
 
 
 @dataclass(frozen=True)
@@ -20,6 +21,7 @@ class VoiceSettings:
     tts_voice: str
     tts_rate: str
     tts_pitch: str
+    tts_fx: bool
     wake_mode: str
     wake_model: str
     wake_threshold: float
@@ -69,15 +71,24 @@ def load_voice_settings(env_file=None) -> VoiceSettings:
     data_dir = Path(os.environ.get("JARVIS_DATA_DIR", "data").strip() or "data")
     if not data_dir.is_absolute():
         data_dir = ROOT / data_dir
+    # JARVIS_VOICE (leonas / ryan / thomas) – paruošti balsai; jei nenustatyta, galioja JARVIS_TTS_*
+    try:
+        preset = current_voice()
+    except UnknownVoice as exc:
+        raise ConfigError(str(exc)) from exc
+    fx = os.environ.get("JARVIS_VOICE_FX", "jarvis").strip().lower()
+    if fx not in ("jarvis", "none"):
+        raise ConfigError("JARVIS_VOICE_FX turi būti jarvis (efektai) arba none (be efektų).")
 
     return VoiceSettings(
         whisper_model=os.environ.get("JARVIS_WHISPER_MODEL", "large-v3-turbo").strip(),
         whisper_device=os.environ.get("JARVIS_WHISPER_DEVICE", "auto").strip(),
         whisper_compute=os.environ.get("JARVIS_WHISPER_COMPUTE", "int8").strip(),
         whisper_beam=max(1, int(_float("JARVIS_WHISPER_BEAM", "5"))),
-        tts_voice=os.environ.get("JARVIS_TTS_VOICE", "lt-LT-LeonasNeural").strip(),
-        tts_rate=os.environ.get("JARVIS_TTS_RATE", "-5%").strip(),
-        tts_pitch=os.environ.get("JARVIS_TTS_PITCH", "-4Hz").strip(),
+        tts_voice=preset.edge if preset else os.environ.get("JARVIS_TTS_VOICE", "lt-LT-LeonasNeural").strip(),
+        tts_rate=preset.rate if preset else os.environ.get("JARVIS_TTS_RATE", "-5%").strip(),
+        tts_pitch=preset.pitch if preset else os.environ.get("JARVIS_TTS_PITCH", "-4Hz").strip(),
+        tts_fx=fx == "jarvis",
         wake_mode=wake_mode,
         wake_model=os.environ.get("JARVIS_WAKE_MODEL", "hey_jarvis").strip(),
         wake_threshold=threshold,
