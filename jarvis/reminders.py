@@ -354,6 +354,17 @@ class Reminders:
         what = "laikmatį" if target.timer and not target.message else f"priminimą „{target.message}“"
         return f"Atšaukiau {what}."
 
+    def cancel_id(self, rid: int) -> str:
+        """Telefono skydelio mygtukas „atšaukti“ prie konkretaus priminimo."""
+        with self._lock:
+            target = next((r for r in self.items if r.id == rid), None)
+            if target is None:
+                raise KeyError(rid)
+            self.items = [r for r in self.items if r.id != rid]
+            self._save()
+        what = "laikmatį" if target.timer and not target.message else f"priminimą „{target.message}“"
+        return f"Atšaukiau {what}."
+
     # ---- vykdymas ----
     def fire_due(self) -> list[str]:
         """Pasako visus atėjusius priminimus. Kviečiama kas sekundę."""

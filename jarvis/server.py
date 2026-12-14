@@ -116,6 +116,10 @@ class OfferIn(BaseModel):
     accept: bool
 
 
+class EnabledIn(BaseModel):
+    enabled: bool
+
+
 class HomeIn(BaseModel):
     action: str = Field(pattern="^[a-z_]{1,20}$")
     value: str = Field(default="", max_length=200)
@@ -564,6 +568,52 @@ def create_app(
     def automations_list() -> dict:
         return {"rules": [{**r.to_json(), "source": r.source} for r in automations.rules],
                 "presence": automations.presence_state(), "text": automations.listing()}
+
+    @app.post("/automations/{rule_id}/enabled")
+    def automation_enabled(rule_id: str, body: EnabledIn) -> dict:
+        """Telefono skydelio jungiklis prie automatizacijos."""
+        try:
+            rule = automations.set_enabled_id(rule_id, body.enabled)
+        except KeyError:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Tokios automatizacijos nėra") from None
+        return {"id": rule.rule_id, "enabled": rule.enabled,
+                "text": f"{'Įjungiau' if rule.enabled else 'Išjungiau'}: {rule.name}."}
+
+    @app.post("/automations/{rule_id}/run")
+    def automation_run(rule_id: str, request: Request) -> dict:
+        """Skydelio mygtukas „Paleisti dabar“: automatizacijos veiksmai įvykdomi iškart."""
+        rule = automations.get(rule_id)
+        if rule is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Tokios automatizacijos nėra")
+        log.write("automation_manual", rule=rule_id, source=source_of(request))
+        text = automations.run_rule(rule)
+        dashboard.expire("devices")
+        return {"text": text or "Atlikta."}
+
+    @app.delete("/reminders/{reminder_id}")
+    def reminder_cancel(reminder_id: int) -> dict:
+        try:
+            text = daily.reminders.cancel_id(reminder_id)
+        except KeyError:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Tokio priminimo nėra") from None
+        log.write("reminder_cancel", id=reminder_id)
+        return {"text": text}
+
+    @app.get("/panel")
+    def phone_panel() -> dict:
+        """Telefono valdymo skydelis vienu kartu: įrenginiai, kompiuteris, apsauga, automatizacijos,
+        visi priminimai ir užrašų santrauka."""
+        out = dashboard.snapshot()
+        out["reminders"] = {"items": [
+            {"id": r.id, "due": r.due, "text": r.message or ("Laikmatis" if r.timer else "Priminimas"), "timer": r.timer}
+            for r in daily.reminders.pending()]}
+        out["automations"] = {
+            "rules": [{"id": r.rule_id, "name": r.name, "enabled": r.enabled, "source": r.source,
+                       "description": automations.describe(r)} for r in automations.rules],
+            "presence": automations.presence_state(),
+            "error": automations.config_error or None,
+        }
+        return out
 
     @app.post("/automations/offers/{offer_id}")
     def automation_offer(offer_id: int, body: OfferIn) -> dict:

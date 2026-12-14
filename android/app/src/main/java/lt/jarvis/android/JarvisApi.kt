@@ -73,6 +73,35 @@ class JarvisApi(private val baseUrl: String, private val token: String) {
             "application/json", readTimeoutMs = 60_000)),
     ).optString("text")
 
+    /** Valdymo skydelis: įrenginiai, kompiuteris, apsauga, automatizacijos, priminimai (GET /panel). */
+    fun panel(): String = String(request("GET", "/panel", readTimeoutMs = 20_000))
+
+    /** Automatizacijos jungiklis skydelyje. Grąžina atsakymo tekstą. */
+    fun setAutomation(id: String, enabled: Boolean): String = JSONObject(
+        String(request("POST", "/automations/${enc(id)}/enabled", JSONObject().put("enabled", enabled).toString().toByteArray(),
+            "application/json", readTimeoutMs = 15_000)),
+    ).optString("text")
+
+    /** Automatizacija paleidžiama iškart (mygtukas „Paleisti“). */
+    fun runAutomation(id: String): String = JSONObject(
+        String(request("POST", "/automations/${enc(id)}/run", ByteArray(0), "application/json", readTimeoutMs = 60_000)),
+    ).optString("text")
+
+    fun cancelReminder(id: Long): String =
+        JSONObject(String(request("DELETE", "/reminders/$id", readTimeoutMs = 15_000))).optString("text")
+
+    /** Kompiuterio apsauga (kamera ir pranešimai, kai kas nors liečia kompiuterį). */
+    fun security(arm: Boolean): String = JSONObject(
+        String(request("POST", if (arm) "/security/arm" else "/security/disarm", ByteArray(0), "application/json",
+            readTimeoutMs = 30_000)),
+    ).optString("text")
+
+    /** Kompiuterio būklė tekstu (diskai, temperatūra, baterija, atnaujinimai). */
+    fun pcHealth(): String =
+        JSONObject(String(request("GET", "/pc/health", readTimeoutMs = 60_000))).optString("text")
+
+    private fun enc(s: String): String = java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20")
+
     fun health() {
         request("GET", "/health", readTimeoutMs = 10_000)
     }

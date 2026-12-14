@@ -330,3 +330,31 @@ def test_server_home_control(tmp_path):
     assert c.post("/home/fridge", json={"action": "on"}, headers=AUTH).status_code == 404
     r = c.post("/home/vacuum", json={"action": "status"}, headers=AUTH).json()
     assert r["ok"] is False and "siurbl" in r["text"].lower()
+
+
+def test_server_phone_panel_toggle_run_and_cancel_reminder(tmp_path):
+    rule = {"id": "laikas", "name": "Laikas pietums", "when": {"time": "12:00"}, "do": [{"say": "Pietų metas"}]}
+    c, a, t = make_app(tmp_path, [rule])
+    assert c.get("/panel").status_code == 401
+    panel = c.get("/panel", headers=AUTH).json()
+    for key in ("devices", "pc", "guard", "notes", "reminders", "automations"):
+        assert key in panel
+    r0 = panel["automations"]["rules"][0]
+    assert r0["id"] == "laikas" and r0["enabled"] is True and "12:00" in r0["description"]
+
+    r = c.post("/automations/laikas/enabled", json={"enabled": False}, headers=AUTH).json()
+    assert r["enabled"] is False and r["text"].startswith("Išjungiau")
+    assert c.get("/panel", headers=AUTH).json()["automations"]["rules"][0]["enabled"] is False
+    assert a.rules[0].enabled is False
+    assert c.post("/automations/nera/enabled", json={"enabled": True}, headers=AUTH).status_code == 404
+
+    assert c.post("/automations/laikas/run", headers=AUTH).json()["text"] == "Pietų metas"
+    assert c.post("/automations/nera/run", headers=AUTH).status_code == 404
+
+    app_daily = c.app.state.daily
+    rem = app_daily.reminders.add(app_daily.reminders.now() + timedelta(hours=1), "paskambinti mamai")
+    items = c.get("/panel", headers=AUTH).json()["reminders"]["items"]
+    assert items[0]["id"] == rem.id and items[0]["text"] == "paskambinti mamai"
+    assert c.delete(f"/reminders/{rem.id}", headers=AUTH).json()["text"] == "Atšaukiau priminimą „paskambinti mamai“."
+    assert c.delete(f"/reminders/{rem.id}", headers=AUTH).status_code == 404
+    assert c.get("/panel", headers=AUTH).json()["reminders"]["items"] == []

@@ -67,6 +67,8 @@ Naujas žinutes Jarvis gali perskaityti ir pats, vos jos ateina (nustatymuose �
 
 **Automatizacijos („kai išeinu iš namų, įjunk siurblį“).** Kol Jarvis klausosi, telefonas kas minutę tikrina, ar yra namų Wi-Fi tinkle (ar jame atsiliepia siurblys ar televizorius), ir praneša tai kompiuteriui. Vietos leidimo nereikia. Išjungti: nustatymuose „Pranešti kompiuteriui, kai išeinu iš namų ir grįžtu“. Jarvio klausimams („Gal įjungti nakties režimą?“) pranešime yra mygtukai **Taip** ir **Ne**. Plačiau – [pagrindiniame README](../README.md#automatizacijos).
 
+**Valdymo skydelis.** Ženkliukas su keturiais kvadratėliais pagrindinio ekrano viršuje atidaro visą namų valdymą vienoje vietoje: siurblys (siurbti, pauzė, į bazę, būsena ir baterija), televizorius (įjungti, išjungti, garsiau, tyliau, nutildyti), kompiuterio būklė (apkrova, temperatūra, diskai, atnaujinimai) ir apsauga, visos automatizacijos su jungikliais ir mygtuku ▶ „paleisti dabar“, priminimai su ✕ atšaukti ir užrašų santrauka. Skydelis atsinaujina kas 20 s. Per kompiuterį (namie ar per Tailscale) veikia viskas. Kai kompiuteris išjungtas, o telefonas namų Wi-Fi, siurblys ir televizorius valdomi tiesiogiai, o kita rodoma iš paskutinės žinomos būsenos. Pagrindinis ekranas lieka tas pats HUD.
+
 **Užrašai ir sąrašai.** Sąrašo ženkliukas pagrindinio ekrano viršuje atidaro tuos pačius užrašus ir pirkinių sąrašą kaip kompiuteryje. Palieskite dalyką, kad išbrauktumėte, ilgai palaikykite, kad ištrintumėte. Be ryšio sąrašas matomas, o pakeitimai nusiunčiami vėliau.
 
 **Leidimai** (Nustatymai → „Telefono valdymas“):
@@ -130,6 +132,8 @@ app/src/main/java/lt/jarvis/android/
   HomeCommands.kt       siurblio ir televizoriaus komandų atpažinimas (be AI)
   HomeDevices.kt        siurblys (Miio.kt, UDP) ir LG televizorius (webOS WebSocket, NetCast, Wake-on-LAN) be kompiuterio
   HomePresence.kt       ar telefonas namie (namų Wi-Fi + atsiliepia siurblys ar TV), praneša /presence
+  DashboardActivity.kt  valdymo skydelis (GET /panel; be kompiuterio – tiesiogiai namų Wi-Fi)
+  PanelFormat.kt        skydelio tekstai (laikai, diskai, ryšio būsena)
   HomeRemote.kt         siurblio ir TV mygtukai: per kompiuterį (/home/...) arba tiesiogiai namie
   OfferReceiver.kt      „Taip“ / „Ne“ automatizacijos pranešime (/automations/offers/...)
   PhoneTools.kt         telefono režimas be rakto: laikas, orai (Open-Meteo), laikmačiai ir priminimai
