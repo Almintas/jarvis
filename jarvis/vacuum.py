@@ -225,6 +225,7 @@ def _http_json(url: str, params: dict | None) -> Any:
 STATUS_LT = [
     ("go charging", "grįžta į bazę"), ("go-charging", "grįžta į bazę"), ("returning", "grįžta į bazę"),
     ("charging completed", "stovi bazėje, pilnai įkrautas"), ("fully charged", "stovi bazėje, pilnai įkrautas"),
+    ("charge done", "stovi bazėje, pilnai įkrautas"),  # xiaomi.vacuum.c108
     ("charging", "kraunasi bazėje"), ("sweeping and mopping", "valo ir plauna"), ("mopping", "plauna grindis"),
     ("sweep", "valo"), ("clean", "valo"), ("paused", "sustabdytas"), ("pause", "sustabdytas"),
     ("idle", "stovi ir laukia"), ("sleep", "miega"), ("error", "turi klaidą"), ("fault", "turi klaidą"),
