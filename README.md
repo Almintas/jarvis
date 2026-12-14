@@ -118,7 +118,7 @@ Skaičiuojami tik „Pagrindiniai“ laiškai (be reklamų ir socialinių tinkl�
 | „siurbly, grįžk į bazę“, „grąžink siurblį į bazę“ | Grįžta krautis |
 | „kiek siurblio baterijos“, „ką veikia siurblys“ | Būsena ir baterija |
 
-Jarvis siurblį valdo tiesiai namų Wi-Fi tinkle (Xiaomi miio protokolu), be debesies ir nemokamai, todėl kompiuteris turi būti tame pačiame tinkle kaip siurblys. Iš telefono komandos veikia, kai kompiuteris įjungtas. Kokias komandas supranta jūsų modelis, Jarvis sužino pats iš viešos Xiaomi specifikacijos ([miot-spec.org](https://miot-spec.org)) pirmą kartą ir išsaugo `data/vacuum_spec.json`.
+Jarvis siurblį valdo tiesiai namų Wi-Fi tinkle (Xiaomi miio protokolu), be debesies ir nemokamai, todėl kompiuteris turi būti tame pačiame tinkle kaip siurblys. Telefonas siurblį ir televizorių valdo ir be kompiuterio, kai yra namų Wi-Fi: nustatymus jis pasiima iš kompiuterio pats (`GET /home/devices`). Kokias komandas supranta jūsų modelis, Jarvis sužino pats iš viešos Xiaomi specifikacijos ([miot-spec.org](https://miot-spec.org)) pirmą kartą ir išsaugo `data/vacuum_spec.json`.
 
 **Nustatymas (5 min., vieną kartą):**
 1. Atsisiųskite nemokamą [Xiaomi Cloud Tokens Extractor](https://github.com/PiotrMachowski/Xiaomi-cloud-tokens-extractor) (Windows: `token_extractor.exe` iš *Releases*) ir paleiskite.

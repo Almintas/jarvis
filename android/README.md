@@ -17,7 +17,9 @@ Kai kompiuteris išjungtas ar nepasiekiamas, Jarvis **automatiškai** persijungi
 - atsako **pats telefonas**: paprastas komandas be jokio rakto, kitus klausimus – nemokamas **Gemini** (arba mokamas Claude, jei įvestas jo raktas);
 - atsakymą pasako **telefono balsas** (Android „Teksto į kalbą“). Jei lietuviškai neskamba, telefone: *Nustatymai → Bendrasis valdymas → Teksto į kalbą → Google → įdiekite lietuvių balsą*.
 
-Kompiuterio veiksmai (Raid, Chrome, garsas, langai) šiame režime negalimi; Jarvis tai pasako. Kas 30 s telefonas patikrina kompiuterį ir, kai šis vėl pasiekiamas, grįžta prie įprasto režimo su Leono balsu.
+**Siurblys ir LG televizorius** veikia ir be kompiuterio, kai telefonas prisijungęs prie namų Wi-Fi: „įjunk siurblį“, „siurbly, grįžk į bazę“, „išjunk televizorių“, „televizorius garsiau“ ir kt. Jų nustatymus (IP, tokeną, televizoriaus raktą) telefonas pats pasiima iš kompiuterio, kol šis įjungtas (kas 30 min.), todėl telefone nieko įvesti nereikia. Užtenka, kad kompiuteris su šiais nustatymais būtų bent kartą įjungtas.
+
+Kiti kompiuterio veiksmai (Raid, Chrome, garsas, langai) šiame režime negalimi; Jarvis tai pasako. Kas 30 s telefonas patikrina kompiuterį ir, kai šis vėl pasiekiamas, grįžta prie įprasto režimo su Leono balsu.
 
 Ką telefonas moka be kompiuterio:
 
@@ -111,6 +113,8 @@ app/src/main/java/lt/jarvis/android/
   CommandRecorder.kt    komandos įrašymas iki tylos, WAV
   JarvisApi.kt          /hear, /command, /voice, /speak, /state, /health su Bearer slaptažodžiu
   PhoneBrain.kt         telefono režimas: komandos be rakto -> Claude (jei raktas) -> Gemini (jei raktas)
+  HomeCommands.kt       siurblio ir televizoriaus komandų atpažinimas (be AI)
+  HomeDevices.kt        siurblys (Miio.kt, UDP) ir LG televizorius (webOS WebSocket, NetCast, Wake-on-LAN) be kompiuterio
   PhoneTools.kt         telefono režimas be rakto: laikas, orai (Open-Meteo), laikmačiai ir priminimai
   GeminiBrain.kt        telefono režimas: nemokamas Gemini API su įrankiais (orai, laikmatis)
   PhoneCommands.kt      telefono valdymo komandų atpažinimas (grynas Kotlin, testai src/test)

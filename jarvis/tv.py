@@ -386,6 +386,13 @@ class LgTv:
         self.netcast.key_press(key, times)
         return reply
 
+    def export(self) -> dict | None:
+        """Nustatymai telefonui: IP, MAC, tipas ir raktai (kad televizoriaus nereikėtų patvirtinti antrą kartą)."""
+        if not self.ip:
+            return None
+        return {"ip": self.ip, "mac": self._known_mac(), "kind": self.kind,
+                "client_key": self.webos._state().get("client_key", ""), "netcast_key": self.netcast.key}
+
     def tool(self) -> Tool:
         return tool(
             "lg_tv",

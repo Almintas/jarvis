@@ -371,6 +371,19 @@ class Vacuum:
             parts.append(f"baterija {b} {plural(b, 'procentas', 'procentai', 'procentų')}")
         return ", ".join(parts) + "."
 
+    def export(self) -> dict | None:
+        """Nustatymai telefonui (be kompiuterio jis siurblį valdo pats). Modelis ir specifikacija – jei žinomi."""
+        if not (self.ip and self.token):
+            return None
+        out: dict[str, Any] = {"ip": self.ip, "token": self.token, "name": self.name, "model": self.model, "spec": None}
+        try:
+            if not self.roborock:
+                out["spec"] = self.spec().to_json()
+            out["model"] = self.model
+        except ToolError as exc:  # siurblys dabar nepasiekiamas – telefonas naudos tai, ką žino
+            log.info("Siurblio modelis nežinomas: %s", exc)
+        return out
+
     def tool(self) -> Tool:
         return tool(
             "vacuum",
