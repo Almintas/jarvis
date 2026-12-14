@@ -1,0 +1,42 @@
+{
+  "_comment": "Rutinos: viena komanda atlieka kelis veiksmus („Jarvis, darbo režimas“). 'phrases' – kaip pasakyti (lietuviškos raidės nebūtinos; Jarvis pats supras ir „įjunk darbo režimą“, „pradėk darbo režimą“). 'steps' – žingsniai iš eilės, kiekviename vienas raktas: launch / close (programos ID iš apps.json), website (svetainės ID iš sites.json arba https adresas), youtube (ką groti), spotify (ką ieškoti), volume (0–100), notifications (true/false), close_terminals (true), wait (sekundės, iki 10), say (ką pasakyti pabaigoje). Pakeitus failą, serverį reikia perkrauti.",
+  "routines": {
+    "darbas": {
+      "name": "Darbo režimas",
+      "description": "uždaro Raid, atidaro Gmail ir paleidžia ramią muziką",
+      "phrases": ["darbo režimas", "dirbam", "laikas dirbti", "pradedam dirbti", "darbo rutina"],
+      "steps": [
+        {"close": "raid"},
+        {"website": "gmail"},
+        {"youtube": "lofi hip hop radio beats to study"},
+        {"volume": 25},
+        {"say": "Sėkmingo darbo."}
+      ]
+    },
+    "poilsis": {
+      "name": "Poilsio režimas",
+      "description": "uždaro tuščius terminalus, vėl įjungia pranešimus, paleidžia Spotify",
+      "phrases": ["poilsio režimas", "ilsimės", "laikas pailsėti", "vakaro režimas"],
+      "steps": [
+        {"close_terminals": true},
+        {"notifications": true},
+        {"launch": "spotify"},
+        {"volume": 40},
+        {"say": "Gero poilsio."}
+      ]
+    },
+    "mokslai": {
+      "name": "Mokymosi režimas",
+      "description": "uždaro Discord ir Raid, nutildo pranešimus, paleidžia muziką mokymuisi",
+      "phrases": ["mokymosi režimas", "mokslo režimas", "mokomės", "laikas mokytis", "namų darbai"],
+      "steps": [
+        {"close": "discord"},
+        {"close": "raid"},
+        {"notifications": false},
+        {"youtube": "music for studying concentration"},
+        {"volume": 20},
+        {"say": "Sėkmės mokantis. Pranešimus vėl įjungs poilsio režimas."}
+      ]
+    }
+  }
+}

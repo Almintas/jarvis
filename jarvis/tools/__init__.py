@@ -11,6 +11,8 @@ from .desktop import Desktop, default_desktop
 from .game_mode import GameMode, load_game_mode
 from .launch_app import AppLauncher
 from .media import MediaControl
+from .routines import Routines, load_routines
+from .screen import ScreenReader
 from .system import SystemControl
 from .windows import WindowManager
 
@@ -22,8 +24,11 @@ def build_toolbox(
     game_mode_file: Path | None = None,
     system: SystemControl | None = None,
     windows: WindowManager | None = None,
+    routines_file: Path | None = None,
+    screen: ScreenReader | None = None,
 ) -> Toolbox:
-    """Visi įrankiai: programos, Chrome, garsas, langai, terminalai, Spotify, Discord, kompiuteris ir žaidimų režimas."""
+    """Visi įrankiai: programos, Chrome, garsas, langai, terminalai, Spotify, Discord, kompiuteris, žaidimų režimas,
+    ekrano matymas ir rutinos."""
     desktop = desktop or default_desktop()
     chrome = ChromeControl(desktop, load_sites(sites_file))
     windows = windows or WindowManager(desktop)
@@ -36,5 +41,13 @@ def build_toolbox(
         + windows.tools()
         + system.tools()
         + [SpotifyControl().tool(), DiscordControl(desktop).tool(), game.tool()]
+        + [(screen or ScreenReader()).tool()]
     )
-    return Toolbox(launcher, extra, chrome.sites)
+    toolbox = Toolbox(launcher, extra, chrome.sites)
+    # Rutinos („darbo režimas“) vykdo kitus įrankius, todėl kuriamos jau turint visą įrankių rinkinį
+    routines = Routines(toolbox, load_routines(routines_file or sites_file.parent / "routines.json"))
+    routines.check()
+    if routines.routines:
+        toolbox.add(routines.tool())
+        toolbox.matchers.append(routines)
+    return toolbox

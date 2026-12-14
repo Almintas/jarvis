@@ -135,7 +135,7 @@ def create_app(
                            settings.morning_at, log=log, google=google)
     for t in daily.tools():
         toolbox.extra.setdefault(t.name, t)
-    router = CommandRouter(launcher, log, toolbox, QuickCommands(toolbox.sites))
+    router = CommandRouter(launcher, log, toolbox, QuickCommands(toolbox.sites, toolbox.matchers))
     router.daily = daily
     if brain is None:
         if settings.brain == "api":
@@ -315,6 +315,7 @@ def create_app(
 
     app.state.hub = hub
     app.state.daily = daily
+    app.state.toolbox = toolbox
     return app
 
 

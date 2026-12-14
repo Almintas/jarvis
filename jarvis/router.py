@@ -93,7 +93,7 @@ class CommandRouter:
         result, is_error, entry = run_tool(self.toolbox, name, args)
         entry["via"] = "router"
         self.log.write("tool_call", request=text, **entry)
-        return Reply(f"Atsiprašau, {result}" if is_error else result, [entry])
+        return Reply(f"Atsiprašau, {result}" if is_error else str(result), [entry])
 
     def handle(self, text: str) -> Reply | None:
         found = self.match_action(text)

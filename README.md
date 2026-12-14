@@ -58,6 +58,28 @@ Kaip tai veikia ir kodėl saugu:
 - **Rytinė santrauka** pasakoma paprašius, o nustačius `JARVIS_MORNING=08:00` – kasdien tuo metu automatiškai.
 - Sudėtingesnius klausimus („ar reikės skėčio savaitgalį?“, „primink kitą pirmadienį“) supranta Claude: jis turi tuos pačius įrankius (`weather`, `set_reminder`, `remember` ir kt.).
 
+## Ekrano matymas ir rutinos
+
+### Ekrano matymas
+
+Paklauskite „Jarvis, kas parašyta ekrane?“, „padėk su šia klaida“, „ką matai?“ ar „išversk, kas ekrane“. Jarvis nufotografuoja pagrindinį ekraną, parodo vaizdą Claude (per tą patį Claude Pro planą, be mokamų raktų) ir trumpai atsako balsu: pvz. kas negerai ir ką daryti. Įrankis `look_at_screen`.
+
+- Ekranas fotografuojamas **tik paprašius**, o vaizdas niekur neišsaugomas (tik nusiunčiamas Claude kartu su klausimu).
+- Vaizdas sumažinamas iki 1600 px pločio, kad būtų siunčiamas greitai. Jei yra keli monitoriai, matomas tik pagrindinis.
+- Reikia `pillow` paketo (jis jau `requirements.txt`): po atnaujinimo paleiskite `pip install -r requirements.txt`.
+
+### Rutinos
+
+Viena komanda atlieka kelis veiksmus. Numatytos trys (`config/routines.json`):
+
+| Komanda | Ką daro |
+|---|---|
+| „darbo režimas“, „dirbam“, „laikas dirbti“ | uždaro Raid, atidaro Gmail, paleidžia lofi muziką YouTube, garsas 25 |
+| „mokymosi režimas“, „laikas mokytis“ | uždaro Discord ir Raid, nutildo pranešimus, paleidžia muziką mokymuisi, garsas 20 |
+| „poilsio režimas“, „ilsimės“, „vakaro režimas“ | uždaro tuščius terminalus, vėl įjungia pranešimus, paleidžia Spotify, garsas 40 |
+
+Veikia ir „įjunk darbo režimą“, „pradėk darbo režimą“; „kokios rutinos“ jas išvardina. Savo rutiną pridėsite faile `config/routines.json`: žingsniai `launch` / `close` (programa iš `apps.json`), `website` (svetainė iš `sites.json` arba https adresas), `youtube`, `spotify`, `volume` (0–100), `notifications` (true/false), `close_terminals`, `wait` (sekundės, iki 10) ir `say` (ką pasakyti pabaigoje). Žingsniai vykdomi tais pačiais įrankiais kaip ir kitos komandos, todėl veikia tie patys saugikliai. Jei vienas žingsnis nepavyksta, kiti vis tiek atliekami, o Jarvis pasako, kas nepavyko. Pakeitus failą, serverį reikia perkrauti.
+
 ## Google kalendorius ir Gmail
 
 | Sritis | Pavyzdžiai (veikia be AI) |
@@ -105,6 +127,8 @@ jarvis/
   config.py            Nustatymai iš .env
   cli.py               Tekstinis klientas testavimui
   voice/               Balso klientas: pažadinimas, atpažinimas, balsas
+  tools/screen.py      Ekrano matymas („kas parašyta ekrane“)
+  tools/routines.py    Rutinos („darbo režimas“, config/routines.json)
 config/apps.json       Leidžiamų programų sąrašas
 tests/                 Testai (pytest)
 ```
