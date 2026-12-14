@@ -1,0 +1,179 @@
+from __future__ import annotations
+
+import json
+
+import pytest
+from fastapi.testclient import TestClient
+
+from jarvis.server import create_app
+from jarvis.tools.base import ToolError
+from jarvis.tv import LgTv, NetCast, WebOS, wake_on_lan
+
+from .test_jarvis import TOKEN, make_settings
+
+
+class FakeLink:
+    """webOS televizorius: register -> registered (su raktu), užklausos -> response."""
+
+    def __init__(self, tv):
+        self.tv = tv
+        self.inbox: list[str] = []
+
+    def send(self, data):
+        msg = json.loads(data)
+        self.tv.sent.append(msg)
+        if msg["type"] == "register":
+            if self.tv.reject:
+                self.inbox.append(json.dumps({"type": "error", "id": msg["id"], "error": "403 cancelled"}))
+                return
+            if "client-key" not in msg["payload"]:
+                self.inbox.append(json.dumps({"type": "response", "id": msg["id"], "payload": {"pairingType": "PROMPT"}}))
+            self.inbox.append(json.dumps({"type": "registered", "id": msg["id"], "payload": {"client-key": "KEY123"}}))
+        else:
+            payload = {"returnValue": True}
+            if msg["uri"] == "ssap://audio/getVolume":
+                payload = {"volume": 12, "muted": False}
+            self.inbox.append(json.dumps({"type": "response", "id": msg["id"], "payload": payload}))
+
+    def recv(self, timeout):
+        return self.inbox.pop(0)
+
+    def close(self):
+        self.tv.closed += 1
+
+
+class FakeTv:
+    def __init__(self, online=True, reject=False):
+        self.online = online
+        self.reject = reject
+        self.sent = []
+        self.closed = 0
+
+    def __call__(self, ip):
+        if not self.online:
+            raise OSError("connection refused")
+        return FakeLink(self)
+
+    def uris(self):
+        return [m.get("uri") for m in self.sent if m["type"] == "request"]
+
+
+def make_tv(tmp_path, fake=None, **kw):
+    fake = fake or FakeTv()
+    woken = []
+    tv = LgTv("192.168.1.60", data_dir=tmp_path, kind="webos",
+              webos=WebOS("192.168.1.60", tmp_path / "lg_tv.json", link=fake),
+              wake=woken.append, find_video=lambda q: "dQw4w9WgXcQ", arp=lambda ip: "A8:23:FE:12:34:56", **kw)
+    return tv, fake, woken
+
+
+def test_pairing_saves_key_and_mac(tmp_path):
+    tv, fake, _ = make_tv(tmp_path)
+    assert tv.run("volume_up", amount=2) == "Televizorius garsiau."
+    assert fake.uris() == ["ssap://audio/volumeUp", "ssap://audio/volumeUp"]
+    state = json.loads((tmp_path / "lg_tv.json").read_text())
+    assert state == {"client_key": "KEY123", "mac": "A8:23:FE:12:34:56"}
+    tv.run("mute")
+    assert fake.sent[-2]["payload"]["client-key"] == "KEY123"
+    assert fake.sent[-1]["payload"] == {"mute": True}
+    assert fake.closed == 2
+
+
+def test_power_on_uses_remembered_mac(tmp_path):
+    tv, _, woken = make_tv(tmp_path)
+    with pytest.raises(ToolError, match="MAC"):
+        tv.run("on")
+    tv.run("status")
+    assert tv.run("on") == "Įjungiu televizorių."
+    assert woken == ["A8:23:FE:12:34:56"]
+
+
+def test_commands(tmp_path):
+    tv, fake, _ = make_tv(tmp_path)
+    assert tv.run("status") == "Televizorius įjungtas, garsas 12."
+    assert tv.run("set_volume", amount=150) == "Televizoriaus garsas 100."
+    assert tv.run("input", "HDMI 2") == "Perjungiu į HDMI 2."
+    assert fake.sent[-1]["payload"] == {"inputId": "HDMI_2"}
+    assert tv.run("open_app", "Netflix") == "Atidarau Netflix televizoriuje."
+    assert fake.sent[-1]["payload"] == {"id": "netflix"}
+    assert tv.run("youtube", "Believer") == "Paleidžiu YouTube televizoriuje: Believer."
+    assert fake.sent[-1]["payload"]["params"] == {"contentTarget": "v=dQw4w9WgXcQ"}
+    assert tv.run("off") == "Išjungiu televizorių."
+    assert fake.uris()[-1] == "ssap://system/turnOff"
+
+
+def test_tv_off_and_rejected(tmp_path):
+    tv, _, _ = make_tv(tmp_path, FakeTv(online=False))
+    with pytest.raises(ToolError, match="išjungtas"):
+        tv.run("mute")
+    tv2, _, _ = make_tv(tmp_path, FakeTv(reject=True))
+    with pytest.raises(ToolError, match="atmetė"):
+        tv2.run("mute")
+
+
+def test_not_configured():
+    with pytest.raises(ToolError, match="JARVIS_TV_IP"):
+        LgTv().run("off")
+
+
+def test_netcast(tmp_path):
+    posts = []
+
+    def post(path, xml):
+        posts.append((path, xml))
+        return 200
+
+    tv = LgTv("192.168.1.61", kind="netcast", netcast=NetCast("192.168.1.61", "123456", post=post), data_dir=tmp_path)
+    assert tv.run("volume_down", amount=2) == "Televizorius tyliau."
+    assert posts[0][0] == "/roap/api/auth" and "<value>123456</value>" in posts[0][1]
+    assert [p for p, _ in posts[1:]] == ["/roap/api/command"] * 2
+    assert "<value>25</value>" in posts[1][1]
+    tv.run("off")
+    assert "<value>1</value>" in posts[-1][1]
+    with pytest.raises(ToolError, match="nepalaiko"):
+        tv.run("youtube", "x")
+    assert "kodas" in LgTv("1.1.1.1", kind="netcast", netcast=NetCast("1.1.1.1", "", post=post)).run("pair")
+
+
+def test_wake_on_lan_validates_mac():
+    with pytest.raises(ToolError, match="MAC"):
+        wake_on_lan("12:34")
+
+
+@pytest.mark.parametrize("text,action,value,amount", [
+    ("Jarvis, įjunk televizorių", "on", "", 0),
+    ("išjunk televizorių", "off", "", 0),
+    ("televizorius garsiau", "volume_up", "", 0),
+    ("pagarsink televizorių 5", "volume_up", "", 5),
+    ("televizorius tyliau", "volume_down", "", 0),
+    ("televizoriaus garsas 20", "set_volume", "", 20),
+    ("nutildyk televizorių", "mute", "", 0),
+    ("kitas kanalas televizoriuje", "channel_up", "", 0),
+    ("ankstesnis kanalas per televizorių", "channel_down", "", 0),
+    ("paleisk YouTube televizoriuje Imagine Dragons", "youtube", "Imagine Dragons", 0),
+    ("įjunk YouTube per televizorių", "youtube", "", 0),
+    ("atidaryk Netflix televizoriuje", "open_app", "netflix", 0),
+    ("perjunk televizorių į HDMI 2", "input", "HDMI 2", 0),
+    ("susiek televizorių", "pair", "", 0),
+    ("pauzė televizoriuje", "pause", "", 0),
+])
+def test_quick_commands(text, action, value, amount):
+    assert LgTv().match(text) == ("lg_tv", {"action": action, "value": value, "amount": amount})
+
+
+@pytest.mark.parametrize("text", ["garsiau", "paleisk YouTube Believer", "įjunk siurblį", "koks oras"])
+def test_not_tv(text):
+    assert LgTv().match(text) is None
+
+
+def test_server_routes_tv(tmp_path):
+    tv, fake, _ = make_tv(tmp_path)
+    c = TestClient(create_app(make_settings(tmp_path), tv=tv))
+    auth = {"Authorization": f"Bearer {TOKEN}"}
+    r = c.post("/command", json={"text": "Jarvis, išjunk televizorių"}, headers=auth)
+    assert r.json()["reply"] == "Išjungiu televizorių."
+    r = c.post("/command", json={"text": "įjunk televizorių"}, headers=auth)
+    assert r.json()["reply"] == "Įjungiu televizorių."
+    # be televizoriaus žodžio – kompiuterio garsas, ne televizorius
+    r = c.post("/command", json={"text": "garsiau"}, headers=auth)
+    assert "Televizorius" not in r.json()["reply"]

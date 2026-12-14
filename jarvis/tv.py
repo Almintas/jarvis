@@ -1,0 +1,494 @@
+"""LG išmanusis televizorius balsu: „įjunk televizorių“, „televizorius garsiau“, „paleisk YouTube televizoriuje“.
+
+Valdoma tiesiai namų Wi-Fi tinkle, nemokamai:
+- **webOS** (LG nuo 2014 m.): WebSocket 3000/3001 prievadu. Pirmą kartą televizorius paklausia,
+  ar leisti Jarvis jungtis: patvirtinkite pulteliu. Raktas išsaugomas data/lg_tv.json.
+- **NetCast** (senesni LG, ~2011–2013): HTTP 8080 prievadu su poravimo kodu, kurį parodo televizorius.
+- **Įjungimas** – Wake-on-LAN (televizoriaus nustatymuose turi būti įjungta „Mobile TV On“ / „LG Connect Apps“).
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+import socket
+import ssl
+import subprocess
+import threading
+import time
+import uuid
+from pathlib import Path
+from typing import Any, Callable
+from xml.sax.saxutils import escape
+
+import httpx
+
+from .lt import plain, plural, read_number
+from .tools.base import Tool, ToolError, tool
+
+log = logging.getLogger("jarvis")
+
+SETUP = "Televizorius neprijungtas. Į .env failą įrašykite JARVIS_TV_IP (televizoriaus IP adresą tinkle)."
+OFF = "Televizorius išjungtas arba nepasiekiamas. Sakykite „įjunk televizorių“."
+
+APPS = {
+    "youtube": ("youtube.leanback.v4", "YouTube"),
+    "netflix": ("netflix", "Netflix"),
+    "spotify": ("spotify-beehive", "Spotify"),
+    "prime": ("amazon", "Prime Video"),
+    "disney": ("com.disney.disneyplus-prod", "Disney+"),
+    "browser": ("com.webos.app.browser", "naršyklę"),
+    "tv": ("com.webos.app.livetv", "televiziją"),
+}
+
+# Manifestas, kurio prašo webOS: kokias teises Jarvis nori gauti (rodoma televizoriaus lange)
+PERMISSIONS = [
+    "LAUNCH", "LAUNCH_WEBAPP", "APP_TO_APP", "CONTROL_AUDIO", "CONTROL_DISPLAY", "CONTROL_INPUT_MEDIA_PLAYBACK",
+    "CONTROL_POWER", "READ_INSTALLED_APPS", "CONTROL_INPUT_TV", "READ_INPUT_DEVICE_LIST", "READ_TV_CHANNEL_LIST",
+    "WRITE_NOTIFICATION_TOAST", "READ_CURRENT_CHANNEL", "READ_RUNNING_APPS", "READ_POWER_STATE",
+    "CONTROL_TV_SCREEN", "CONTROL_MOUSE_AND_KEYBOARD",
+]
+
+
+def _register(key: str) -> dict:
+    payload: dict[str, Any] = {
+        "forcePairing": False,
+        "pairingType": "PROMPT",
+        "manifest": {
+            "manifestVersion": 1,
+            "appVersion": "1.1",
+            "permissions": PERMISSIONS,
+            "signed": {"appId": "lt.jarvis", "vendorId": "lt.jarvis", "created": "20261214",
+                       "localizedAppNames": {"": "Jarvis"}, "localizedVendorNames": {"": "Jarvis"},
+                       "permissions": PERMISSIONS, "serial": "jarvis"},
+            "signatures": [{"signatureVersion": 1, "signature": "jarvis"}],
+        },
+    }
+    if key:
+        payload["client-key"] = key
+    return {"type": "register", "id": "register_0", "payload": payload}
+
+
+# ---------------- webOS ----------------
+
+class WebSocketLink:
+    """Sinchroninis WebSocket ryšys su televizoriumi (pirma wss:3001, tada ws:3000)."""
+
+    def __init__(self, ip: str, timeout: float = 5.0):
+        from websockets.sync.client import connect
+
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE  # televizoriaus sertifikatas pasirašytas jo paties
+        last: Exception | None = None
+        for url, kw in ((f"wss://{ip}:3001", {"ssl": ctx}), (f"ws://{ip}:3000", {})):
+            try:
+                self.ws = connect(url, open_timeout=timeout, max_size=2**22, **kw)
+                return
+            except Exception as exc:  # bandome kitą prievadą
+                last = exc
+        raise OSError(str(last))
+
+    def send(self, data: str) -> None:
+        self.ws.send(data)
+
+    def recv(self, timeout: float) -> str:
+        return self.ws.recv(timeout=timeout)
+
+    def close(self) -> None:
+        try:
+            self.ws.close()
+        except Exception:
+            pass
+
+
+class WebOS:
+    def __init__(self, ip: str, key_file: Path | None, link: Callable[[str], Any] | None = None):
+        self.ip = ip
+        self.key_file = key_file
+        self.link = link or (lambda ip: WebSocketLink(ip))
+        self._lock = threading.Lock()
+
+    # -- raktas --
+    def _state(self) -> dict:
+        if self.key_file and self.key_file.exists():
+            try:
+                return json.loads(self.key_file.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                return {}
+        return {}
+
+    def _save(self, **values) -> None:
+        if not self.key_file:
+            return
+        state = self._state() | values
+        try:
+            self.key_file.parent.mkdir(parents=True, exist_ok=True)
+            self.key_file.write_text(json.dumps(state), encoding="utf-8")
+        except OSError as exc:
+            log.warning("LG raktas neišsaugotas: %s", exc)
+
+    @property
+    def paired(self) -> bool:
+        return bool(self._state().get("client_key"))
+
+    def requests(self, calls: list[tuple[str, dict | None]], pair_timeout: float = 60.0) -> list[dict]:
+        """Prisijungia, užsiregistruoja (prireikus – patvirtinimas televizoriuje) ir įvykdo užklausas."""
+        with self._lock:
+            try:
+                link = self.link(self.ip)
+            except OSError as exc:
+                raise ToolError(OFF) from exc
+            try:
+                key = self._state().get("client_key", "")
+                link.send(json.dumps(_register(key)))
+                deadline = time.monotonic() + (pair_timeout if not key else 10)
+                while True:
+                    left = deadline - time.monotonic()
+                    if left <= 0:
+                        raise ToolError("Televizoriuje ryšio niekas nepatvirtino. Pabandykite dar kartą ir "
+                                        "televizoriaus ekrane pulteliu spauskite „Leisti“.")
+                    msg = json.loads(link.recv(timeout=left))
+                    if msg.get("type") == "registered":
+                        new_key = msg.get("payload", {}).get("client-key", "")
+                        if new_key and new_key != key:
+                            self._save(client_key=new_key)
+                        break
+                    if msg.get("type") == "error":
+                        self._save(client_key="")
+                        raise ToolError("Televizorius atmetė ryšį. Sakykite „susiek televizorių“ ir patvirtinkite jį pulteliu.")
+                out = []
+                for i, (uri, payload) in enumerate(calls):
+                    rid = f"jarvis_{i}_{uuid.uuid4().hex[:6]}"
+                    req: dict[str, Any] = {"type": "request", "id": rid, "uri": uri}
+                    if payload is not None:
+                        req["payload"] = payload
+                    link.send(json.dumps(req))
+                    while True:
+                        msg = json.loads(link.recv(timeout=8))
+                        if msg.get("id") == rid:
+                            break
+                    if msg.get("type") == "error":
+                        raise ToolError(f"Televizorius nepriėmė komandos: {msg.get('error', '')}.")
+                    out.append(msg.get("payload") or {})
+                return out
+            except TimeoutError as exc:
+                raise ToolError("Televizorius neatsakė laiku.") from exc
+            except (OSError, ValueError) as exc:
+                raise ToolError(OFF) from exc
+            finally:
+                link.close()
+
+
+# ---------------- NetCast (senesni LG) ----------------
+
+NETCAST_KEYS = {
+    "power_off": 1, "volume_up": 24, "volume_down": 25, "mute": 26, "channel_up": 27, "channel_down": 28,
+    "home": 21, "input": 47, "ok": 20, "back": 23, "play": 33, "pause": 34, "stop": 35,
+}
+
+
+class NetCast:
+    def __init__(self, ip: str, key: str, post: Callable[[str, str], int] | None = None):
+        self.ip = ip
+        self.key = key.strip()
+        self.post = post or self._post
+        self._session = False
+
+    def _post(self, path: str, xml: str) -> int:
+        r = httpx.post(f"http://{self.ip}:8080{path}", content=xml.encode(),
+                       headers={"Content-Type": "application/atom+xml", "User-Agent": "Linux/2.6.18 UDAP/2.0"},
+                       timeout=5)
+        return r.status_code
+
+    def show_key(self) -> str:
+        try:
+            self.post("/roap/api/auth", "<?xml version=\"1.0\" encoding=\"utf-8\"?><auth><type>AuthKeyReq</type></auth>")
+        except httpx.HTTPError as exc:
+            raise ToolError(OFF) from exc
+        return ("Televizoriaus ekrane parodytas poravimo kodas. Įrašykite jį į .env failą kaip JARVIS_TV_KEY "
+                "ir perkraukite Jarvis.")
+
+    def key_press(self, name: str, times: int = 1) -> None:
+        if not self.key:
+            raise ToolError("Senam LG televizoriui reikia poravimo kodo. Sakykite „susiek televizorių“.")
+        try:
+            if not self._session:
+                code = self.post("/roap/api/auth", "<?xml version=\"1.0\" encoding=\"utf-8\"?><auth><type>AuthReq</type>"
+                                 f"<value>{escape(self.key)}</value></auth>")
+                if code != 200:
+                    raise ToolError("Televizorius nepriėmė poravimo kodo JARVIS_TV_KEY.")
+                self._session = True
+            for _ in range(times):
+                code = self.post("/roap/api/command", "<?xml version=\"1.0\" encoding=\"utf-8\"?><command>"
+                                 f"<name>HandleKeyInput</name><value>{NETCAST_KEYS[name]}</value></command>")
+                if code == 401:
+                    self._session = False
+                    raise ToolError("Televizorius pamiršo ryšį, pabandykite dar kartą.")
+        except httpx.HTTPError as exc:
+            self._session = False
+            raise ToolError(OFF) from exc
+
+
+# ---------------- Wake-on-LAN ----------------
+
+def wake_on_lan(mac: str, broadcast: str = "255.255.255.255") -> None:
+    raw = re.sub(r"[^0-9a-fA-F]", "", mac)
+    if len(raw) != 12:
+        raise ToolError("JARVIS_TV_MAC turi būti MAC adresas, pvz. A8:23:FE:12:34:56.")
+    packet = b"\xff" * 6 + bytes.fromhex(raw) * 16
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        for port in (9, 7):
+            s.sendto(packet, (broadcast, port))
+
+
+def mac_from_arp(ip: str) -> str:
+    """Įrenginio MAC iš ARP lentelės (kai televizorius įjungtas ir ką tik su juo kalbėjomės)."""
+    try:
+        out = subprocess.run(["arp", "-a", ip], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    m = re.search(r"([0-9a-fA-F]{2}[:-]){5}[0-9a-fA-F]{2}", out)
+    return m.group(0).replace("-", ":").upper() if m else ""
+
+
+# ---------------- Televizorius ----------------
+
+ACTIONS = ["on", "off", "volume_up", "volume_down", "set_volume", "mute", "unmute", "channel_up", "channel_down",
+           "play", "pause", "open_app", "youtube", "input", "message", "pair", "status"]
+
+
+class LgTv:
+    def __init__(self, ip: str = "", mac: str = "", key: str = "", data_dir: Path | None = None,
+                 kind: str = "auto", webos: WebOS | None = None, netcast: NetCast | None = None,
+                 wake: Callable[[str], None] | None = None, find_video: Callable[[str], str | None] | None = None,
+                 arp: Callable[[str], str] | None = None):
+        self.ip = ip.strip()
+        self.mac = mac.strip()
+        self.kind = kind.strip().lower() or "auto"
+        self.data_dir = Path(data_dir) if data_dir else None
+        self.webos = webos or WebOS(self.ip, self.data_dir / "lg_tv.json" if self.data_dir else None)
+        self.netcast = netcast or NetCast(self.ip, key)
+        self.wake = wake or wake_on_lan
+        self.find_video = find_video or _youtube_first
+        self.arp = arp or mac_from_arp
+
+    @property
+    def configured(self) -> bool:
+        return bool(self.ip)
+
+    def _is_netcast(self) -> bool:
+        if self.kind in ("webos", "netcast"):
+            return self.kind == "netcast"
+        # auto: jei 3000/3001 prievadai uždaryti, o 8080 atviras – senas NetCast
+        if _port_open(self.ip, 3001) or _port_open(self.ip, 3000):
+            self.kind = "webos"
+            return False
+        if _port_open(self.ip, 8080):
+            self.kind = "netcast"
+            return True
+        return False
+
+    def _known_mac(self) -> str:
+        return self.mac or self.webos._state().get("mac", "")
+
+    def _remember_mac(self) -> None:
+        if not self._known_mac():
+            mac = self.arp(self.ip)
+            if mac:
+                self.webos._save(mac=mac)
+
+    def run(self, action: str, value: str = "", amount: int = 0) -> str:
+        if not self.configured:
+            raise ToolError(SETUP)
+        if action == "on":
+            return self.power_on()
+        if self._is_netcast():
+            return self._run_netcast(action, amount)
+        return self._run_webos(action, value, amount)
+
+    def power_on(self) -> str:
+        mac = self._known_mac()
+        if not mac:
+            raise ToolError("Kad Jarvis galėtų įjungti televizorių, reikia jo MAC adreso: įrašykite JARVIS_TV_MAC "
+                            "į .env arba vieną kartą pasakykite bet kokią komandą, kai televizorius įjungtas.")
+        self.wake(mac)
+        return "Įjungiu televizorių."
+
+    def _run_webos(self, action: str, value: str, amount: int) -> str:
+        step = max(1, min(amount or 3, 20))
+        calls: dict[str, tuple[list[tuple[str, dict | None]], str]] = {
+            "off": ([("ssap://system/turnOff", None)], "Išjungiu televizorių."),
+            "volume_up": ([("ssap://audio/volumeUp", None)] * step, "Televizorius garsiau."),
+            "volume_down": ([("ssap://audio/volumeDown", None)] * step, "Televizorius tyliau."),
+            "set_volume": ([("ssap://audio/setVolume", {"volume": max(0, min(amount, 100))})],
+                           f"Televizoriaus garsas {max(0, min(amount, 100))}."),
+            "mute": ([("ssap://audio/setMute", {"mute": True})], "Televizorius nutildytas."),
+            "unmute": ([("ssap://audio/setMute", {"mute": False})], "Televizoriaus garsas įjungtas."),
+            "channel_up": ([("ssap://tv/channelUp", None)], "Kitas kanalas."),
+            "channel_down": ([("ssap://tv/channelDown", None)], "Ankstesnis kanalas."),
+            "play": ([("ssap://media.controls/play", None)], "Tęsiu."),
+            "pause": ([("ssap://media.controls/pause", None)], "Pauzė."),
+            "pair": ([("ssap://system.notifications/createToast", {"message": "Jarvis prijungtas"})],
+                     "Televizorius susietas su Jarvis."),
+        }
+        if action in calls:
+            reqs, reply = calls[action]
+            self.webos.requests(reqs)
+            self._remember_mac()
+            return reply
+        if action == "status":
+            vol = self.webos.requests([("ssap://audio/getVolume", None)])[0]
+            self._remember_mac()
+            level = vol.get("volume", vol.get("volumeStatus", {}).get("volume"))
+            muted = vol.get("mute", vol.get("volumeStatus", {}).get("muteStatus"))
+            if level is None:
+                return "Televizorius įjungtas."
+            return f"Televizorius įjungtas, garsas {level}" + (", nutildytas." if muted else ".")
+        if action == "message":
+            self.webos.requests([("ssap://system.notifications/createToast", {"message": value[:200] or "Jarvis"})])
+            return "Parodžiau televizoriuje."
+        if action == "input":
+            m = re.search(r"\d", value)
+            input_id = f"HDMI_{m.group(0)}" if m else value.upper()
+            self.webos.requests([("ssap://tv/switchInput", {"inputId": input_id})])
+            return f"Perjungiu į {input_id.replace('_', ' ')}."
+        if action == "open_app":
+            app = APPS.get(plain(value)) or next((a for k, a in APPS.items() if plain(value).startswith(k[:4])), None)
+            if not app:
+                raise ToolError(f"Nežinau, kaip televizoriuje atidaryti „{value}“.")
+            self.webos.requests([("ssap://system.launcher/launch", {"id": app[0]})])
+            return f"Atidarau {app[1]} televizoriuje."
+        if action == "youtube":
+            video = self.find_video(value) if value else None
+            payload: dict[str, Any] = {"id": APPS["youtube"][0]}
+            if video:
+                payload["contentId"] = video
+                payload["params"] = {"contentTarget": f"v={video}"}
+            self.webos.requests([("ssap://system.launcher/launch", payload)])
+            return f"Paleidžiu YouTube televizoriuje: {value}." if video else "Atidarau YouTube televizoriuje."
+        raise ToolError("Šios komandos televizorius nepalaiko.")
+
+    def _run_netcast(self, action: str, amount: int) -> str:
+        if action == "pair":
+            return self.netcast.show_key()
+        keys = {"off": ("power_off", "Išjungiu televizorių."), "volume_up": ("volume_up", "Televizorius garsiau."),
+                "volume_down": ("volume_down", "Televizorius tyliau."), "mute": ("mute", "Garsas perjungtas."),
+                "unmute": ("mute", "Garsas perjungtas."), "channel_up": ("channel_up", "Kitas kanalas."),
+                "channel_down": ("channel_down", "Ankstesnis kanalas."), "play": ("play", "Tęsiu."),
+                "pause": ("pause", "Pauzė."), "input": ("input", "Perjungiu įvestį."), "status": ("ok", "Televizorius įjungtas.")}
+        if action not in keys:
+            raise ToolError("Senas LG televizorius šios komandos nepalaiko: tik įjungti, išjungti, garsą ir kanalus.")
+        key, reply = keys[action]
+        times = max(1, min(amount or 3, 20)) if action in ("volume_up", "volume_down") else 1
+        self.netcast.key_press(key, times)
+        return reply
+
+    def tool(self) -> Tool:
+        return tool(
+            "lg_tv",
+            "LG televizorius tame pačiame tinkle. Veiksmai: on, off, volume_up/volume_down (amount – kiek žingsnių), "
+            "set_volume (amount 0–100), mute, unmute, channel_up, channel_down, play, pause, "
+            "open_app (value: youtube, netflix, spotify, prime, disney, browser, tv), youtube (value – ką ieškoti), "
+            "input (value: HDMI 1, HDMI 2...), message (value – tekstas ekrane), pair, status.",
+            {"action": {"type": "string", "enum": ACTIONS},
+             "value": {"type": "string", "description": "Programa, paieška, įvestis ar tekstas; kitaip tuščia"},
+             "amount": {"type": "integer", "description": "Žingsniai ar garsumas; kitaip 0"}},
+            lambda a: self.run(str(a.get("action", "status")), str(a.get("value", "") or ""), int(a.get("amount", 0) or 0)),
+        )
+
+    # ---- greitos komandos ----
+    def match(self, text: str) -> tuple[str, dict[str, Any]] | None:
+        toks = [(w, plain(w)) for w in text.split()]
+        toks = [(o, p) for o, p in toks if p and p not in FILLER]
+        words = [p for _, p in toks]
+        if not words or len(words) > 9:
+            return None
+        tv_idx = [i for i, w in enumerate(words) if w.startswith(TV_WORDS) or w in ("tv", "lg")]
+        if not tv_idx:
+            return None
+        rest = [w for i, w in enumerate(words) if i not in tv_idx]
+        rest_orig = [o for i, (o, _) in enumerate(toks) if i not in tv_idx]
+
+        def act(action: str, value: str = "", amount: int = 0):
+            return "lg_tv", {"action": action, "value": value, "amount": amount}
+
+        first = rest[0] if rest else ""
+        if any(w.startswith(("susiek", "suporuok", "prijunk")) for w in rest):
+            return act("pair")
+        if any(w.startswith("youtub") or w in ("jutub", "jutuba", "jutube") for w in rest):
+            yt = next(i for i, w in enumerate(rest) if w.startswith("youtub") or w in ("jutub", "jutuba", "jutube"))
+            query = " ".join(o for o, p in zip(rest_orig[yt + 1:], rest[yt + 1:]) if p not in STOP)
+            return act("youtube", query.strip(" ,.?!"))
+        for w in rest:
+            for key in ("netflix", "spotify", "disney", "prime", "narsykl", "narsykle"):
+                if w.startswith(key[:6]):
+                    return act("open_app", "browser" if key.startswith("narsyk") else key)
+        if any(w.startswith("hdmi") for w in rest) or any(w.startswith(("ivest", "saltin")) for w in rest):
+            num = next((w for w in rest if w.isdigit()), "")
+            hd = next((w for w in rest if w.startswith("hdmi")), "")
+            digit = num or re.sub(r"\D", "", hd)
+            return act("input", f"HDMI {digit}" if digit else "")
+        if any(w.startswith(("garsas", "garsa", "garsuma")) for w in rest):
+            for i in range(len(rest)):
+                n = read_number(rest, i)
+                if n and n[0] <= 100:
+                    return act("set_volume", amount=n[0])
+        if any(w.startswith(("garsiau", "pagarsink", "garsint")) for w in rest):
+            return act("volume_up", amount=_steps(rest))
+        if any(w.startswith(("tyliau", "patylink", "pritildyk", "sumazink")) for w in rest):
+            return act("volume_down", amount=_steps(rest))
+        if any(w.startswith(("nutildyk", "tyla")) for w in rest):
+            return act("mute")
+        if any(w.startswith("kanal") for w in rest):
+            down = any(w.startswith(("ankstesn", "atgal", "zemyn", "praeit")) for w in rest)
+            return act("channel_down" if down else "channel_up")
+        if any(w.startswith(("pauz", "pristabdyk", "sustabdyk")) for w in rest):
+            return act("pause")
+        if first in ("tesk", "testi") or any(w == "toliau" for w in rest):
+            return act("play")
+        if first in OFF_VERBS:
+            return act("off")
+        if first in ON_VERBS:
+            return act("on")
+        if any(w.startswith(("rodyk", "parodyk", "parasyk")) for w in rest[:1]) and len(rest) > 1:
+            return act("message", " ".join(rest_orig[1:]).strip(" ,.?!"))
+        return None
+
+
+def _steps(words: list[str]) -> int:
+    for i in range(len(words)):
+        n = read_number(words, i)
+        if n and 0 < n[0] <= 20:
+            return n[0]
+    return 0
+
+
+def _port_open(ip: str, port: int, timeout: float = 1.0) -> bool:
+    try:
+        with socket.create_connection((ip, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def _youtube_first(query: str) -> str | None:
+    from .tools.chrome import YOUTUBE_SEARCH, _default_fetch, first_video
+    from urllib.parse import quote_plus
+
+    try:
+        found = first_video(_default_fetch(YOUTUBE_SEARCH.format(q=quote_plus(query))))
+    except Exception as exc:  # be interneto – tiesiog atidarysime YouTube
+        log.warning("YouTube paieška: %s", exc)
+        return None
+    return found[0] if found else None
+
+
+TV_WORDS = ("televizor", "teliki", "telika", "telikas", "televiz", "tely")
+FILLER = {"jarvis", "jarvi", "prasau", "gal", "gali", "galetum", "nu", "ok", "o", "a", "tai", "man", "mano", "per",
+          "i", "ant", "is", "in", "on"}
+STOP = {"per", "i", "in", "on", "ant"}
+ON_VERBS = {"ijunk", "paleisk", "uzdek", "ijungti", "startuok", "pazadink"}
+OFF_VERBS = {"isjunk", "isjungti", "uzgesink", "issijunk"}

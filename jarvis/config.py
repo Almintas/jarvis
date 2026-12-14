@@ -41,6 +41,11 @@ class Settings:
     vacuum_ip: str = ""
     vacuum_token: str = ""
     vacuum_name: str = "Siurbikas"
+    # LG televizorius (webOS arba senas NetCast)
+    tv_ip: str = ""
+    tv_mac: str = ""
+    tv_key: str = ""
+    tv_kind: str = "auto"
 
 
 def _path(value: str) -> Path:
@@ -85,6 +90,10 @@ def load_settings(env_file: Path | None = None) -> Settings:
         vacuum_ip=os.environ.get("JARVIS_VACUUM_IP", "").strip(),
         vacuum_token=os.environ.get("JARVIS_VACUUM_TOKEN", "").strip(),
         vacuum_name=os.environ.get("JARVIS_VACUUM_NAME", "Siurbikas").strip() or "Siurbikas",
+        tv_ip=os.environ.get("JARVIS_TV_IP", "").strip(),
+        tv_mac=os.environ.get("JARVIS_TV_MAC", "").strip(),
+        tv_key=os.environ.get("JARVIS_TV_KEY", "").strip(),
+        tv_kind=os.environ.get("JARVIS_TV_TYPE", "auto").strip().lower() or "auto",
     )
 
 
