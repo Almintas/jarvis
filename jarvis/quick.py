@@ -110,6 +110,8 @@ MEDIA_NOUNS = {"daina", "dainele", "dainu", "video", "klipa", "filmuka", "vaizdo
 GENERIC_MEDIA = {
     "vaizdo", "vaizdu", "irasa", "irasas", "irasu", "video", "klipa", "dabartini", "dabartinis", "si", "sita", "ta", "ji", "jo", "toliau", "atgal", "vel", "youtube",
 }
+# „išjunk YouTube“: „isjunk“ panašus į „ijunk“, todėl šie žodžiai niekada nereiškia „atidaryk/paleisk“
+CLOSE_LIKE = {"isjunk", "isjunkite", "isjungti", "uzdaryk", "uzdarykite", "uzdaryti", "isciunk", "isciung"}
 PAUSE_VERBS = {"sustabdyk", "pristabdyk", "stabdyk", "sustok", "pauze"}
 STOP_WORDS = {"per", "i", "is", "in", "on", "e", "a"}  # „paleisk per YouTube“, „YouTube'e“
 
@@ -177,6 +179,8 @@ class QuickCommands:
         if m and m.group(3) != "0":
             return "chrome_control", {"action": "go_to_tab", "tab_number": int(m.group(3))}
 
+        if words[0] in CLOSE_LIKE:
+            return None  # „išjunk YouTube“, „uždaryk Spotify Believer“ – ne paleidimas; tegul sprendžia Claude
         return (
             self._spotify(words) or self._youtube(words) or self._google(words) or self._site(words)
             or self._switch(words)

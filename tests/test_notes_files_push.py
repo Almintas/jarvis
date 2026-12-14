@@ -241,3 +241,16 @@ def test_job_watcher_process():
     assert a.since(0)["items"][0]["text"].startswith("Blenderis baigė darbą")
     with pytest.raises(Exception):
         jobs.watch("process", "Photoshop")
+
+
+@pytest.mark.parametrize("text", [
+    "Jarvis, užsirašyk, kad rytoj susitikimas",
+    "užsirašyk susitikimą su Jonu rytoj",
+    "užsirašyk, kad paštas atėjo",
+    "pasižymėk, kad kalendorius sugedęs",
+])
+def test_note_verbs_beat_calendar_and_mail(tmp_path, text):
+    # „užsirašyk ... susitikimas“ anksčiau perskaitydavo kalendorių vietoj to, kad užrašytų
+    client = TestClient(create_app(make_settings(tmp_path), brain=object()))
+    r = client.post("/command", json={"text": text}, headers=AUTH)
+    assert r.json()["actions"][0]["tool"] == "note_add"

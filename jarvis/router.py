@@ -95,6 +95,9 @@ class CommandRouter:
             return None
         name, args = found
         result, is_error, entry = run_tool(self.toolbox, name, args)
+        if is_error and name == "power_control" and args.get("action") == "confirm":
+            # „taip“ be laukiančio išjungimo – atsakymas į Claude klausimą, ne patvirtinimas
+            return None
         entry["via"] = "router"
         self.log.write("tool_call", request=text, **entry)
         return Reply(f"Atsiprašau, {result}" if is_error else str(result), [entry])
