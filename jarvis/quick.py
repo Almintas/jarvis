@@ -28,10 +28,21 @@ def _add(tool: str, args: dict[str, Any], *phrases: str) -> None:
         PHRASES[p] = (tool, args)
 
 
-_add("media_control", {"action": "play_pause", "amount": 0},
-     "pauze", "padaryk pauze", "uzdek pauze", "sustabdyk", "sustok", "stop", "pause", "play",
+# „sustabdyk“ tik sustabdo, „tęsk“ tik tęsia (anksčiau abu perjungdavo, tad sustabdyta muzika vėl pasileisdavo)
+_add("media_control", {"action": "pause", "amount": 0},
+     "pauze", "padaryk pauze", "uzdek pauze", "sustabdyk", "sustok", "stop", "pause",
      "sustabdyk muzika", "sustabdyk video", "sustabdyk daina", "sustabdyk youtube", "sustabdyk vaizdo irasa",
-     "tesk", "testi", "tesk muzika", "tesk video", "grok toliau", "toliau grok", "leisk toliau", "paleisk toliau")
+     "isjunk muzika", "isjunk muzikele", "isjunk daina", "isjunk video", "pristabdyk", "pristabdyk muzika",
+     "stabdyk muzika", "uzteks muzikos")
+_add("media_control", {"action": "play", "amount": 0},
+     "play", "tesk", "testi", "tesk muzika", "tesk video", "grok toliau", "toliau grok", "leisk toliau",
+     "paleisk toliau", "paleisk muzika", "ijunk muzika", "grok muzika", "pagrok muzika", "uzleisk muzika",
+     "leisk muzika", "paleisk muzikele", "ijunk muzikele", "noriu muzikos", "muzika")
+_add("notifications", {"enabled": False},
+     "isjunk pranesimus", "nutildyk pranesimus", "netrukdyk", "netrukdymo rezimas", "ijunk netrukdymo rezima",
+     "be pranesimu", "uzdrausk pranesimus", "isjunk notifikacijas")
+_add("notifications", {"enabled": True},
+     "ijunk pranesimus", "grazink pranesimus", "isjunk netrukdymo rezima", "leisk pranesimus", "ijunk notifikacijas")
 _add("media_control", {"action": "next", "amount": 0},
      "kita daina", "kitas video", "kitas", "kita", "sekanti daina", "sekantis video", "sekantis", "praleisk",
      "praleisk daina", "next", "kitas vaizdo irasas", "kita dainele")
@@ -96,6 +107,9 @@ _add("game_mode", {"action": "start"},
 _add("game_mode", {"action": "stop"},
      "isjunk zaidimu rezima", "baik zaidimu rezima", "baigiam zaisti", "baigiau zaisti", "isjunk game mode",
      "zaidimu rezimas baigtas", "baik game mode")
+
+PAUSE = PHRASES["pauze"]
+PLAY = PHRASES["tesk"]
 
 PLAY_VERBS = {"paleisk", "ijunk", "grok", "pagrok", "uzleisk", "leisk", "uzdek", "parodyk", "rodyk", "play",
               "faliesku", "faleisk", "paliesk"}
@@ -170,7 +184,7 @@ class QuickCommands:
 
         # „sustabdyk vaizdo įrašą“, „susitabdyk vaidrėšą“, „pristabdyk YouTube“
         if _is(words[0], PAUSE_VERBS) and _generic(words[1:]):
-            return PHRASES["pauze"]
+            return PAUSE
 
         m = _VOLUME.match(phrase)
         if m and int(m.group(4)) <= 100:
@@ -201,7 +215,7 @@ class QuickCommands:
         if not query_words:
             return None  # „paleisk Spotify“ – programos paleidimas (router)
         if _generic(query_words):
-            return PHRASES["pauze"]
+            return PAUSE if _is(verb, PAUSE_VERBS) else PLAY
         return "spotify_search", {"query": " ".join(query_words)}
 
     def _switch(self, words: list[str]) -> tuple[str, dict[str, Any]] | None:
@@ -231,12 +245,12 @@ class QuickCommands:
             if not query:
                 return "open_website", {"target": "youtube"}
             if _generic(query_words) and not searching:
-                return PHRASES["pauze"]  # „paleisk jo YouTube vaizdo įrašą“ – tęsti, ne ieškoti naujo
+                return PAUSE if _is(verb, PAUSE_VERBS) else PLAY  # „paleisk jo YouTube vaizdo įrašą“ – tęsti, ne ieškoti naujo
             if searching:
                 return "web_search", {"engine": "youtube", "query": query}
             return "youtube_play", {"query": query}
         if len(words) >= 2 and (_is(verb, PLAY_VERBS) or verb in ("tesk", "testi")) and _generic(words[1:]):
-            return PHRASES["pauze"]  # „paleisk vaizdo įrašą“, „tęsk dabartinį“
+            return PLAY  # „paleisk vaizdo įrašą“, „tęsk dabartinį“
         # „paleisk dainą Believer“
         if len(words) >= 3 and _is(verb, PLAY_VERBS) and words[1] in MEDIA_NOUNS:
             return "youtube_play", {"query": " ".join(words[2:])}

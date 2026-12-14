@@ -12,3 +12,8 @@ recurring-ical-events>=3.3
 cryptography>=42
 websockets>=13
 opencv-python-headless>=4.9  # apsaugos režimo kameros nuotraukos
+# Tiksli muzikos pauzė per Windows medijos sesijas („sustabdyk“ niekada nepaleidžia iš naujo)
+winrt-runtime>=3.0; sys_platform == "win32"
+winrt-Windows.Media.Control>=3.0; sys_platform == "win32"
+winrt-Windows.Foundation>=3.0; sys_platform == "win32"
+winrt-Windows.Foundation.Collections>=3.0; sys_platform == "win32"

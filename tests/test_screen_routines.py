@@ -145,7 +145,9 @@ def test_routine_phrases_in_many_forms(apps):
                  "Jarvis, mokymosi režimas", "dirbam"):
         assert q.match(said) == ("run_routine", {"routine": r.phrases[_n(said)]}), said
     assert q.match("įjunk poilsio režimą") == ("run_routine", {"routine": "poilsis"})
-    assert q.match("pauzė") == ("media_control", {"action": "play_pause", "amount": 0})
+    assert q.match("pauzė") == ("media_control", {"action": "pause", "amount": 0})
+    for said in ("labanakt", "Jarvis, labanakt", "einu miegoti"):
+        assert q.match(said) == ("run_routine", {"routine": "naktis"}), said
     assert q.match("kokios rutinos") == ("run_routine", {"routine": "list"})
 
 
