@@ -15,7 +15,7 @@ from jarvis.quick import QuickCommands
 from jarvis.server import create_app
 from jarvis.tools.base import Toolbox, ToolError, ToolText, tool
 from jarvis.tools.routines import Routines, load_routines, phrase_variants
-from jarvis.tools.screen import ScreenReader, to_jpeg
+from jarvis.tools.screen import ScreenReader, Target, is_own_window, to_jpeg
 from jarvis.weather import Weather
 
 from .test_jarvis import ROOT, TOKEN, FakeClaude, Recorder, make_settings, resp, text
@@ -34,11 +34,61 @@ class Clock:
 # ---------- ekrano matymas ----------
 
 def test_screen_reader_sends_small_jpeg():
-    reader = ScreenReader(grab=lambda: Image.new("RGB", (3200, 1800), "white"))
+    reader = ScreenReader(grab=lambda *_: Image.new("RGB", (3200, 1800), "white"), target=Target)
     out = reader.look()
     assert isinstance(out, ToolText) and "3200x1800" in out
     img = Image.open(io.BytesIO(out.image))
     assert img.format == "JPEG" and max(img.size) == 1600
+
+
+class Grabs:
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, bbox=None, all_screens=False):
+        self.calls.append((bbox, all_screens))
+        if bbox:
+            return Image.new("RGB", (bbox[2] - bbox[0], bbox[3] - bbox[1]), "white")
+        return Image.new("RGB", (6400 if all_screens else 1920, 1440), "white")
+
+
+SECOND = Target("Klaida – Word", window=(2000, -120, 3000, 500), monitor=(1920, -104, 4480, 1336))
+
+
+def test_window_area_crops_active_window_to_its_monitor():
+    grabs = Grabs()
+    out = ScreenReader(grab=grabs, target=lambda: SECOND).look("window")
+    assert grabs.calls == [((2000, -104, 3000, 500), False)]
+    assert "Aktyvaus lango" in out and "„Klaida – Word“" in out
+
+
+def test_screen_area_is_monitor_of_active_window():
+    grabs = Grabs()
+    out = ScreenReader(grab=grabs, target=lambda: SECOND).look("screen")
+    assert grabs.calls == [((1920, -104, 4480, 1336), False)] and "2560x1440" in out
+
+
+def test_all_area_and_fallbacks():
+    grabs = Grabs()
+    reader = ScreenReader(grab=grabs, target=Target)
+    reader.look("all")
+    reader.look("window")  # aktyvaus lango nerasta: visas pagrindinis ekranas
+    reader.look("nesamone")
+    assert grabs.calls == [(None, True), (None, False), (None, False)]
+
+
+def test_look_at_screen_tool_passes_area():
+    grabs = Grabs()
+    t = ScreenReader(grab=grabs, target=lambda: SECOND).tool()
+    assert t.definition["input_schema"]["properties"]["area"]["enum"] == ["window", "screen", "all"]
+    t.run({"area": "window"})
+    assert grabs.calls[0][0] == (2000, -104, 3000, 500)
+
+
+def test_jarvis_own_windows_are_skipped():
+    assert is_own_window("Jarvis") and is_own_window("JARVIS - neuzdaryti")
+    assert not is_own_window("server.py - jarvis - Visual Studio Code")
+    assert not is_own_window("Microsoft Word")
 
 
 def test_small_screen_is_not_enlarged():
@@ -47,7 +97,7 @@ def test_small_screen_is_not_enlarged():
 
 
 def test_screen_image_goes_to_claude_api(apps, log):
-    reader = ScreenReader(grab=lambda: Image.new("RGB", (100, 50), "red"))
+    reader = ScreenReader(grab=lambda *_: Image.new("RGB", (100, 50), "red"), target=Target)
     tb = Toolbox(Recorder().launcher(apps), [reader.tool()])
     use = type("U", (), {"type": "tool_use", "id": "tu_1", "name": "look_at_screen", "input": {}})()
     claude = FakeClaude([resp("tool_use", use), resp("end_turn", text("Ekrane klaida: trūksta failo."))])

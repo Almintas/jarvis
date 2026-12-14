@@ -133,6 +133,21 @@
   /* Android programėlė: tik animacija, būsenas ir mygtukus valdo pati programėlė */
   .app #bar, .app #login, .app #conn, .app .col, .app #toggle { display: none !important; }
   .app #reply { bottom: 24vh; }
+  /* Ilgesnis tekstas (vertimas, perskaitytas ekranas): Jarvis rodo, kai balsu skaityti per ilga */
+  #panel { position: fixed; left: 0; right: 0; margin: 0 auto; top: 9vh; z-index: 4; display: none;
+    width: min(760px, calc(100vw - 2 * var(--side) - 40px)); max-height: 62vh; flex-direction: column;
+    padding: 14px 18px 16px; background: linear-gradient(180deg, rgba(6, 26, 38, .92), rgba(3, 14, 22, .9));
+    border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+    box-shadow: 0 0 28px color-mix(in srgb, var(--accent) 22%, transparent);
+    clip-path: polygon(0 0, calc(100% - 16px) 0, 100% 16px, 100% 100%, 16px 100%, 0 calc(100% - 16px)); }
+  #panel.show { display: flex; animation: cardIn .4s ease-out both; }
+  #panel header { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; font-size: 11px;
+    letter-spacing: .25em; text-transform: uppercase; color: color-mix(in srgb, var(--accent) 85%, white); }
+  #panel header span { flex: 1; }
+  #panel button { background: none; border: 0; color: #8fb8c8; font-size: 20px; line-height: 1; cursor: pointer; padding: 0 2px; }
+  #panel button:hover { color: var(--accent); }
+  #panelText { overflow-y: auto; white-space: pre-wrap; font-size: clamp(14px, 1.9vmin, 18px); line-height: 1.5;
+    color: #e3f7ff; user-select: text; }
 </style>
 </head>
 <body>
@@ -152,6 +167,7 @@
 </aside>
 <div id="conn">NEPRISIJUNGTA</div>
 <div id="reply"></div>
+<div id="panel"><header><span id="panelTitle"></span><button id="panelClose" title="Uždaryti (Esc)">×</button></header><div id="panelText"></div></div>
 <form id="bar" autocomplete="off"><input id="cmd" placeholder="Rašykite komandą ir spauskite Enter…" maxlength="2000"></form>
 <div id="login"><form id="loginForm">
   <p>Įveskite JARVIS_TOKEN iš .env failo</p>
@@ -197,6 +213,20 @@ function setState(s, text, durationMs) {
   if (s === "speaking") speakUntil = performance.now() + (durationMs > 0 ? durationMs + 300 : Math.min(12000, 1200 + (text || "").length * 55));
   if (s === "error") speakUntil = performance.now() + 4000;
 }
+// Ilgesnis tekstas iš Jarvio (show_text_on_hud): rodomas, kol uždaromas, arba kelias minutes
+let panelTimer = 0;
+function showPanel(p) {
+  const el = document.getElementById("panel");
+  document.getElementById("panelTitle").textContent = p.title || "Tekstas";
+  const body = document.getElementById("panelText");
+  body.textContent = p.text || ""; body.scrollTop = 0;
+  el.classList.add("show");
+  clearTimeout(panelTimer);
+  panelTimer = setTimeout(hidePanel, Math.min(300000, 60000 + (p.text || "").length * 80));
+}
+function hidePanel() { clearTimeout(panelTimer); document.getElementById("panel").classList.remove("show"); }
+document.getElementById("panelClose").addEventListener("click", hidePanel);
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") hidePanel(); });
 window.jarvisHud = { setState, setLevel: v => { externalLevel = v; }, setRest: s => { if (STATES[s]) restState = s; },
   setTopInset: px => { topInset = Math.max(0, +px || 0); } };
 
@@ -576,7 +606,7 @@ async function listen() {
         while ((i = buf.indexOf("\n\n")) >= 0) {
           const chunk = buf.slice(0, i); buf = buf.slice(i + 2);
           const data = chunk.split("\n").filter(l => l.startsWith("data:")).map(l => l.slice(5)).join("\n");
-          if (data) { try { const ev = JSON.parse(data); setState(ev.state, ev.text, ev.duration_ms); if (ev.state === "speaking") refreshSoon(); } catch {} }
+          if (data) { try { const ev = JSON.parse(data); if (ev.panel) { showPanel(ev.panel); continue; } setState(ev.state, ev.text, ev.duration_ms); if (ev.state === "speaking") refreshSoon(); } catch {} }
         }
       }
     } catch (e) { /* bandysime vėl */ }
