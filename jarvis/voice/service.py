@@ -81,10 +81,9 @@ class VoiceService:
 
     def _voice(self):
         if self._tts is None:
-            from .tts import EdgeTTS
+            from .tts import make_tts
 
-            vs = self._settings()
-            self._tts = EdgeTTS(vs.tts_voice, vs.tts_rate, vs.tts_pitch, fx=vs.tts_fx)
+            self._tts = make_tts(self._settings())
         return self._tts
 
     def synthesize(self, text: str, lang: str | None = None) -> bytes:

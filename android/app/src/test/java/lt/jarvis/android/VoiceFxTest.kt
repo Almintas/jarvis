@@ -17,7 +17,7 @@ class VoiceFxTest {
     fun addsEchoTailAndNeverClips() {
         val x = tone()
         val y = VoiceFx.apply(x)
-        assertEquals(x.samples.size + (24000 * 0.15).toInt(), y.samples.size)
+        assertEquals(x.samples.size + (24000 * VoiceFx.TAIL_S).toInt(), y.samples.size)
         assertTrue(y.samples.drop(x.samples.size).any { it.toInt() != 0 })
         assertTrue(y.samples.all { abs(it.toInt()) <= (32767 * 0.9).toInt() })
     }

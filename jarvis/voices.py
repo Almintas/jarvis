@@ -1,7 +1,12 @@
-"""Jarvio balsai. Nemokami Microsoft Edge balsai: lietuviškas „Leonas“ ir britiški „Ryan“, „Thomas“.
+"""Jarvio balsai.
 
-Pasirenkama .env: JARVIS_VOICE=leonas | ryan | thomas. Tai ne aktoriaus balso klonas, o įprasti
-Edge balsai su „Jarvio“ stiliaus efektais (žr. jarvis/voice/fx.py).
+- leonas / ryan / thomas – nemokami Microsoft Edge balsai (be rakto).
+- jarvis / jarvis-en – Google Gemini balsas (nemokamas AI Studio raktas): ramus, rafinuotas britų
+  liokajaus personažas. Galima susikurti ir savo originalų balsą: python -m jarvis.voice --design-voice.
+  Jei Gemini nepasiekiamas, Jarvis kalba atsarginiu Edge balsu (Leonas / Ryan).
+
+Pasirenkama .env: JARVIS_VOICE=... Tai ne aktoriaus balso klonas: tikro žmogaus balso nekopijuojame,
+kuriamas savas balsas su panašia nuotaika ir „Jarvio“ stiliaus efektu (žr. jarvis/voice/fx.py).
 """
 
 from __future__ import annotations
@@ -18,12 +23,15 @@ class Voice:
     rate: str
     pitch: str
     label: str
+    engine: str = "edge"  # „edge“ arba „gemini“ (tada `edge` – atsarginis balsas)
 
 
 PRESETS = {
     "leonas": Voice("leonas", "lt-LT-LeonasNeural", "lt", "-8%", "-6Hz", "Leonas (lietuviškai)"),
     "ryan": Voice("ryan", "en-GB-RyanNeural", "en", "-6%", "-5Hz", "Ryan (britų anglų)"),
     "thomas": Voice("thomas", "en-GB-ThomasNeural", "en", "-6%", "-5Hz", "Thomas (britų anglų)"),
+    "jarvis": Voice("jarvis", "lt-LT-LeonasNeural", "lt", "-8%", "-6Hz", "Jarvis (Gemini, lietuviškai)", "gemini"),
+    "jarvis-en": Voice("jarvis-en", "en-GB-RyanNeural", "en", "-6%", "-5Hz", "Jarvis (Gemini, britų anglų)", "gemini"),
 }
 DEFAULT = "leonas"
 

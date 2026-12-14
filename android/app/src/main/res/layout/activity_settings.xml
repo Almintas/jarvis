@@ -112,6 +112,14 @@
             android:importantForAutofill="no"
             android:inputType="textPassword" />
 
+        <EditText
+            android:id="@+id/geminiVoice"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="Jarvio balsas (Charon, Algieba... arba voice_...)"
+            android:importantForAutofill="no"
+            android:inputType="text" />
+
         <Button
             android:id="@+id/testGemini"
             android:layout_width="match_parent"

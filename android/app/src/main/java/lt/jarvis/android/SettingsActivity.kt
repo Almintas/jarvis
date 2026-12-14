@@ -32,6 +32,7 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var token: EditText
     private lateinit var anthropicKey: EditText
     private lateinit var geminiKey: EditText
+    private lateinit var geminiVoice: EditText
     private lateinit var city: EditText
     private lateinit var claudeResult: TextView
     private lateinit var thresholdLabel: TextView
@@ -53,6 +54,7 @@ class SettingsActivity : AppCompatActivity() {
         token = findViewById(R.id.token)
         anthropicKey = findViewById(R.id.anthropicKey)
         geminiKey = findViewById(R.id.geminiKey)
+        geminiVoice = findViewById(R.id.geminiVoice)
         city = findViewById(R.id.city)
         claudeResult = findViewById(R.id.claudeResult)
         thresholdLabel = findViewById(R.id.thresholdLabel)
@@ -67,6 +69,7 @@ class SettingsActivity : AppCompatActivity() {
         token.setText(prefs.token)
         anthropicKey.setText(prefs.anthropicKey)
         geminiKey.setText(prefs.geminiKey)
+        geminiVoice.setText(prefs.geminiVoice)
         city.setText(prefs.city)
         speak.isChecked = prefs.speakReplies
         speak.setOnCheckedChangeListener { _, on -> prefs.speakReplies = on }
@@ -168,6 +171,7 @@ class SettingsActivity : AppCompatActivity() {
         val key = anthropicKey.text.toString().trim()
         if (key.isEmpty() || key.startsWith("sk-ant-")) prefs.anthropicKey = key
         prefs.geminiKey = geminiKey.text.toString()
+        prefs.geminiVoice = geminiVoice.text.toString()
         prefs.city = city.text.toString()
         super.onPause()
     }
@@ -216,6 +220,7 @@ class SettingsActivity : AppCompatActivity() {
 
     private fun saveAndTestGemini() {
         prefs.geminiKey = geminiKey.text.toString()
+        prefs.geminiVoice = geminiVoice.text.toString()
         prefs.city = city.text.toString()
         if (!prefs.hasGeminiKey) {
             findViewById<TextView>(R.id.geminiResult).text = "Įklijuokite raktą iš aistudio.google.com (Get API key)."

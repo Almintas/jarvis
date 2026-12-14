@@ -66,6 +66,11 @@ class Prefs(context: Context) {
     val hasGeminiKey: Boolean
         get() = geminiKey.length >= 30
 
+    /** Gemini balsas telefone: paruoštas (Charon, Algieba…) arba savas „voice_…“ (python -m jarvis.voice --design-voice). */
+    var geminiVoice: String
+        get() = sp.getString("gemini_voice", "")?.ifBlank { null } ?: GeminiVoice.DEFAULT_VOICE
+        set(v) = sp.edit().putString("gemini_voice", v.trim()).apply()
+
     /** Miestas orams, kai jis nepasakytas. */
     var city: String
         get() = sp.getString("city", "")?.takeIf { it.isNotBlank() } ?: "Vilnius"

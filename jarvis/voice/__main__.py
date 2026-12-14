@@ -3,6 +3,8 @@ python -m jarvis.voice --ptt      – vietoj pažadinimo žodžio spauskite Ente
 python -m jarvis.voice --say "…"  – tik ištaria tekstą (išbandyti balsą)
 python -m jarvis.voice --devices  – parodo mikrofonus ir garsiakalbius
 python -m jarvis.voice --enroll   – įrašo jūsų balsą, kad Jarvis reaguotų tik į jus
+python -m jarvis.voice --samples  – ištaria tą pačią frazę visais balsais (išsirinkti balsą)
+python -m jarvis.voice --design-voice – sukuria savo originalų britų liokajaus balsą (Gemini)
 """
 
 from __future__ import annotations
@@ -27,6 +29,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--say", metavar="TEKSTAS", help="tik ištarti tekstą ir baigti")
     parser.add_argument("--devices", action="store_true", help="parodyti garso įrenginius")
     parser.add_argument("--enroll", action="store_true", help="įrašyti savo balsą (Jarvis reaguos tik į jus)")
+    parser.add_argument("--samples", action="store_true", help="paklausyti visų balsų ir išsirinkti")
+    parser.add_argument("--design-voice", action="store_true",
+                        help="sukurti savo originalų Jarvio balsą (Gemini, reikia GEMINI_API_KEY)")
     args = parser.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s  %(message)s", datefmt="%H:%M:%S")
@@ -46,6 +51,15 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Nustatymų klaida: {exc}", file=sys.stderr)
             return 2
 
+    if args.samples or args.design_voice:
+        from .samples import design, samples
+
+        try:
+            return design() if args.design_voice else samples()
+        except ConfigError as exc:
+            print(f"Nustatymų klaida: {exc}", file=sys.stderr)
+            return 2
+
     try:
         vs = load_voice_settings()
         settings = load_settings() if not args.say else None
@@ -55,9 +69,9 @@ def main(argv: list[str] | None = None) -> int:
 
     from .assistant import VoiceAssistant, _decode_mp3
     from .audio import Endpointer, Microphone, Speaker
-    from .tts import EdgeTTS
+    from .tts import make_tts
 
-    tts = EdgeTTS(vs.tts_voice, vs.tts_rate, vs.tts_pitch, fx=vs.tts_fx)
+    tts = make_tts(vs)
     speaker = Speaker(vs.output_device)
 
     if args.say:

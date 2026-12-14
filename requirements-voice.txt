@@ -1,4 +1,4 @@
-# Balsas (3 etapas). Viskas nemokama ir be API raktų.
+# Balsas (3 etapas). Viskas nemokama. Gemini balsui (JARVIS_VOICE=jarvis) reikia nemokamo GEMINI_API_KEY.
 -r requirements.txt
 faster-whisper>=1.1       # lietuviškos kalbos atpažinimas kompiuteryje (Whisper)
 openwakeword>=0.6         # pažadinimo žodis „Hey Jarvis“
