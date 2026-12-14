@@ -107,7 +107,7 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         hud.onResume()
-        AppUpdater.checkAsync(this)
+        AppUpdater.checkAsync(this, everyMs = AppUpdater.ON_OPEN_MS)  // atidarius – iškart ieško naujos versijos
         findViewById<TextView>(R.id.hint).text = hintText(JarvisStatus.state.value)
         showHomeButtons()
     }
