@@ -30,6 +30,13 @@ class Settings:
     data_dir: Path | None = None
     city: str = "Vilnius"
     morning_at: str = ""  # HH:MM – kasdien tuo metu pasakyti rytinę santrauką; tuščia – išjungta
+    # Google kalendorius (slapti iCal adresai) ir Gmail (IMAP su programos slaptažodžiu)
+    calendar_ics: tuple[str, ...] = ()
+    calendar_remind_min: int = 10
+    gmail_address: str = ""
+    gmail_app_password: str = ""
+    gmail_primary_only: bool = True
+    gmail_check_min: int = 0
 
 
 def _path(value: str) -> Path:
@@ -65,4 +72,18 @@ def load_settings(env_file: Path | None = None) -> Settings:
         data_dir=_path(os.environ.get("JARVIS_DATA_DIR", "data")),
         city=os.environ.get("JARVIS_CITY", "Vilnius").strip() or "Vilnius",
         morning_at=os.environ.get("JARVIS_MORNING", "").strip(),
+        calendar_ics=tuple(u.strip() for u in os.environ.get("JARVIS_CALENDAR_ICS", "").split(",") if u.strip()),
+        calendar_remind_min=_int("JARVIS_CALENDAR_REMIND", 10),
+        gmail_address=os.environ.get("JARVIS_GMAIL_ADDRESS", "").strip(),
+        gmail_app_password=os.environ.get("JARVIS_GMAIL_APP_PASSWORD", "").strip(),
+        gmail_primary_only=os.environ.get("JARVIS_GMAIL_ALL", "").strip().lower() not in ("1", "true", "taip"),
+        gmail_check_min=_int("JARVIS_GMAIL_CHECK", 0),
     )
+
+
+def _int(name: str, default: int) -> int:
+    value = os.environ.get(name, "").strip()
+    try:
+        return max(int(value), 0) if value else default
+    except ValueError:
+        raise ConfigError(f"{name} turi būti skaičius (minutės).") from None

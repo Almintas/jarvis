@@ -18,6 +18,7 @@ from .brain import Brain
 from .brain_pro import ProBrain, ProBrainError
 from .config import Settings, load_settings
 from .daily import Daily
+from .google import Calendar, Gmail, Google
 from .hud import HUD_FILE, STATES, StateHub
 from .quick import QuickCommands
 from .router import CommandRouter
@@ -114,6 +115,7 @@ def create_app(
     voice: VoiceService | None = None,
     toolbox: Toolbox | None = None,
     daily: Daily | None = None,
+    google: Google | None = None,
 ) -> FastAPI:
     hub = hub or StateHub()
     guard = DuplicateGuard()
@@ -122,8 +124,15 @@ def create_app(
     launcher = launcher or AppLauncher(load_allowlist(settings.apps_file))
     toolbox = toolbox or build_toolbox(launcher, settings.sites_file)
     # Atmintis, priminimai, orai ir laikas: įrankiai Claude'ui ir greitos komandos be AI
+    if google is None and daily is None:
+        google = Google(
+            Calendar(list(settings.calendar_ics)),
+            Gmail(settings.gmail_address, settings.gmail_app_password, settings.gmail_primary_only),
+            remind_minutes=settings.calendar_remind_min,
+            mail_check_minutes=settings.gmail_check_min,
+        )
     daily = daily or Daily(settings.data_dir or settings.log_file.parent / "data", settings.city,
-                           settings.morning_at, log=log)
+                           settings.morning_at, log=log, google=google)
     for t in daily.tools():
         toolbox.extra.setdefault(t.name, t)
     router = CommandRouter(launcher, log, toolbox, QuickCommands(toolbox.sites))
@@ -138,6 +147,8 @@ def create_app(
     except AttributeError:
         pass
     daily.scheduler.start()
+    if daily.google is not None:
+        daily.google.start()
 
     # Jokių /docs ar /openapi.json: serveris neatskleidžia savo struktūros be slaptažodžio
     app = FastAPI(title="Jarvis", docs_url=None, redoc_url=None, openapi_url=None)
