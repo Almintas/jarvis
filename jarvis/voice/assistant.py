@@ -12,6 +12,7 @@ todėl ciklą galima testuoti be garso plokštės ir be modelių.
 from __future__ import annotations
 
 import logging
+import queue
 import re
 import time
 import unicodedata
@@ -70,6 +71,8 @@ class VoiceAssistant:
         self.decode = decode or _decode_mp3
         self.segmenter = segmenter or Segmenter(silence_ms=self.endpointer.silence_ms,
                                                 max_s=self.endpointer.max_s)
+        # Priminimai ir rytinė santrauka iš serverio (pildo client.poll_announcements)
+        self.announcements: queue.Queue[str] = queue.Queue()
 
     # ---- pažadinimas ----
     def run(self, mode: str = "hey") -> None:
@@ -77,12 +80,27 @@ class VoiceAssistant:
         self.api.state("idle")
         while True:
             try:
+                self.announce_pending()
                 step()
             except KeyboardInterrupt:
                 raise
             except Exception:  # viena klaida neturi išjungti Jarvis – vėl laukiame „Hey Jarvis“
                 log.exception("Klaida pokalbio metu, toliau laukiu „Hey Jarvis“")
                 time.sleep(0.5)
+
+    def announce_pending(self) -> bool:
+        """Ištaria laukiančius priminimus (tarp komandų, kad nesikirstų su pokalbiu)."""
+        if self.announcements.empty():
+            return False
+        try:
+            self.speaker.play_pcm(chime(rising=True), 24000)
+            while not self.announcements.empty():
+                self.say(self.announcements.get_nowait())
+        except queue.Empty:
+            pass
+        finally:
+            self._finish()
+        return True
 
     def step(self) -> bool:
         """Apdoroja vieną mikrofono kadrą. Grąžina True, jei buvo pokalbis."""

@@ -581,3 +581,28 @@ def test_duplicate_command_from_phone_is_not_spoken_twice():
     a = make(api=FakeAPI(reply=None), stt=SeqSTT("Jarvis, paleisk Raid."))
     run_name(a, 20)
     assert a.tts.said == [] and a.api.states[-1][0] == "idle"
+
+
+# ---------- priminimai balsu ----------
+
+def test_assistant_speaks_pending_announcements_between_commands():
+    a = make()
+    assert a.announce_pending() is False
+    a.announcements.put("Primenu: išjungti orkaitę.")
+    assert a.announce_pending() is True
+    assert a.tts.said == ["Primenu: išjungti orkaitę."]
+    assert [s[0] for s in a.api.states] == ["speaking", "idle"]
+    assert a.wake.resets == 1
+
+
+def test_api_reads_announcements_and_survives_errors():
+    def handler(req: httpx.Request):
+        assert req.url.params["after"] == "3"
+        return httpx.Response(200, json={"last_id": 5, "items": [{"id": 4, "text": "A"}, {"id": 5, "text": "B"}]})
+
+    assert JarvisAPI(settings(), transport=httpx.MockTransport(handler)).announcements(3) == (5, ["A", "B"])
+
+    def boom(req):
+        raise httpx.ConnectError("nėra")
+
+    assert JarvisAPI(settings(), transport=httpx.MockTransport(boom)).announcements(3) == (3, [])

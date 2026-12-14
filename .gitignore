@@ -20,3 +20,6 @@ venv/
 
 # Įgarsintų atsakymų talpykla
 cache/
+
+# Jarvio atmintis ir priminimai (asmeniniai duomenys)
+data/

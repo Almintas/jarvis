@@ -26,6 +26,10 @@ class Settings:
     apps_file: Path
     log_file: Path
     sites_file: Path = ROOT / "config" / "sites.json"
+    # Atmintis ir priminimai (None – šalia žurnalo, patogu testams)
+    data_dir: Path | None = None
+    city: str = "Vilnius"
+    morning_at: str = ""  # HH:MM – kasdien tuo metu pasakyti rytinę santrauką; tuščia – išjungta
 
 
 def _path(value: str) -> Path:
@@ -58,4 +62,7 @@ def load_settings(env_file: Path | None = None) -> Settings:
         apps_file=_path(os.environ.get("JARVIS_APPS_FILE", "config/apps.json")),
         log_file=_path(os.environ.get("JARVIS_LOG_FILE", "logs/actions.jsonl")),
         sites_file=_path(os.environ.get("JARVIS_SITES_FILE", "config/sites.json")),
+        data_dir=_path(os.environ.get("JARVIS_DATA_DIR", "data")),
+        city=os.environ.get("JARVIS_CITY", "Vilnius").strip() or "Vilnius",
+        morning_at=os.environ.get("JARVIS_MORNING", "").strip(),
     )

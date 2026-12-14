@@ -17,6 +17,7 @@ from .action_log import ActionLog
 from .brain import Brain
 from .brain_pro import ProBrain, ProBrainError
 from .config import Settings, load_settings
+from .daily import Daily
 from .hud import HUD_FILE, STATES, StateHub
 from .quick import QuickCommands
 from .router import CommandRouter
@@ -112,6 +113,7 @@ def create_app(
     hub: StateHub | None = None,
     voice: VoiceService | None = None,
     toolbox: Toolbox | None = None,
+    daily: Daily | None = None,
 ) -> FastAPI:
     hub = hub or StateHub()
     guard = DuplicateGuard()
@@ -119,12 +121,23 @@ def create_app(
     log = log or ActionLog(settings.log_file)
     launcher = launcher or AppLauncher(load_allowlist(settings.apps_file))
     toolbox = toolbox or build_toolbox(launcher, settings.sites_file)
+    # Atmintis, priminimai, orai ir laikas: įrankiai Claude'ui ir greitos komandos be AI
+    daily = daily or Daily(settings.data_dir or settings.log_file.parent / "data", settings.city,
+                           settings.morning_at, log=log)
+    for t in daily.tools():
+        toolbox.extra.setdefault(t.name, t)
     router = CommandRouter(launcher, log, toolbox, QuickCommands(toolbox.sites))
+    router.daily = daily
     if brain is None:
         if settings.brain == "api":
             brain = Brain(anthropic.Anthropic(), settings.model, launcher, log, toolbox)
         else:
             brain = ProBrain(launcher, log, settings.model, toolbox)
+    try:
+        brain.context = daily.context
+    except AttributeError:
+        pass
+    daily.scheduler.start()
 
     # Jokių /docs ar /openapi.json: serveris neatskleidžia savo struktūros be slaptažodžio
     app = FastAPI(title="Jarvis", docs_url=None, redoc_url=None, openapi_url=None)
@@ -154,6 +167,7 @@ def create_app(
         if reply is not None:
             log.write("reply", text=text, reply=reply.text, via="router")
             hub.publish("speaking", reply.text)
+            remember_turn(text, reply.text)
             return CommandOut(reply=reply.text, actions=reply.actions)
         hub.publish("thinking")
         try:
@@ -169,7 +183,14 @@ def create_app(
             raise HTTPException(status.HTTP_502_BAD_GATEWAY, _explain(exc, message)) from exc
         log.write("reply", text=text, reply=reply.text, via=settings.brain)
         hub.publish("speaking", reply.text)
+        remember_turn(text, reply.text)
         return CommandOut(reply=reply.text, actions=reply.actions)
+
+    def remember_turn(text: str, reply: str) -> None:
+        try:
+            daily.memory.add_turn(text, reply)
+        except OSError as exc:  # atmintis neturi sugadinti atsakymo
+            log.write("memory_error", message=str(exc))
 
     def run_once(text: str, b, source: str) -> CommandOut:
         first = guard.claim(text, source)
@@ -271,11 +292,18 @@ def create_app(
         hub.publish(body.state, body.text, body.duration_ms)
         return hub.current
 
+    @app.get("/announcements")
+    def announcements(after: int = 0) -> dict:
+        """Priminimai ir rytinė santrauka, kuriuos balso klientas (laptopas ar telefonas) turi ištarti.
+        Klientas kas kelias sekundes klausia su paskutiniu gautu id."""
+        return daily.announcer.since(after)
+
     @app.get("/log")
     def recent_log(n: int = 50) -> list[dict]:
         return log.tail(min(max(n, 1), 500))
 
     app.state.hub = hub
+    app.state.daily = daily
     return app
 
 

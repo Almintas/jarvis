@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import queue
+import threading
+import time
+
 import httpx
 
 from ..config import Settings
@@ -51,6 +55,17 @@ class JarvisAPI:
         except httpx.HTTPError:
             pass
 
+    def announcements(self, after: int) -> tuple[int, list[str]]:
+        """Nauji priminimai ir santraukos ištarti: (paskutinis id, tekstai). Klaidos – tuščias sąrašas."""
+        try:
+            r = self._http.get("/announcements", params={"after": after}, timeout=5)
+            data = r.json() if r.status_code == 200 else {}
+        except (httpx.HTTPError, ValueError):
+            return after, []
+        items = [i for i in data.get("items", []) if isinstance(i, dict) and i.get("text")]
+        last = max([after, int(data.get("last_id", after))] + [int(i.get("id", 0)) for i in items])
+        return last, [str(i["text"]) for i in items]
+
     def health(self) -> None:
         try:
             r = self._http.get("/health", timeout=3)
@@ -58,3 +73,19 @@ class JarvisAPI:
             raise ServerError("Jarvis serveris nepasiekiamas. Paleiskite: python -m jarvis.server") from exc
         if r.status_code != 200:
             raise ServerError("Serveris nepriėmė slaptažodžio (JARVIS_TOKEN).")
+
+
+def poll_announcements(api: JarvisAPI, out: "queue.Queue[str]", interval: float = 2.0) -> threading.Thread:
+    """Fono gija: kas kelias sekundes paima naujus priminimus iš serverio ir įdeda į eilę ištarti."""
+
+    def run() -> None:
+        after = 0
+        while True:
+            after, texts = api.announcements(after)
+            for text in texts:
+                out.put(text)
+            time.sleep(interval)
+
+    thread = threading.Thread(target=run, name="jarvis-announcements", daemon=True)
+    thread.start()
+    return thread

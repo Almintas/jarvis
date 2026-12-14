@@ -89,6 +89,10 @@ def main(argv: list[str] | None = None) -> int:
     endpointer = Endpointer(silence_ms=vs.silence_ms, max_s=vs.max_record_s)
     with Microphone(vs.input_device) as mic:
         assistant = VoiceAssistant(api, mic, wake or _NoWake(), stt, tts, speaker, endpointer)
+        if not args.ptt:
+            from .client import poll_announcements
+
+            poll_announcements(api, assistant.announcements)  # priminimai ir rytinė santrauka
         try:
             if args.ptt:
                 api.state("idle")
