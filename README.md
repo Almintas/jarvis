@@ -69,7 +69,9 @@ Kaip tai veikia ir kodėl saugu:
 
 ### Ekrano matymas
 
-Paklauskite „Jarvis, kas parašyta ekrane?“, „padėk su šia klaida“, „ką matai?“ ar „išversk, kas ekrane“. Jarvis nufotografuoja pagrindinį ekraną, parodo vaizdą Claude (per tą patį Claude Pro planą, be mokamų raktų) ir trumpai atsako balsu: pvz. kas negerai ir ką daryti. Įrankis `look_at_screen`.
+Paklauskite „Jarvis, ką rodo šita klaida?“, „perskaityk šitą tekstą“, „išversk, kas ekrane“ ar „ką matai ekrane?“. Jarvis nufotografuoja aktyvų langą (klaidai, dialogui, „šitam“ tekstui) arba visą monitorių, kuriame tas langas yra (veikia ir antrame monitoriuje), parodo vaizdą Claude (per tą patį Claude Pro planą, be mokamų raktų) ir trumpai atsako lietuviškai balsu: pvz. kas negerai ir ką daryti. Jarvio paties langai (HUD, konsolė) praleidžiami. Įrankis `look_at_screen`.
+
+Ilgesnį tekstą (viso laiško vertimą, perskaitytą pastraipą) Jarvis parodo HUD lange atskirame skydelyje, o balsu pasako tik esmę. Skydelis užsidaro po kelių minučių, paspaudus × arba Esc. Įrankis `show_text_on_hud`.
 
 - Ekranas fotografuojamas **tik paprašius**, o vaizdas niekur neišsaugomas (tik nusiunčiamas Claude kartu su klausimu).
 - Vaizdas sumažinamas iki 1600 px pločio, kad būtų siunčiamas greitai. Jei yra keli monitoriai, matomas tik pagrindinis.

@@ -25,7 +25,7 @@ from .faces import FaceId, Greeter
 from .files import FileFinder, default_roots
 from .google import Calendar, Gmail, Google
 from .guard import Guard, _camera_photos
-from .hud import HUD_FILE, STATES, StateHub
+from .hud import HUD_FILE, STATES, StateHub, show_text_tool
 from .jobs import JobWatcher
 from .notes import Notes
 from .push import Ntfy, parse_kinds
@@ -210,6 +210,8 @@ def create_app(
     log = log or ActionLog(settings.log_file)
     launcher = launcher or AppLauncher(load_allowlist(settings.apps_file))
     toolbox = toolbox or build_toolbox(launcher, settings.sites_file)
+    # Ilgesnis tekstas (vertimas, perskaitytas ekranas) rodomas HUD, balsu – tik esmė
+    toolbox.extra.setdefault("show_text_on_hud", show_text_tool(hub))
     # Atmintis, priminimai, orai ir laikas: įrankiai Claude'ui ir greitos komandos be AI
     if google is None and daily is None:
         google = Google(

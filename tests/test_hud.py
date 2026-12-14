@@ -55,3 +55,32 @@ def test_hub_streams_current_state_then_changes():
     assert first == 'data: {"state": "thinking", "text": ""}\n\n'
     assert second == 'data: {"state": "speaking", "text": "Labas"}\n\n'
     assert subs == set()
+
+
+def test_show_text_tool_sends_panel_to_open_huds():
+    from jarvis.hud import show_text_tool
+    from jarvis.tools.base import ToolError
+
+    hub = StateHub()
+    t = show_text_tool(hub)
+    with pytest.raises(ToolError):  # HUD neatidarytas
+        t.run({"title": "Vertimas", "text": "Labas"})
+
+    async def scenario():
+        queue = hub.subscribe()
+        assert (await queue.get())["state"] == "idle"
+        assert "HUD" in t.run({"title": "Vertimas", "text": "Pirmas sakinys.\n\nAntras."})
+        return await queue.get()
+
+    event = asyncio.run(scenario())
+    assert event == {"panel": {"title": "Vertimas", "text": "Pirmas sakinys.\n\nAntras."}}
+    assert hub.current["state"] == "idle"  # būsena nepakito
+
+
+def test_show_text_tool_is_available_to_claude(client):
+    assert "show_text_on_hud" in client.app.state.toolbox.names
+
+
+def test_hud_page_has_text_panel(client):
+    html = client.get("/hud").text
+    assert 'id="panel"' in html and "showPanel(ev.panel)" in html
