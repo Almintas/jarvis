@@ -135,6 +135,32 @@ Jarvis siurblį valdo tiesiai namų Wi-Fi tinkle (Xiaomi miio protokolu), be deb
 - Tokenas pasikeičia tik iš naujo susiejus siurblį su Xiaomi Home programėle. Tada jį ištraukite dar kartą.
 - Slaptažodis naudojamas tik jūsų kompiuteryje veikiančiame įrankyje, Jarvis jo nežino ir nesaugo.
 
+## LG televizorius
+
+| Komanda (veikia be AI) | Kas vyksta |
+|---|---|
+| „įjunk televizorių“, „išjunk televizorių“ | Įjungia (Wake-on-LAN) ir išjungia |
+| „televizorius garsiau“, „pagarsink televizorių 5“, „televizoriaus garsas 20“, „nutildyk televizorių“ | Garsas |
+| „kitas kanalas televizoriuje“, „ankstesnis kanalas per televizorių“ | Kanalai |
+| „paleisk YouTube televizoriuje Imagine Dragons“, „atidaryk Netflix televizoriuje“ | Programos ir YouTube |
+| „perjunk televizorių į HDMI 2“, „pauzė televizoriuje“ | Įvestis, pauzė |
+
+Komandoje turi būti žodis „televizorius“, kitaip „garsiau“ ar „pauzė“ valdo kompiuterį. Kitus prašymus („parodyk televizoriuje, kad vakarienė paruošta“) supranta Claude per įrankį `lg_tv`.
+
+Valdoma tiesiai namų Wi-Fi tinkle, nemokamai. Jarvis pats nustato, koks televizorius:
+- **webOS** (LG nuo 2014 m.) – visos komandos aukščiau;
+- **NetCast** (senesni, ~2011–2013) – įjungti, išjungti, garsas, kanalai, pauzė (YouTube ir programų – ne).
+
+**Nustatymas:**
+1. Televizoriuje: *Nustatymai → Tinklas → Wi-Fi ryšys → Išplėstiniai nustatymai*: nusirašykite **IP adresą**.
+2. Kad Jarvis galėtų televizorių **įjungti**: *Nustatymai → Bendrieji → Mobile TV On* (kai kur: *LG Connect Apps* arba *Įjungti per Wi-Fi*) → įjungti.
+3. `.env` faile: `JARVIS_TV_IP=192.168.1.60`. Perkraukite serverį.
+4. Kai televizorius įjungtas, sakykite **„Jarvis, susiek televizorių“**:
+   - **webOS:** ekrane atsiras klausimas, ar leisti Jarvis jungtis. Pulteliu spauskite **Leisti**. Raktas išsaugomas `data/lg_tv.json`, daugiau klausti nebereikės.
+   - **NetCast:** ekrane atsiras 6 skaitmenų kodas. Įrašykite jį į `.env` kaip `JARVIS_TV_KEY` ir perkraukite serverį.
+
+Televizoriaus MAC adresą įjungimui Jarvis sužino pats pirmą kartą prisijungęs. Jei „įjunk televizorių“ neveikia, įrašykite jį ranka: `JARVIS_TV_MAC` (*Nustatymai → Tinklas → Wi-Fi → Išplėstiniai nustatymai*). Kad IP nepasikeistų, maršrutizatoriuje televizoriui galima priskirti pastovų adresą.
+
 ## Struktūra
 
 ```
@@ -150,6 +176,7 @@ jarvis/
   reminders.py         Priminimai ir laikmačiai (data/reminders.json), pranešimai balsu
   google.py            Google kalendorius (iCal) ir Gmail (IMAP), priminimai prieš susitikimus
   vacuum.py            Xiaomi siurblys robotas (miio tinkle, MIoT specifikacija)
+  tv.py                LG televizorius (webOS WebSocket, NetCast, Wake-on-LAN)
   weather.py           Orai iš Open-Meteo
   config.py            Nustatymai iš .env
   cli.py               Tekstinis klientas testavimui

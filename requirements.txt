@@ -10,3 +10,4 @@ pillow>=10.0            # ekrano vaizdas „kas parašyta ekrane“
 icalendar>=6.0
 recurring-ical-events>=3.3
 cryptography>=42
+websockets>=13

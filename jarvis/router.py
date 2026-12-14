@@ -59,7 +59,7 @@ class CommandRouter:
         self.toolbox = toolbox
         self.quick = quick if toolbox is not None else None
         self.daily = None  # Daily (laikas, orai, priminimai, atmintis); nustato serveris
-        self.home = None  # išmanieji namai (siurblys); nustato serveris
+        self.home: list = []  # išmanieji namai (siurblys, televizorius); nustato serveris
         self.aliases: dict[str, str] = {}
         for app in launcher.apps.values():
             for alias in (app.app_id, *app.aliases):
@@ -87,7 +87,8 @@ class CommandRouter:
 
     def handle_quick(self, text: str) -> Reply | None:
         found = self.daily.match(text) if self.daily and self.toolbox is not None else None
-        found = found or (self.home.match(text) if self.home and self.toolbox is not None else None)
+        for device in self.home if self.toolbox is not None else []:
+            found = found or device.match(text)
         found = found or (self.quick.match(text) if self.quick else None)
         if found is None or found[0] not in self.toolbox.names:
             return None
