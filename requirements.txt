@@ -7,3 +7,5 @@ claude-agent-sdk>=0.2.193
 numpy>=1.26
 psutil>=5.9
 pillow>=10.0            # ekrano vaizdas „kas parašyta ekrane“
+icalendar>=6.0
+recurring-ical-events>=3.3

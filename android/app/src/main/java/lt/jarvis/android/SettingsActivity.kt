@@ -2,6 +2,7 @@ package lt.jarvis.android
 
 import android.annotation.SuppressLint
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
 import android.os.PowerManager
@@ -14,7 +15,9 @@ import android.widget.RadioGroup
 import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -34,6 +37,11 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var thresholdLabel: TextView
     private lateinit var saveResult: TextView
     private lateinit var battery: Button
+    private lateinit var phoneStatus: TextView
+
+    private val phonePermissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        showPhoneStatus()
+    }
 
     @SuppressLint("UseSwitchCompatOrMaterialCode")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -91,6 +99,20 @@ class SettingsActivity : AppCompatActivity() {
         findViewById<Button>(R.id.testGemini).setOnClickListener { saveAndTestGemini() }
         battery.setOnClickListener { askBatteryExemption() }
 
+        phoneStatus = findViewById(R.id.phoneStatus)
+        findViewById<Button>(R.id.phonePermissions).setOnClickListener {
+            phonePermissions.launch(PhoneControl.PERMISSIONS)
+        }
+        findViewById<Button>(R.id.notificationAccess).setOnClickListener {
+            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+        }
+        findViewById<Button>(R.id.overlayAccess).setOnClickListener {
+            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+        }
+        val announce = findViewById<Switch>(R.id.announce)
+        announce.isChecked = prefs.announceMessages
+        announce.setOnCheckedChangeListener { _, on -> prefs.announceMessages = on }
+
         val score = findViewById<ProgressBar>(R.id.score)
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -103,6 +125,27 @@ class SettingsActivity : AppCompatActivity() {
         super.onResume()
         val pm = getSystemService(PowerManager::class.java)
         battery.visibility = if (pm.isIgnoringBatteryOptimizations(packageName)) View.GONE else View.VISIBLE
+        showPhoneStatus()
+    }
+
+    private fun showPhoneStatus() {
+        fun mark(ok: Boolean) = if (ok) "✓" else "✗"
+        val calls = PhoneControl.PERMISSIONS.all {
+            ContextCompat.checkSelfPermission(this, it) == PackageManager.PERMISSION_GRANTED
+        }
+        val messages = MessageNotifications.isEnabled(this)
+        val overlay = Settings.canDrawOverlays(this)
+        phoneStatus.text = buildString {
+            append("${mark(calls)} skambučiai, SMS, kontaktai\n")
+            append("${mark(messages)} žinučių skaitymas\n")
+            append("${mark(overlay)} programų ir žadintuvo atidarymas")
+            if (!messages || !overlay) {
+                append(
+                    "\n\nJei Android rašo „Ribojamas nustatymas“: Nustatymai → Programos → Jarvis → ⋮ (viršuje dešinėje) → " +
+                        "„Leisti ribojamus nustatymus“, tada paspauskite mygtuką dar kartą.",
+                )
+            }
+        }
     }
 
     override fun onPause() {

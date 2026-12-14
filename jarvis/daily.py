@@ -68,9 +68,14 @@ class Daily:
         now: Callable[[], datetime] | None = None,
         log=None,
         announcer: Announcer | None = None,
+        google=None,
     ):
         self.now = now or (lambda: datetime.now().astimezone())
         self.announcer = announcer or Announcer()
+        # Google kalendorius ir Gmail (jarvis/google.py); None – neprijungta
+        self.google = google
+        if google is not None and google.announcer is None:
+            google.announcer = self.announcer
         self.memory = Memory(Path(data_dir) / "memory.json")
         self.reminders = Reminders(Path(data_dir) / "reminders.json", self.announcer, self.now, log)
         self.weather = weather or Weather(city)
@@ -97,6 +102,8 @@ class Daily:
         if today:
             items = "; ".join(f"{clock(r.due_dt)} {r.message or 'laikmatis'}" for r in today[:4])
             parts.append(f"Šiandienos priminimai: {items}.")
+        if self.google is not None:
+            parts.extend(self.google.morning_parts())
         return " ".join(parts)
 
     def morning_tick(self) -> None:
@@ -117,6 +124,8 @@ class Daily:
         guide = ("Vartotojo miestas orams: " + self.weather.default_city + ". Orams naudok weather (ne paiešką), "
                  "priminimams ir laikmačiams – set_reminder, list_reminders, cancel_reminder. "
                  "Kai vartotojas pasako ką nors apie save, ką verta žinoti ateityje, arba prašo įsiminti – remember.")
+        if self.google is not None and self.google.configured:
+            guide += " " + self.google.context()
         mem = self.memory.context()
         return guide + ("\n\n" + mem if mem else "")
 
@@ -125,12 +134,13 @@ class Daily:
             tool("clock", "Dabartinis laikas (time) arba data (date).",
                  {"what": {"type": "string", "enum": ["time", "date"]}},
                  lambda a: self.clock_text(str(a.get("what", "time")))),
-            tool("morning_summary", "Rytinė santrauka: data, orai ir šiandienos priminimai.", {},
+            tool("morning_summary", "Rytinė santrauka: data, orai, šiandienos priminimai, kalendorius ir nauji laiškai.", {},
                  lambda a: self.morning_summary()),
             self.weather.tool(),
             *self.reminders.tools(),
             *self.memory.tools(),
             tool("recall", "Ką Jarvis prisimena apie vartotoją.", {}, lambda a: self.memory.summary()),
+            *(self.google.tools() if self.google is not None else []),
         ]
 
     # ---- greitos komandos ----
@@ -179,6 +189,10 @@ class Daily:
             return "set_reminder", {"message": parsed.message, "minutes_from_now": 0,
                                     "at": parsed.at.strftime("%Y-%m-%d %H:%M")}
 
+        if self.google is not None:
+            found = self.google.match(text)
+            if found:
+                return found
         return self._weather(words, toks)
 
     def _weather(self, words: list[str], toks: list[tuple[str, str]]) -> tuple[str, dict[str, Any]] | None:
