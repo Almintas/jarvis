@@ -30,7 +30,6 @@ class Settings:
     data_dir: Path | None = None
     city: str = "Vilnius"
     morning_at: str = ""  # HH:MM – kasdien tuo metu pasakyti rytinę santrauką; tuščia – išjungta
-    raid_file: Path = ROOT / "config" / "raid.json"
 
 
 def _path(value: str) -> Path:
@@ -66,5 +65,4 @@ def load_settings(env_file: Path | None = None) -> Settings:
         data_dir=_path(os.environ.get("JARVIS_DATA_DIR", "data")),
         city=os.environ.get("JARVIS_CITY", "Vilnius").strip() or "Vilnius",
         morning_at=os.environ.get("JARVIS_MORNING", "").strip(),
-        raid_file=_path(os.environ.get("JARVIS_RAID_FILE", "config/raid.json")),
     )

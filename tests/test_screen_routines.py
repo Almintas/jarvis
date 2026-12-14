@@ -12,8 +12,6 @@ from PIL import Image
 from jarvis.brain import Brain, result_content, run_tool
 from jarvis.daily import Daily
 from jarvis.quick import QuickCommands
-from jarvis.raid import RaidHelper, load_raid_config
-from jarvis.reminders import Announcer
 from jarvis.server import create_app
 from jarvis.tools.base import Toolbox, ToolError, ToolText, tool
 from jarvis.tools.routines import Routines, load_routines, phrase_variants
@@ -157,80 +155,6 @@ def _n(said):
     return " ".join(w for w in normalize(said).split() if w not in FILLER)
 
 
-# ---------- Raid ----------
-
-def raid(tmp_path, now, announcer=None, **cfg):
-    data = json.loads((ROOT / "config" / "raid.json").read_text(encoding="utf-8"))
-    data.update(cfg)
-    path = tmp_path / "raid_cfg.json"
-    path.write_text(json.dumps(data), encoding="utf-8")
-    return RaidHelper(load_raid_config(path), tmp_path / "data" / "raid.json", announcer, now)
-
-
-def test_raid_tasks_status_and_marking(tmp_path):
-    clock = Clock(datetime(2026, 12, 14, 18, 0, tzinfo=TZ))
-    r = raid(tmp_path, clock)
-    assert r.status().startswith("Raid šiandien dar nieko nepažymėta. Laukia: dienos dovanos")
-    assert r.mark("arena") == ("Pažymėjau: arena. Dar liko: dienos dovanos, kasdienės užduotys, klano bosas, "
-                               "turgus ir požemiai.")
-    assert "arena" not in r.status()
-    # išlieka perkrovus serverį
-    assert "arena" not in raid(tmp_path, clock).status()
-    assert r.mark("all") == "Pažymėjau visas Raid užduotis kaip atliktas."
-    assert r.status() == "Visos šiandienos Raid užduotys atliktos. Puikus darbas."
-    with pytest.raises(ToolError, match="nežinau"):
-        r.mark("sapnai")
-
-
-def test_raid_day_resets_at_reset_hour(tmp_path):
-    clock = Clock(datetime(2026, 12, 15, 1, 30, tzinfo=TZ))  # 23:30 UTC – dar ta pati Raid diena
-    r = raid(tmp_path, clock)
-    r.mark("arena")
-    clock.value = datetime(2026, 12, 15, 1, 59, tzinfo=TZ)
-    assert "arena" not in r.status()
-    clock.value = datetime(2026, 12, 15, 2, 1, tzinfo=TZ)  # 0:01 UTC – nauja diena
-    assert "arena" in r.status()
-
-
-def test_raid_voice_phrases(tmp_path):
-    r = raid(tmp_path, Clock(datetime(2026, 12, 14, 18, 0, tzinfo=TZ)))
-    cases = {
-        "Jarvis, ką liko Raide?": ("status", ""),
-        "raid užduotys": ("status", ""),
-        "padariau areną": ("done", "arena"),
-        "Jarvis, atlikau klano bosą": ("done", "klano_bosas"),
-        "klano bosas padarytas": ("done", "klano_bosas"),
-        "surinkau dienos dovanas": ("done", "dovanos"),
-        "baigiau dailies": ("done", "kasdienes"),
-        "padariau viską Raide": ("done", "all"),
-        "nepadariau arenos": ("undo", "arena"),
-    }
-    for said, (action, task) in cases.items():
-        assert r.match(said) == ("raid_tasks", {"action": action, "task": task}), said
-    assert r.match("baigiau žaisti") is None
-    assert r.match("paleisk Raid") is None
-
-
-def test_raid_evening_reminder_once_and_only_if_needed(tmp_path):
-    clock = Clock(datetime(2026, 12, 14, 19, 59, tzinfo=TZ))
-    ann = Announcer()
-    r = raid(tmp_path, clock, ann)
-    r.mark("arena")
-    r.tick()
-    assert ann.since(0)["items"] == []
-    clock.value = datetime(2026, 12, 14, 20, 0, 5, tzinfo=TZ)
-    r.tick()
-    r.tick()
-    items = ann.since(0)["items"]
-    assert len(items) == 1 and items[0]["text"].startswith("Raid priminimas: šiandien dar liko dienos dovanos")
-    # kitą dieną viskas padaryta – priminti nereikia
-    clock.value = datetime(2026, 12, 15, 12, 0, tzinfo=TZ)
-    r.mark("all")
-    clock.value = datetime(2026, 12, 15, 20, 30, tzinfo=TZ)
-    r.tick()
-    assert len(ann.since(0)["items"]) == 1
-
-
 # ---------- serveris ----------
 
 class ContextBrain:
@@ -241,10 +165,10 @@ class ContextBrain:
         from jarvis.brain import Reply
 
         self.seen.append(self.context())
-        return Reply("Kaelis su Gargoyle.")
+        return Reply("Atsakymas.")
 
 
-def test_server_routines_raid_and_game_mode(tmp_path, apps, monkeypatch):
+def test_server_routines_and_screen_tool(tmp_path, apps, monkeypatch):
     from jarvis.tools.chrome import ChromeControl
 
     opened = []
@@ -257,22 +181,10 @@ def test_server_routines_raid_and_game_mode(tmp_path, apps, monkeypatch):
     app = create_app(make_settings(tmp_path), brain=brain, launcher=rec.launcher(apps), daily=d)
     c = TestClient(app, headers={"Authorization": f"Bearer {TOKEN}"})
 
-    r = c.post("/command", json={"text": "Jarvis, padariau areną"}).json()
-    assert r["reply"].startswith("Pažymėjau: arena.") and r["actions"][0]["tool"] == "raid_tasks"
-    r = c.post("/command", json={"text": "ką liko Raide"}).json()
-    assert r["reply"].startswith("Raid šiandien dar liko:") and "arena" not in r["reply"]
-
     r = c.post("/command", json={"text": "Jarvis, įjunk darbo režimą"}).json()
     assert r["actions"][0]["tool"] == "run_routine" and r["reply"].startswith("Darbo režimas įjungtas")
     assert rec.closed  # Raid uždarytas
     assert opened == ["https://mail.google.com/", "lofi hip hop radio beats to study"]
 
-    # Claude žino apie Raid ir mato ekrano bei rutinų įrankius
-    c.post("/command", json={"text": "kokį herojų kelti pirmą?"})
-    assert "Raid: Shadow Legends" in brain.seen[0] and "Raid šiandien dar liko" in brain.seen[0]
     names = {t.name for t in app.state.toolbox.extra.values()}
-    assert {"look_at_screen", "run_routine", "raid_tasks"} <= names
-
-    # žaidimų režimas primena, kas Raide dar liko
-    r = c.post("/command", json={"text": "žaidimų režimas"}).json()
-    assert r["reply"].startswith("Žaidimų režimas įjungtas") and "Raid šiandien dar liko" in r["reply"]
+    assert {"look_at_screen", "run_routine"} <= names
