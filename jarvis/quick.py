@@ -70,10 +70,39 @@ _add("close_terminals", {"include_busy": False},
      "uzdaryk visus terminalus", "uzdaryk konsoles", "uzdaryk komandines eilutes", "uzdaryk cmd",
      "uzdaryk terminalus kuriu nereikia", "uzdaryk nereikalingus terminalo langus", "uzdaryk terminalu langus")
 
+_add("screenshot", {},
+     "ekrano nuotrauka", "padaryk ekrano nuotrauka", "nufotografuok ekrana", "nufotkink ekrana", "screenshot",
+     "padaryk screenshot", "padaryk skrinsota", "skrinsotas", "nuotrauka ekrano")
+_add("power_control", {"action": "lock", "confirmed": False},
+     "uzrakink kompiuteri", "uzrakink", "uzrakink ekrana", "uzrakink pc", "lock")
+_add("power_control", {"action": "sleep", "confirmed": False},
+     "uzmigdyk kompiuteri", "uzmigdyk", "uzmigdyk pc", "miego rezimas")
+_add("power_control", {"action": "shutdown", "confirmed": False},
+     "isjunk kompiuteri", "isjunk pc", "isjunk kompa", "issijunk", "isjunk sistema")
+_add("power_control", {"action": "restart", "confirmed": False},
+     "perkrauk kompiuteri", "perkrauk pc", "perkrauk kompa", "restartuok kompiuteri", "restartuok")
+_add("power_control", {"action": "confirm", "confirmed": False},
+     "taip", "taip isjunk", "taip perkrauk", "patvirtinu", "tikrai", "taip tikrai", "jo", "yes")
+_add("power_control", {"action": "cancel", "confirmed": False},
+     "atsauk isjungima", "atsauk", "neisjunk", "neisjunk kompiuterio", "atsauk perkrovima", "nereikia isjungti")
+_add("discord_control", {"action": "mute"},
+     "nutildyk mikrofona", "isjunk mikrofona", "ijunk mikrofona", "nutildyk mane", "discord mute",
+     "isjunk mikrofona discord", "ijunk mikrofona discord", "nutildyk discord mikrofona", "mute discord")
+_add("discord_control", {"action": "deafen"},
+     "nutildyk discord", "isjunk discord garsa", "ijunk discord garsa", "deafen", "discord deafen", "apkurtink discord")
+_add("game_mode", {"action": "start"},
+     "zaidimu rezimas", "ijunk zaidimu rezima", "zaidimu rezima", "gaming rezimas", "game mode", "zaidziam",
+     "laikas zaisti", "pradek zaidimu rezima", "ijunk game mode")
+_add("game_mode", {"action": "stop"},
+     "isjunk zaidimu rezima", "baik zaidimu rezima", "baigiam zaisti", "baigiau zaisti", "isjunk game mode",
+     "zaidimu rezimas baigtas", "baik game mode")
+
 PLAY_VERBS = {"paleisk", "ijunk", "grok", "pagrok", "uzleisk", "leisk", "uzdek", "parodyk", "rodyk", "play",
               "faliesku", "faleisk", "paliesk"}
 OPEN_VERBS = {"atidaryk", "atidarykite", "atidaryti", "eik", "nueik", "open", "ijunk", "paleisk"}
 SEARCH_VERBS = {"ieskok", "paieskok", "surask", "rask", "search", "googlink"}
+SPOTIFY_WORDS = {"spotify", "spotifai", "spotifaj", "spotifyje", "spotifajuje", "spotifa", "spotifajus", "spotifaju"}
+SWITCH_VERBS = {"perjunk", "persijunk", "pereik"}
 YOUTUBE_WORDS = {"youtube", "youtubeje", "youtubee", "youtuba", "jutube", "jutub", "jutuba", "jutubas", "jutube"}
 GOOGLE_WORDS = {"google", "googl", "gugle", "guglas", "googleje"}
 MEDIA_NOUNS = {"daina", "dainele", "dainu", "video", "klipa", "filmuka", "vaizdo", "irasa", "muzikos", "muzika"}
@@ -141,7 +170,37 @@ class QuickCommands:
         if m and m.group(3) != "0":
             return "chrome_control", {"action": "go_to_tab", "tab_number": int(m.group(3))}
 
-        return self._youtube(words) or self._google(words) or self._site(words)
+        return (
+            self._spotify(words) or self._youtube(words) or self._google(words) or self._site(words)
+            or self._switch(words)
+        )
+
+    def _spotify(self, words: list[str]) -> tuple[str, dict[str, Any]] | None:
+        """„paleisk Believer per Spotify“, „Spotify Imagine Dragons“, „ieškok Spotify Queen“."""
+        sp = [i for i, w in enumerate(words) if _is(w, SPOTIFY_WORDS, 0.8)]
+        if not sp:
+            return None
+        verb = words[0]
+        query_words = [w for i, w in enumerate(words) if i not in sp]
+        if _is(verb, PLAY_VERBS) or _is(verb, SEARCH_VERBS) or _is(verb, OPEN_VERBS):
+            query_words = query_words[1:]
+        elif sp[0] != 0:
+            return None
+        query_words = [w for w in query_words if w not in STOP_WORDS and w not in MEDIA_NOUNS]
+        if not query_words:
+            return None  # „paleisk Spotify“ – programos paleidimas (router)
+        if _generic(query_words):
+            return PHRASES["pauze"]
+        return "spotify_search", {"query": " ".join(query_words)}
+
+    def _switch(self, words: list[str]) -> tuple[str, dict[str, Any]] | None:
+        """„perjunk į Discord“, „pereik į Notepad“ – lango perjungimas."""
+        if len(words) < 2 or not _is(words[0], SWITCH_VERBS):
+            return None
+        rest = [w for w in words[1:] if w not in STOP_WORDS and w not in ("langa", "programa")]
+        if not rest:
+            return None
+        return "window_control", {"action": "focus", "window": " ".join(rest)}
 
     def _youtube(self, words: list[str]) -> tuple[str, dict[str, Any]] | None:
         yt = [i for i, w in enumerate(words) if _is(w, YOUTUBE_WORDS, 0.75)]
