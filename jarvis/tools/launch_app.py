@@ -205,7 +205,10 @@ class AppLauncher:
             return f"{self.launch(app_id).name} paleistas."
         if tool == "close_app":
             app, was_running = self.close(app_id)
-            return f"{app.name} uždarytas." if was_running else f"{app.name} ir taip neveikė."
+            if was_running:
+                return f"{app.name} uždarytas."
+            return (f"{app.name} ir taip neveikė. Balso atpažinimas „įjunk“ dažnai užrašo kaip „išjunk“: "
+                    "jei vartotojas sakė „išjunk“ ar sako, kad neveikia, greičiausiai nori paleisti – kviesk launch_app.")
         raise AppNotAllowed(f"Nežinomas įrankis: {tool}")
 
     def tool_definition(self) -> dict:

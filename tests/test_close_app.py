@@ -106,3 +106,20 @@ def test_default_close_uses_taskkill_exit_codes(monkeypatch):
     calls.clear()
     assert la._default_close(["Notepad.exe"]) is True
     assert calls == [["taskkill", "/IM", "Notepad.exe", "/T"], ["taskkill", "/IM", "Notepad.exe", "/T", "/F"]]
+
+
+@pytest.mark.parametrize("phrase", ["išjunk Raid Shadow Legends.", "Jarvis, išjunk raidą"])
+def test_router_launches_when_isjunk_but_not_running(apps, log, phrase):
+    """Whisper „įjunk“ užrašo kaip „išjunk“: jei Raid neveikia, jį paleidžiame."""
+    rec = Recorder()
+    rec.running = False
+    reply = CommandRouter(rec.launcher(apps), log).handle(phrase)
+    assert reply.text.startswith("Paleidžiu Raid: Shadow Legends.")
+    assert rec.spawned and reply.actions[0]["tool"] == "launch_app"
+
+
+def test_router_uzdaryk_never_launches(apps, log):
+    rec = Recorder()
+    rec.running = False
+    reply = CommandRouter(rec.launcher(apps), log).handle("uždaryk Raid")
+    assert reply.text == "Raid: Shadow Legends ir taip neveikia." and rec.spawned == []
