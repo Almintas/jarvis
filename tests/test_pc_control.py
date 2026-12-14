@@ -225,3 +225,23 @@ def test_router_shutdown_flow_and_app_commands(apps, log, sites, tmp_path):
     assert rec.closed == [["Discord.exe"]]
     for name in ("spotify_search", "discord_control", "screenshot", "power_control", "notifications", "game_mode"):
         assert name in tb.names
+
+
+def test_yes_without_pending_question_goes_to_claude(apps, log, sites):
+    # Pokalbyje „taip“ dažnai atsako į Claude klausimą – jo negalima paversti „Nėra ko patvirtinti“
+    rec = Recorder()
+    launcher = rec.launcher(apps)
+    s, calls, _, _ = system()
+    tb = build_toolbox(launcher, ROOT / "config" / "sites.json", FakeDesktop(), system=s, windows=manager()[0])
+    router = CommandRouter(launcher, log, tb, QuickCommands(tb.sites))
+    assert router.handle("taip") is None
+    assert router.handle("jo") is None
+    assert calls == []
+
+
+@pytest.mark.parametrize("phrase", ["išjunk YouTube", "Jarvis, išjunk jutubą", "uždaryk YouTube Believer",
+                                    "išjunk Spotify Believer", "išjunk Delfi"])
+def test_close_words_never_open_or_play(sites, phrase):
+    # „isjunk“ panašus į „ijunk“: anksčiau „išjunk YouTube“ atidarydavo YouTube
+    found = QuickCommands(sites).match(phrase)
+    assert found is None or found[0] not in ("open_website", "youtube_play", "spotify_search", "web_search")

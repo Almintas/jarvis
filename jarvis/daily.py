@@ -15,6 +15,7 @@ from typing import Any, Callable
 
 from .lt import clock, date_phrase, plain, tokens
 from .memory import Memory
+from .notes import NOTE_VERBS
 from .reminders import Announcer, Reminders, Scheduler, parse_reminder
 from .tools.base import Tool, ToolError, tool
 from .weather import Weather
@@ -189,6 +190,9 @@ class Daily:
             return "set_reminder", {"message": parsed.message, "minutes_from_now": 0,
                                     "at": parsed.at.strftime("%Y-%m-%d %H:%M")}
 
+        # „užsirašyk, kad rytoj susitikimas“ – tai užrašas, ne klausimas apie kalendorių, paštą ar orus
+        if words[0] in NOTE_VERBS:
+            return None
         if self.google is not None:
             found = self.google.match(text)
             if found:
