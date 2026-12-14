@@ -205,7 +205,9 @@ class Announcer:
         # Kas dar gauna kiekvieną pranešimą (pvz. ntfy.sh siuntėjas telefonui); kviečiama su įrašu
         self.listeners: list[Callable[[dict], None]] = []
 
-    def add(self, text: str, kind: str = "reminder", image: str | None = None, offer: int | None = None) -> dict:
+    def add(self, text: str, kind: str = "reminder", image: str | None = None, only: str | None = None,
+            offer: int | None = None) -> dict:
+        """only="pc" – pranešimas tik kompiuteriui (pvz. pasisveikinimas): telefonas ir ntfy jo negauna."""
         with self._lock:
             item = {"id": self._next, "text": text, "kind": kind, "at": self.clock()}
             if image:
@@ -213,6 +215,8 @@ class Announcer:
             if offer is not None:
                 # Pasiūlymas („Gal įjungti nakties režimą?“): telefonas rodo mygtukus „Taip“ ir „Ne“
                 item["offer"] = offer
+            if only:
+                item["only"] = only
             self._next += 1
             self._items = [i for i in self._items if self.clock() - i["at"] <= self.KEEP_S] + [item]
         for listener in list(self.listeners):
@@ -224,10 +228,11 @@ class Announcer:
                 logging.getLogger("jarvis").exception("Pranešimo siuntėjo klaida")
         return item
 
-    def since(self, after: int) -> dict:
+    def since(self, after: int, source: str | None = None) -> dict:
         now = self.clock()
         with self._lock:
-            items = [i for i in self._items if i["id"] > after and now - i["at"] <= self.KEEP_S]
+            items = [i for i in self._items if i["id"] > after and now - i["at"] <= self.KEEP_S
+                     and (not i.get("only") or source is None or i["only"] == source)]
             return {"last_id": self._next - 1, "items": items}
 
 

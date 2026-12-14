@@ -54,6 +54,8 @@ class Ntfy:
         kind = str(item.get("kind", ""))
         if self.kinds is not None and kind not in self.kinds:
             return
+        if item.get("only") and item["only"] != "phone":
+            return  # tik kompiuteriui skirtas pranešimas (pasisveikinimas)
         if self.background:
             threading.Thread(target=self.send, args=(item,), name="jarvis-ntfy", daemon=True).start()
         else:

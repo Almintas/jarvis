@@ -65,6 +65,12 @@ class Settings:
     # Automatizacijos („kai išeinu iš namų, įjunk siurblį“) ir po kiek minučių be namų Wi-Fi laikoma, kad išėjai
     automations_file: Path = ROOT / "config" / "automations.json"
     leave_after_min: int = 5
+    # Charakteris: 0 – be juokelių, 1 – saikingai, 2 – daugiau; vardas šauksmininku pasisveikinimams
+    humor: int = 1
+    owner_name: str = ""
+    # Veido atpažinimas: pasisveikinti, kai savininkas prisėda po tiek minučių nebuvimo
+    face_greet: bool = True
+    greet_away_min: int = 10
 
 
 def _path(value: str) -> Path:
@@ -128,6 +134,10 @@ def load_settings(env_file: Path | None = None) -> Settings:
         camera_index=_int("JARVIS_CAMERA", 0),
         automations_file=_path(os.environ.get("JARVIS_AUTOMATIONS_FILE", "config/automations.json")),
         leave_after_min=_int("JARVIS_LEAVE_AFTER", 5),
+        humor=min(_int("JARVIS_HUMOR", 1), 2),
+        owner_name=os.environ.get("JARVIS_OWNER_NAME", "").strip(),
+        face_greet=os.environ.get("JARVIS_FACE_GREET", "1").strip().lower() not in ("0", "false", "ne"),
+        greet_away_min=max(_int("JARVIS_GREET_AWAY", 10), 1),
     )
 
 

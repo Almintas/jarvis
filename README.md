@@ -233,6 +233,42 @@ Jei kompiuteriu naudojamasi toliau, pranešimas kartojamas kas 2 min., daugiausi
 
 Nuotraukos saugomos tik šiame kompiuteryje (`data/security/`, paskutinės 60), telefonas jas parsisiunčia per Tailscale su slaptažodžiu. Kamerą nustato `JARVIS_CAMERA` (0 – pirmoji). Reikia `opencv-python-headless` (jau `requirements.txt`): po atnaujinimo paleiskite `pip install -r requirements.txt`. Jei Windows neleidžia programoms naudoti kameros: *Parametrai → Privatumas ir sauga → Kamera → Leisti darbalaukio programoms pasiekti kamerą*.
 
+## Charakteris ir nuotaika
+
+Jarvis kalba kaip ramus britų liokajus su sausu humoru: atsako trumpai, o maždaug kas trečią kartą prideda vieną šmaikščią frazę („Pusė dvylikos. Dar spėsi būti produktyvus.“). Greitoms komandoms be Claude kartais irgi prideda trumpą frazę („Paleidžiu Raid. Sėkmingų mūšių.“).
+
+Humoras prisitaiko prie nuotaikos. Jarvis ją atpažįsta iš žodžių be AI, ir ji galioja 20 min.:
+
+| Jūs sakote | Jarvis |
+|---|---|
+| „pavargau“, „noriu miego“ | kalba ramiai ir trumpiau, be juokelių, kartais pasiūlo pailsėti |
+| „nespėju“, „rytoj egzaminas“ | jokių juokelių, tik reikalas |
+| „liūdna“, „bloga diena“ | šiltas ir palaikantis |
+| „nervina“, „vėl neveikia“ | nejuokauja, iškart siūlo sprendimą |
+| „pavyko!“, „valio“ | pasidžiaugia kartu |
+| „pajuokauk“, „papasakok anekdotą“ | juokauja drąsiau |
+
+Apie klaidas, sveikatą, saugumą ir pinigus Jarvis niekada nejuokauja. Po vidurnakčio gali švelniai užsiminti apie miegą.
+
+`.env`: `JARVIS_HUMOR=0` – be juokelių, `1` – saikingai (numatyta), `2` – daugiau. `JARVIS_OWNER_NAME=Tomai` – vardas šauksmininku pasisveikinimams (nebūtina).
+
+## Veido atpažinimas ir pasisveikinimas
+
+| Komanda | Kas vyksta |
+|---|---|
+| „išmok mano veidą“, „įsimink mano veidą“ | Kelias sekundes žiūrėkite į kamerą: Jarvis įsimena jūsų veidą |
+| „išmok mano veidą dar kartą“ | Papildo (pvz. su akiniais ar kitokiu apšvietimu), atpažins geriau |
+| „ar atpažįsti mane?“, „ar matai mane?“ | Patikrina kamera dabar |
+| „pamiršk mano veidą“ | Ištrina viską |
+
+Kai kompiuteris buvo užrakintas arba nenaudojamas bent 10 min. (`JARVIS_GREET_AWAY`) ir jūs vėl jį paliečiate, kamera įsijungia maždaug 2 sekundėms. Jei mato jus, Jarvis pasisveikina kompiuterio balsu, pagal paros laiką ir kiek jūsų nebuvo: „Labas rytas.“, „Su sugrįžimu. Kol tavęs nebuvo, nieko nesprogdinau.“ Pirmą kartą pasisveikina ir paleidus Jarvis. Daugiausia kartą per 10 min.
+
+- **Tik jūsų veidas.** Svetimam Jarvis nieko nesako. Telefonas pasisveikinimų negauna.
+- **Filmas nėra išėjimas.** Jei kompiuteryje kas nors groja (YouTube, Spotify, filmas), nenaudojimas nelaikomas išėjimu.
+- **Kol įjungta apsauga**, nesisveikinama: tada kompiuterį saugo apsaugos režimas.
+- **Privatumas.** Viskas vyksta šiame kompiuteryje, nemokamai, be interneto. Nuotraukos nesaugomos: tik veido „atspaudas“ (128 skaičiai) faile `data/faces/owner.npy`. Pirmą kartą Jarvis vieną kartą parsisiunčia OpenCV Zoo modelius (YuNet ir SFace, ~39 MB, `data/models/`).
+- `JARVIS_FACE_GREET=0` išjungia pasisveikinimą. Kamera ta pati kaip apsaugos režimo (`JARVIS_CAMERA`).
+
 ## Struktūra
 
 ```
@@ -259,6 +295,9 @@ jarvis/
   pc_health.py         Kompiuterio būklė ir įspėjimai (diskai, temperatūra, baterija, Defender, atnaujinimai)
   guard.py             Apsaugos režimas: paliestas kompiuteris -> kameros nuotrauka į telefoną
   automations.py       Automatizacijos: išėjus, grįžus ar nustatytu laiku (config/automations.json)
+  camera.py            Kamera (OpenCV): bendra apsaugai ir veido atpažinimui
+  faces.py             Savininko veido atpažinimas ir pasisveikinimas prisėdus
+  personality.py       Charakteris: humoras pagal nuotaiką, pasisveikinimai
   config.py            Nustatymai iš .env
   cli.py               Tekstinis klientas testavimui
   voice/               Balso klientas: pažadinimas, atpažinimas, balsas

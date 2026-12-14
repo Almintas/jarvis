@@ -62,6 +62,8 @@ class CommandRouter:
         self.home: list = []  # išmanieji namai (siurblys, televizorius); nustato serveris
         self.translator = None  # vertėjas („kaip angliškai ...“); nustato serveris
         self.automations = None  # automatizacijos („kai išeinu iš namų, įjunk siurblį“); nustato serveris
+        self.early: list = []  # tikrinama prieš atmintį („išmok mano veidą“ – ne faktas įsiminti); nustato serveris
+        self.personality = None  # Jarvio charakteris: kartais šmaikšti frazė prie atsakymo; nustato serveris
         self.aliases: dict[str, str] = {}
         for app in launcher.apps.values():
             for alias in (app.app_id, *app.aliases):
@@ -88,7 +90,11 @@ class CommandRouter:
         return found[1] if found and found[0] == "launch_app" else None
 
     def handle_quick(self, text: str) -> Reply | None:
-        found = self.daily.match(text) if self.daily and self.toolbox is not None else None
+        found = None
+        for matcher in self.early if self.toolbox is not None else []:
+            found = found or matcher.match(text)
+        if found is None and self.daily and self.toolbox is not None:
+            found = self.daily.match(text)
         for device in self.home if self.toolbox is not None else []:
             found = found or device.match(text)
         found = found or (self.quick.match(text) if self.quick else None)
@@ -140,4 +146,6 @@ class CommandRouter:
             return Reply(f"Atsiprašau, {exc}", [entry])
         entry = {"tool": tool, "app_id": app_id, "ok": True, "via": "router"}
         self.log.write("tool_call", request=text, **entry)
+        if self.personality is not None and (tool == "launch_app" or was_running):
+            reply = self.personality.spice(reply, "launch" if tool == "launch_app" else "close", app_id)
         return Reply(reply, [entry])
