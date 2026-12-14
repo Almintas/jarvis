@@ -1,0 +1,98 @@
+package lt.jarvis.android
+
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.graphics.BitmapFactory
+import android.util.Log
+import androidx.core.app.NotificationCompat
+import org.json.JSONObject
+
+/**
+ * Kompiuterio pranešimai telefone: siurblys baigė valyti, naujas laiškas, baigtas ilgas darbas, priminimai,
+ * kompiuterio būklė ir apsauga. Telefonas juos pasiima iš GET /announcements (per Tailscale, bet kur).
+ */
+object PhoneAlerts {
+    private const val TAG = "JarvisAlerts"
+    private const val CHANNEL_ID = "jarvis_alerts"
+    private const val BASE_ID = 5000
+
+    val TITLES = mapOf(
+        "reminder" to "Priminimas",
+        "calendar" to "Kalendorius",
+        "mail" to "Naujas laiškas",
+        "vacuum" to "Siurblys",
+        "job" to "Darbas baigtas",
+        "morning" to "Rytinė santrauka",
+        "pc_health" to "Kompiuteris",
+        "security" to "Apsauga",
+    )
+
+    fun title(kind: String): String = TITLES[kind] ?: "Jarvis"
+
+    /** Paima naujus pranešimus ir juos parodo. Kviečiama kas ~15 s, kai kompiuteris pasiekiamas. */
+    fun poll(context: Context, prefs: Prefs, api: JarvisApi) {
+        val after = prefs.lastAlertId
+        var data = api.announcements(maxOf(after, 0L))
+        val serverLast = data.optLong("last_id")
+        if (after < 0) {
+            // Pirmą kartą seni pranešimai nerodomi
+            prefs.lastAlertId = serverLast
+            return
+        }
+        // Serveris persikrovė ir numeruoja iš naujo: imame viską nuo pradžių
+        if (after > serverLast) data = api.announcements(0)
+        val arr = data.optJSONArray("items") ?: org.json.JSONArray()
+        val items = (0 until arr.length()).map { arr.getJSONObject(it) }
+        prefs.lastAlertId = maxOf(serverLast, items.maxOfOrNull { it.optLong("id") } ?: 0L)
+        for (item in items) show(context, api, item)
+    }
+
+    fun show(context: Context, api: JarvisApi?, item: JSONObject) {
+        val text = item.optString("text").ifBlank { return }
+        val kind = item.optString("kind")
+        ensureChannel(context)
+        val open = PendingIntent.getActivity(
+            context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
+        )
+        val b = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(title(kind))
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setAutoCancel(true)
+            .setContentIntent(open)
+            .setPriority(if (kind == "security") NotificationCompat.PRIORITY_MAX else NotificationCompat.PRIORITY_HIGH)
+        // Nuotrauka (pvz. apsaugos kameros) – parsisiunčiama su slaptažodžiu
+        val image = item.optString("image")
+        if (image.startsWith("/") && api != null) {
+            try {
+                val bytes = api.bytes(image)
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.let { bmp ->
+                    b.setLargeIcon(bmp)
+                    b.setStyle(NotificationCompat.BigPictureStyle().bigPicture(bmp).setSummaryText(text))
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "image", e)
+            }
+        }
+        val id = BASE_ID + (item.optLong("id") % 1000).toInt()
+        try {
+            context.getSystemService(NotificationManager::class.java).notify(id, b.build())
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Pranešimai neleidžiami", e)
+        }
+    }
+
+    private fun ensureChannel(context: Context) {
+        val nm = context.getSystemService(NotificationManager::class.java)
+        if (nm.getNotificationChannel(CHANNEL_ID) != null) return
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL_ID, "Jarvis pranešimai", NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "Siurblys baigė valyti, nauji laiškai, baigti darbai kompiuteryje, priminimai"
+            },
+        )
+    }
+}

@@ -46,6 +46,12 @@ class Settings:
     tv_mac: str = ""
     tv_key: str = ""
     tv_kind: str = "auto"
+    # Pranešimai į telefoną per nemokamą ntfy.sh (nebūtina: Jarvis programėlė juos gauna ir be to)
+    ntfy_topic: str = ""
+    ntfy_server: str = "https://ntfy.sh"
+    ntfy_kinds: str = ""
+    # Kur ieškoti failų („rask failą ...“); tuščia – Darbalaukis, Dokumentai, Atsisiuntimai ir kt.
+    file_dirs: tuple[str, ...] = ()
 
 
 def _path(value: str) -> Path:
@@ -94,6 +100,11 @@ def load_settings(env_file: Path | None = None) -> Settings:
         tv_mac=os.environ.get("JARVIS_TV_MAC", "").strip(),
         tv_key=os.environ.get("JARVIS_TV_KEY", "").strip(),
         tv_kind=os.environ.get("JARVIS_TV_TYPE", "auto").strip().lower() or "auto",
+        ntfy_topic=os.environ.get("JARVIS_NTFY_TOPIC", "").strip(),
+        ntfy_server=os.environ.get("JARVIS_NTFY_SERVER", "").strip() or "https://ntfy.sh",
+        ntfy_kinds=os.environ.get("JARVIS_NTFY_KINDS", "").strip(),
+        file_dirs=tuple(p.strip() for p in os.environ.get("JARVIS_FILE_DIRS", "").replace(";", ",").split(",")
+                        if p.strip()),
     )
 
 

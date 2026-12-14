@@ -354,6 +354,15 @@ class Vacuum:
         }[action]
 
     def status(self) -> str:
+        state, battery = self.state()
+        parts = [f"{self.name} {state}" if state else self.name]
+        if battery is not None:
+            b = int(battery)
+            parts.append(f"baterija {b} {plural(b, 'procentas', 'procentai', 'procentų')}")
+        return ", ".join(parts) + "."
+
+    def state(self) -> tuple[str, Any]:
+        """(būsena lietuviškai, baterija procentais arba None)."""
         if self.roborock:
             st = (self.client.send("get_status") or [{}])[0]
             state = ROBOROCK_STATES.get(int(st.get("state", -1)), "nežinomos būsenos")
@@ -365,11 +374,7 @@ class Vacuum:
             raw = values.get(spec.status) if spec.status else None
             state = status_lt((spec.status_names or {}).get(raw, "")) if raw is not None else ""
             battery = values.get(spec.battery) if spec.battery else None
-        parts = [f"{self.name} {state}" if state else self.name]
-        if battery is not None:
-            b = int(battery)
-            parts.append(f"baterija {b} {plural(b, 'procentas', 'procentai', 'procentų')}")
-        return ", ".join(parts) + "."
+        return state, battery
 
     def export(self) -> dict | None:
         """Nustatymai telefonui (be kompiuterio jis siurblį valdo pats). Modelis ir specifikacija – jei žinomi."""
@@ -413,6 +418,69 @@ class Vacuum:
         if any(w in START_VERBS or w.startswith(("issiurb", "pasiurb", "valyk", "isvalyk")) for w in words):
             return "vacuum", {"action": "start"}
         return None
+
+
+CLEANING = {"valo", "valo ir plauna", "plauna grindis", "valo vietą", "valo zoną", "valo kambarį", "grįžta į bazę",
+            "važiuoja į tašką", "jungiasi prie bazės"}
+DOCKED = {"kraunasi bazėje", "stovi bazėje, pilnai įkrautas"}
+
+
+class VacuumWatcher:
+    """Fone stebi siurblį ir praneša (balsu ir į telefoną), kai jis baigia valyti arba įstringa.
+    Kol valo, tikrinama kas minutę, kitaip kas 5 minutes (kad nekankintume siurblio tinkle)."""
+
+    def __init__(self, vacuum: Vacuum, announcer, clock=time.monotonic, busy_s: float = 60, idle_s: float = 300):
+        self.vacuum = vacuum
+        self.announcer = announcer
+        self.clock = clock
+        self.busy_s, self.idle_s = busy_s, idle_s
+        self.last: str | None = None
+        self._next = 0.0
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def poke(self) -> None:
+        """Ką tik duota komanda siurbliui: patikrinti greitai."""
+        self._next = min(self._next, self.clock() + 20)
+
+    def tick(self) -> None:
+        if not self.vacuum.configured or self.clock() < self._next:
+            return
+        try:
+            state, battery = self.vacuum.state()
+        except (ToolError, MiioError, OSError) as exc:
+            log.debug("Siurblys nepasiekiamas: %s", exc)
+            self._next = self.clock() + self.idle_s
+            return
+        prev, self.last = self.last, state
+        self._next = self.clock() + (self.busy_s if state in CLEANING else self.idle_s)
+        if prev not in CLEANING or state == prev:
+            return
+        name = self.vacuum.name
+        if state in DOCKED:
+            extra = f" Baterija {int(battery)} %." if battery is not None else ""
+            self.announcer.add(f"{name} baigė valyti ir grįžo į bazę.{extra}", kind="vacuum")
+        elif state == "turi klaidą":
+            self.announcer.add(f"{name} sustojo su klaida. Gal įstrigo?", kind="vacuum")
+        elif state in ("stovi ir laukia", "sustabdytas", "miega") and prev != "grįžta į bazę":
+            self.announcer.add(f"{name} sustojo ir negrįžo į bazę.", kind="vacuum")
+
+    def start(self, interval: float = 15.0) -> None:
+        if self._thread is not None or not self.vacuum.configured:
+            return
+
+        def run() -> None:
+            while not self._stop.wait(interval):
+                try:
+                    self.tick()
+                except Exception:
+                    log.exception("Siurblio stebėjimo klaida")
+
+        self._thread = threading.Thread(target=run, name="jarvis-vacuum", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
 
 
 VACUUM_WORDS = ("siurb", "dulkiu", "robota", "robotas", "robotuk", "roboto")

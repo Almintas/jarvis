@@ -202,13 +202,24 @@ class Announcer:
         self._lock = threading.Lock()
         self._items: list[dict] = []
         self._next = 1
+        # Kas dar gauna kiekvieną pranešimą (pvz. ntfy.sh siuntėjas telefonui); kviečiama su įrašu
+        self.listeners: list[Callable[[dict], None]] = []
 
-    def add(self, text: str, kind: str = "reminder") -> dict:
+    def add(self, text: str, kind: str = "reminder", image: str | None = None) -> dict:
         with self._lock:
             item = {"id": self._next, "text": text, "kind": kind, "at": self.clock()}
+            if image:
+                item["image"] = image
             self._next += 1
             self._items = [i for i in self._items if self.clock() - i["at"] <= self.KEEP_S] + [item]
-            return item
+        for listener in list(self.listeners):
+            try:
+                listener(dict(item))
+            except Exception:  # siuntėjo klaida neturi sugadinti priminimo
+                import logging
+
+                logging.getLogger("jarvis").exception("Pranešimo siuntėjo klaida")
+        return item
 
     def since(self, after: int) -> dict:
         now = self.clock()

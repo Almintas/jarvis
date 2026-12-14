@@ -214,6 +214,13 @@
             android:layout_marginTop="8dp"
             android:text="Naujas žinutes perskaityti balsu iš karto" />
 
+        <Switch
+            android:id="@+id/phoneAlerts"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="Rodyti kompiuterio pranešimus (siurblys baigė, nauji laiškai, baigti darbai)" />
+
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"

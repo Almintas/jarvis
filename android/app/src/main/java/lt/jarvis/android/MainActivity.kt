@@ -79,6 +79,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         findViewById<View>(R.id.settings).setOnClickListener { openSettings() }
+        findViewById<View>(R.id.notes).setOnClickListener { startActivity(Intent(this, NotesActivity::class.java)) }
         findViewById<Button>(R.id.toggle).setOnClickListener {
             if (JarvisStatus.state.value.phase == Phase.OFF) startService(JarvisService.ACTION_START)
             else JarvisService.stop(this)

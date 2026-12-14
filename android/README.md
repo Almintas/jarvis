@@ -55,6 +55,10 @@ Kai kompiuteris įjungtas, „atidaryk“, „paleisk“ ir garsumas be žodžio
 
 Naujas žinutes Jarvis gali perskaityti ir pats, vos jos ateina (nustatymuose „Naujas žinutes perskaityti balsu iš karto“).
 
+**Kompiuterio pranešimai.** Kai siurblys baigia valyti, ateina naujas laiškas, baigiasi siuntimas ar ilgas darbas kompiuteryje, telefonas parodo pranešimą (kas 15 s klausia kompiuterio per Tailscale). Išjungiama nustatymuose „Rodyti kompiuterio pranešimus“.
+
+**Užrašai ir sąrašai.** Sąrašo ženkliukas pagrindinio ekrano viršuje atidaro tuos pačius užrašus ir pirkinių sąrašą kaip kompiuteryje. Palieskite dalyką, kad išbrauktumėte, ilgai palaikykite, kad ištrintumėte. Be ryšio sąrašas matomas, o pakeitimai nusiunčiami vėliau.
+
 **Leidimai** (Nustatymai → „Telefono valdymas“):
 1. **Leisti skambinti, siųsti SMS ir matyti kontaktus**.
 2. **Leisti skaityti žinutes**: sąraše įjunkite „Jarvis žinutės“.
