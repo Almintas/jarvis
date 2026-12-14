@@ -10,6 +10,9 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- Programėlė pati atsinaujina iš GitHub leidimo android-latest -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
 
     <!-- Telefono valdymas balsu: skambučiai, SMS, kontaktai, žadintuvas, programų atidarymas -->
     <uses-permission android:name="android.permission.READ_CONTACTS" />
@@ -87,6 +90,10 @@
         <!-- Automatizacijos pasiūlymo („Gal įjungti nakties režimą?“) mygtukai „Taip“ / „Ne“ -->
         <receiver
             android:name=".OfferReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".UpdateReceiver"
             android:exported="false" />
 
         <!-- Žinučių (Messenger, Discord ir kt.) skaitymas: įjungiama Android nustatymuose -->

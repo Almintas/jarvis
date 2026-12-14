@@ -106,6 +106,7 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         hud.onResume()
+        AppUpdater.checkAsync(this)
         findViewById<TextView>(R.id.hint).text = hintText(JarvisStatus.state.value)
         showHomeButtons()
     }
