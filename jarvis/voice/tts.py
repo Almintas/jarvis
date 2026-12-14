@@ -21,10 +21,14 @@ class EdgeTTS:
     """Įgarsinimas užtrunka ~2–3 s, todėl trumpi atsakymai išsaugomi diske ir kitą kartą grojami iškart."""
 
     def __init__(self, voice: str = "lt-LT-LeonasNeural", rate: str = "-5%", pitch: str = "-4Hz",
-                 cache_dir: Path | None = CACHE_DIR, fetch=None):
+                 cache_dir: Path | None = CACHE_DIR, fetch=None, fx: bool = False, apply_fx=None):
         self.voice = voice
         self.rate = rate
         self.pitch = pitch
+        self.fx = fx
+        if apply_fx is None:
+            from .fx import mp3_with_fx as apply_fx
+        self._apply_fx = apply_fx
         self.cache_dir = cache_dir
         self._fetch = fetch or self._edge
 
@@ -37,7 +41,7 @@ class EdgeTTS:
     def _cache_path(self, text: str) -> Path | None:
         if self.cache_dir is None or len(text) > CACHE_MAX_CHARS:
             return None
-        key = hashlib.sha256(f"{self.voice}|{self.rate}|{self.pitch}|{text}".encode()).hexdigest()[:32]
+        key = hashlib.sha256(f"{self.voice}|{self.rate}|{self.pitch}|fx={self.fx}|{text}".encode()).hexdigest()[:32]
         return self.cache_dir / f"{key}.mp3"
 
     def synthesize(self, text: str) -> bytes:
@@ -47,6 +51,11 @@ class EdgeTTS:
         if path is not None and path.is_file():
             return path.read_bytes()
         data = self._fetch(text)
+        if data and self.fx:
+            try:
+                data = self._apply_fx(data)
+            except Exception as exc:  # efektas neturi sugadinti atsakymo
+                log.warning("Nepavyko pritaikyti balso efekto: %s", exc)
         if path is not None and data:
             try:
                 path.parent.mkdir(parents=True, exist_ok=True)

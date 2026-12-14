@@ -296,7 +296,15 @@ Pirmą kartą atsisiunčiamas Whisper modelis (~1,6 GB) ir pažadinimo modelis (
 - **Nutraukia nebaigus sakinio** – padidinkite `JARVIS_SILENCE_MS` (pvz. `1300`).
 - **Nėra interneto** – atpažinimas veikia, bet balso nebus: atsakymas tik parodomas HUD ekrane.
 
-Apie balsą: lietuviškai kalbančio britiško balso nemokamai nėra, todėl „Leonas“ yra lietuviškas vyriškas balsas, sulėtintas ir pažemintas, kad skambėtų ramiau. Kitą balsą galima išbandyti per `JARVIS_TTS_VOICE`, `JARVIS_TTS_RATE`, `JARVIS_TTS_PITCH`. Pažadinimo modelio licencija CC BY-NC-SA 4.0 (asmeniniam naudojimui tinka).
+Apie balsą: tikro filmo Jarvio balso nusipirkti negalima, o klonuoti jo nedarome. Vietoj to – nemokami Microsoft Edge balsai su „Jarvio“ stiliaus efektais (`JARVIS_VOICE_FX=jarvis`: lengvas metalinis atspalvis ir trumpas aidas, `jarvis/voice/fx.py`). Efektai taikomi ir telefonui (`/speak`).
+
+| `JARVIS_VOICE` | Balsas | Claude atsako |
+|---|---|---|
+| `leonas` (numatyta) | lietuviškas vyriškas, sulėtintas ir pažemintas | lietuviškai |
+| `ryan` | britų anglų vyriškas | angliškai |
+| `thomas` | britų anglų vyriškas, žemesnis | angliškai |
+
+Pakeitus `.env`, perkraukite serverį ir balso klientą. Išbandyti: `python -m jarvis.voice --say "Labas vakaras."`. Su angliškais balsais greitieji atsakymai („Paleidžiu Raid.“) kol kas lieka lietuviški. Pažadinimo modelio licencija CC BY-NC-SA 4.0 (asmeniniam naudojimui tinka).
 
 ## Telefonas (Android)
 
