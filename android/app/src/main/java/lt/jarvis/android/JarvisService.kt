@@ -727,10 +727,15 @@ class JarvisService : Service() {
     private fun speech(): PhoneSpeech = phoneSpeech ?: PhoneSpeech(this).also { phoneSpeech = it }
 
     private fun speakOnPhone(text: String, lang: String? = null) {
+        // Telefono atsakymas matosi pažadinimų žurnale (ekrane atsakymai nerodomi)
+        WakeLog.add(this, "Atsakymas (telefonas): ${text.take(160)}")
         val tts = speech()
         val ok = if (lang == null || lang == "lt") tts.speakBlocking(text)
         else tts.speakBlocking(text, PhoneTranslator.locale(lang))
-        if (!ok) fail("Telefono balsas neveikia: patikrinkite Nustatymai → Teksto į kalbą išvestis")
+        if (!ok) {
+            WakeLog.add(this, "Telefono balsas neveikia (Teksto į kalbą išvestis)")
+            fail("Telefono balsas neveikia: patikrinkite Nustatymai → Teksto į kalbą išvestis")
+        }
     }
 
     /**
