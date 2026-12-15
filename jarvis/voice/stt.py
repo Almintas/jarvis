@@ -18,7 +18,15 @@ SAMPLE_RATE = 16000
 # Neutralus sakinys: Whisper kartais „pakartoja“ užuominą triukšme, todėl joje neturi būti komandų.
 PROMPT = "Pokalbis su asistentu Jarvis."
 # Dažni žodžiai, kuriuos Whisper turi užrašyti teisingai (be „Jarvis“, kad triukšme nekiltų pažadinimas)
-HOTWORDS = "paleisk įjunk uždaryk išjunk atidaryk Raid"
+# (žodžiai paimti iš logs/actions.jsonl: juos Whisper dažniausiai iškraipydavo – „širblin“, „vaidrėšą“, „jūtų“)
+HOTWORDS = ("paleisk įjunk uždaryk išjunk atidaryk sustabdyk Raid Siurbikas siurblį bazę YouTube "
+            "vaizdo įrašą televizorių garsiau tyliau pauzė")
+
+
+def hotwords() -> str:
+    """Savi žodžiai (pvz. vardai ar žaidimai) iš .env: JARVIS_STT_HOTWORDS=Plarium Samoška"""
+    extra = os.environ.get("JARVIS_STT_HOTWORDS", "").strip()
+    return f"{HOTWORDS} {extra}" if extra else HOTWORDS
 
 
 def _add_cuda_dll_dirs() -> None:
@@ -81,7 +89,7 @@ class WhisperSTT:
             beam_size=self.beam_size,
             vad_filter=True,
             initial_prompt=PROMPT,
-            hotwords=HOTWORDS,
+            hotwords=hotwords(),
             condition_on_previous_text=False,
         )
         return " ".join(s.text for s in segments if s.no_speech_prob < 0.6)

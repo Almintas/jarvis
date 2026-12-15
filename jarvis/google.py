@@ -380,6 +380,10 @@ MAIL_WORDS = ("laisk", "pasta", "pasto", "pastas", "gmail", "emailu", "emaila", 
 CREATE_VERBS = {"pridek", "sukurk", "irasyk", "itrauk", "suplanuok", "parasyk", "siusk", "issiusk", "nusiusk",
                 "atsakyk", "istrink", "perkelk", "pazymek"}
 READ_VERBS = {"perskaityk", "skaityk", "paskaityk", "atidaryk", "pasakyk", "ka"}
+# Laiškai tikrinami tik kai sakinys tikrai klausia apie paštą („patikrink paštą“, „ar gavau laiškų“).
+# Kitaip „sustabdyk jį ir grąžink į bazę“ (Whisper: „...gražiangi pastą“) atidarydavo Gmail.
+MAIL_LEAD = READ_VERBS | {"patikrink", "pasitikrink", "tikrink", "ar", "kiek", "kas", "kokie", "rodyk", "parodyk",
+                          "nauji", "nauju", "naujas", "neperskaityti", "neperskaitytu", "gavau"}
 FILLER = {"jarvis", "jarvi", "prasau", "gal", "gali", "galetum", "nu", "ok", "o", "a", "tai", "man", "mano", "pone"}
 
 
@@ -441,7 +445,7 @@ class Google:
             return None  # kurti, siųsti ar ilgi sakiniai – tegul sprendžia Claude
         is_cal = any(w.startswith(CAL_WORDS) for w in words)
         is_mail = any(w.startswith(MAIL_WORDS) for w in words)
-        if is_mail and not is_cal:
+        if is_mail and not is_cal and (words[0] in MAIL_LEAD or words[0].startswith(MAIL_WORDS)):
             if words[0] in READ_VERBS and any(w.startswith(("paskutin", "naujausi", "pirm")) for w in words) \
                     and not any(w.startswith("laiskus") for w in words):
                 return "read_email", {"which": 1}

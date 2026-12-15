@@ -231,3 +231,29 @@ def test_claude_error_is_explained_and_logged(tmp_path, apps, log):
     assert "kreditų" in r.json()["detail"]
     entry = log.tail()[-1]
     assert entry["event"] == "claude_error" and "credit balance" in entry["message"]
+
+
+def test_favicon_is_public_and_not_logged(client, log):
+    r = client.get("/favicon.ico")
+    assert r.status_code == 200 and r.headers["content-type"].startswith("image/svg+xml")
+    assert not [e for e in log.tail() if e["event"] == "auth_failed"]
+
+
+def test_misheard_command_is_learned_after_two_claude_answers(tmp_path, apps, log):
+    """„Pagliauas ka Raid“ du kartus Claude suprato kaip launch_app raid – trečią kartą vykdoma be Claude."""
+    rec = Recorder()
+    claude = FakeClaude([
+        resp("tool_use", tool_use("raid", "tu_1")), resp("end_turn", text("Paleidau.")),
+        resp("tool_use", tool_use("raid", "tu_2")), resp("end_turn", text("Paleidau.")),
+    ])
+    launcher = rec.launcher(apps)
+    c = TestClient(create_app(make_settings(tmp_path), brain=Brain(claude, "m", launcher, log), log=log,
+                              launcher=launcher))
+    for _ in range(3):
+        assert c.post("/command", json={"text": "Pagliauas ka Raid."},
+                      headers={"Authorization": f"Bearer {TOKEN}"}).status_code == 200
+    assert len(claude.calls) == 4  # trečias kartas – be Claude
+    assert len(rec.spawned) + len(rec.opened) == 3
+    replies = [e for e in log.tail() if e["event"] == "reply"]
+    assert replies[-1]["via"] == "router" and "ms" in replies[-1]
+    assert any(e["event"] == "learned" for e in log.tail())
