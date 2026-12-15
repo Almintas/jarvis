@@ -52,8 +52,10 @@ object PhoneAlerts {
     }
 
     fun show(context: Context, api: JarvisApi?, item: JSONObject) {
-        val text = item.optString("text").ifBlank { return }
         val kind = item.optString("kind")
+        // „Rasti telefoną“ iš kompiuterio HUD: ne paprastas pranešimas, o garsus skambėjimas
+        if (kind == "find_phone") return PhoneFinder.ring(context)
+        val text = item.optString("text").ifBlank { return }
         ensureChannel(context)
         val open = PendingIntent.getActivity(
             context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,

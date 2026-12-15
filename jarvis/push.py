@@ -27,10 +27,11 @@ TITLES = {
     "morning": "Rytinė santrauka",
     "pc_health": "Kompiuteris",
     "security": "Apsauga",
+    "find_phone": "Telefono paieška",
 }
 TAGS = {"reminder": "alarm_clock", "calendar": "calendar", "mail": "email", "vacuum": "broom",
-        "job": "white_check_mark", "morning": "sunrise", "pc_health": "computer", "security": "rotating_light"}
-HIGH = {"security", "reminder", "pc_health"}
+        "job": "white_check_mark", "morning": "sunrise", "pc_health": "computer", "security": "rotating_light", "find_phone": "mag"}
+HIGH = {"security", "reminder", "pc_health", "find_phone"}
 
 
 class Ntfy:

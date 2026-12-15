@@ -33,6 +33,7 @@ from .notes import Notes
 from .push import Ntfy, parse_kinds
 from .pc_health import PcHealth, SystemProbe
 from .personality import Personality
+from .phone import Phone
 from .quick import QuickCommands
 from .router import CommandRouter
 from .tools import build_toolbox
@@ -109,6 +110,12 @@ class NotifyIn(BaseModel):
 
 class NotesOpsIn(BaseModel):
     ops: list[dict] = Field(default_factory=list, max_length=200)
+
+
+class PhoneStatusIn(BaseModel):
+    battery: int | None = Field(default=None, ge=0, le=100)
+    charging: bool | None = None
+    home: bool | None = None
 
 
 class PresenceIn(BaseModel):
@@ -189,7 +196,7 @@ PUBLIC_PATHS = {"/hud", "/favicon.ico"}
 FAVICON_SVG = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><circle cx="16" cy="16" r="14" '
                'fill="#04121c" stroke="#38d6ff" stroke-width="3"/><circle cx="16" cy="16" r="5" fill="#9ff0ff"/></svg>')
 # POST užklausos, kurios nėra žmogaus veikla (telefonas kas minutę praneša buvimą namie, skriptų pranešimai)
-PASSIVE_POSTS = {"/presence", "/notify"}
+PASSIVE_POSTS = {"/presence", "/notify", "/phone/status"}
 
 
 def create_app(
@@ -216,6 +223,7 @@ def create_app(
     greeter: Greeter | None = None,
     backup: Backup | None = None,
     updates: UpdateCommands | None = None,
+    phone: Phone | None = None,
 ) -> FastAPI:
     hub = hub or StateHub()
     dup_guard = DuplicateGuard()
@@ -254,7 +262,9 @@ def create_app(
     # Apsaugos režimas („įjunk apsaugą“): paliestas kompiuteris -> kameros nuotrauka į telefoną
     guard = guard or Guard(data_dir, daily.announcer, log, settings.guard_delay_s, settings.guard_lock,
                            camera=lambda: _camera_photos(settings.camera_index))
-    for t in (vacuum.tool(), tv.tool(), health.tool(), guard.tool()):
+    # Telefonas skydelyje: ar programėlė prisijungusi, baterija, „Rasti telefoną“
+    phone = phone or Phone(data_dir / "phone.json", daily.announcer)
+    for t in (vacuum.tool(), tv.tool(), health.tool(), guard.tool(), phone.tool()):
         toolbox.extra.setdefault(t.name, t)
     router.home = [vacuum, tv, guard, health]
     # Užrašai ir sąrašai (bendri su telefonu), failų paieška ir ilgų darbų stebėjimas
@@ -282,7 +292,7 @@ def create_app(
         daily.announcer.listeners.append(Ntfy(settings.ntfy_topic, settings.ntfy_server, parse_kinds(settings.ntfy_kinds)))
     vacuum_watch = VacuumWatcher(vacuum, daily.announcer)
     # Ekrano skydelis (HUD): orai, kalendorius, priminimai, užrašai, kompiuteris ir įrenginiai vienoje vietoje
-    dashboard = Dashboard(daily, notes, health, vacuum, tv, guard)
+    dashboard = Dashboard(daily, notes, health, vacuum, tv, guard, phone=phone)
     # Vertėjas: „kaip angliškai ...“, „vertimo režimas“ (nemokamai, be rakto)
     translator = translator or Translator()
     router.translator = TranslateCommands(translator, log)
@@ -367,6 +377,8 @@ def create_app(
             client = request.client.host if request.client else "?"
             log.write("auth_failed", path=request.url.path, client=client)
             return JSONResponse({"detail": "Neteisingas arba trūkstamas slaptažodis"}, status_code=401)
+        if source_of(request) == "phone":
+            phone.seen()  # programėlė gyva: HUD rodo telefoną kaip prisijungusį
         return await call_next(request)
 
     def get_brain() -> Brain:
@@ -622,6 +634,18 @@ def create_app(
             return {"ok": False, "text": f"Atsiprašau, {exc}"}
         log.write("home_control", device=device, action=body.action, ok=True)
         return {"ok": True, "text": str(text)}
+
+    @app.post("/phone/status")
+    def phone_status(body: PhoneStatusIn) -> dict:
+        """Programėlė kas minutę praneša bateriją ir įkrovimą (HUD įrenginių skydeliui)."""
+        return phone.report(body.battery, body.charging, body.home)
+
+    @app.post("/phone/ring")
+    def phone_ring(request: Request) -> dict:
+        """HUD mygtukas „Rasti“: telefonas garsiai suskamba, net begarsiame režime."""
+        text = phone.ring()
+        log.write("find_phone", source=source_of(request))
+        return {"text": text}
 
     @app.post("/presence")
     def presence(body: PresenceIn, request: Request) -> dict:
