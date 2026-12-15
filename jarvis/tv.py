@@ -73,7 +73,9 @@ def _register(key: str) -> dict:
 # ---------------- webOS ----------------
 
 class WebSocketLink:
-    """Sinchroninis WebSocket ryšys su televizoriumi (pirma wss:3001, tada ws:3000)."""
+    """Sinchroninis WebSocket ryšys su televizoriumi (pirma wss:3001, tada ws:3000).
+
+    Vietoj IP galima duoti visą adresą (pvz. pultelio mygtukų lizdą wss://.../netinput.pointer.sock)."""
 
     def __init__(self, ip: str, timeout: float = 5.0):
         from websockets.sync.client import connect
@@ -82,7 +84,9 @@ class WebSocketLink:
         ctx.check_hostname = False
         ctx.verify_mode = ssl.CERT_NONE  # televizoriaus sertifikatas pasirašytas jo paties
         last: Exception | None = None
-        for url, kw in ((f"wss://{ip}:3001", {"ssl": ctx}), (f"ws://{ip}:3000", {})):
+        urls = [(ip, {"ssl": ctx} if ip.startswith("wss:") else {})] if "://" in ip else \
+            [(f"wss://{ip}:3001", {"ssl": ctx}), (f"ws://{ip}:3000", {})]
+        for url, kw in urls:
             try:
                 self.ws = connect(url, open_timeout=timeout, max_size=2**22, **kw)
                 return
@@ -104,11 +108,32 @@ class WebSocketLink:
 
 
 class WebOS:
-    def __init__(self, ip: str, key_file: Path | None, link: Callable[[str], Any] | None = None):
+    def __init__(self, ip: str, key_file: Path | None, link: Callable[[str], Any] | None = None,
+                 sleep: Callable[[float], None] | None = None):
         self.ip = ip
         self.key_file = key_file
         self.link = link or (lambda ip: WebSocketLink(ip))
+        self.sleep = sleep or time.sleep
         self._lock = threading.Lock()
+
+    def buttons(self, names: list[str], gap: float = 0.35) -> None:
+        """Spaudžia pultelio mygtukus (LEFT, RIGHT, UP, DOWN, ENTER, BACK, HOME) per webOS mygtukų lizdą."""
+        path = self.requests([("ssap://com.webos.service.networkinput/getPointerInputSocket", None)])[0]
+        url = path.get("socketPath", "")
+        if not url:
+            raise ToolError("Televizorius neleido spausti pultelio mygtukų.")
+        try:
+            pad = self.link(url)
+        except OSError as exc:
+            raise ToolError(OFF) from exc
+        try:
+            for name in names:
+                pad.send(f"type:button\nname:{name}\n\n")
+                self.sleep(gap)
+        except OSError as exc:
+            raise ToolError(OFF) from exc
+        finally:
+            pad.close()
 
     # -- raktas --
     def _state(self) -> dict:
@@ -257,15 +282,28 @@ def mac_from_arp(ip: str) -> str:
 # ---------------- Televizorius ----------------
 
 ACTIONS = ["on", "off", "volume_up", "volume_down", "set_volume", "mute", "unmute", "channel_up", "channel_down",
-           "play", "pause", "open_app", "youtube", "input", "message", "pair", "status"]
+           "play", "pause", "open_app", "youtube", "youtube_account", "button", "input", "message", "pair", "status"]
+
+# Pultelio mygtukai: lietuviški ir angliški pavadinimai -> webOS vardai
+BUTTONS = {
+    "left": "LEFT", "kaire": "LEFT", "kairen": "LEFT", "right": "RIGHT", "desine": "RIGHT", "desinen": "RIGHT",
+    "up": "UP", "aukstyn": "UP", "virsun": "UP", "down": "DOWN", "zemyn": "DOWN", "apacion": "DOWN",
+    "ok": "ENTER", "enter": "ENTER", "gerai": "ENTER", "patvirtink": "ENTER", "spausk": "ENTER",
+    "back": "BACK", "atgal": "BACK", "home": "HOME", "pradzia": "HOME", "namai": "HOME", "exit": "EXIT",
+}
+ORDINALS = {"pirm": 1, "antr": 2, "trec": 3, "ketvirt": 4, "penkt": 5}
+PICKER_WAIT = 7.0  # kiek sekundžių laukti, kol atsidarys YouTube „Kas žiūri?“ langas
 
 
 class LgTv:
     def __init__(self, ip: str = "", mac: str = "", key: str = "", data_dir: Path | None = None,
                  kind: str = "auto", webos: WebOS | None = None, netcast: NetCast | None = None,
                  wake: Callable[[str], None] | None = None, find_video: Callable[[str], str | None] | None = None,
-                 arp: Callable[[str], str] | None = None):
+                 arp: Callable[[str], str] | None = None, accounts: str | list[str] = ""):
         self.ip = ip.strip()
+        if isinstance(accounts, str):
+            accounts = accounts.split(",")
+        self.accounts = [a.strip() for a in accounts if a.strip()]
         self.mac = mac.strip()
         self.kind = kind.strip().lower() or "auto"
         self.data_dir = Path(data_dir) if data_dir else None
@@ -350,6 +388,14 @@ class LgTv:
         if action == "message":
             self.webos.requests([("ssap://system.notifications/createToast", {"message": value[:200] or "Jarvis"})])
             return "Parodžiau televizoriuje."
+        if action == "youtube_account":
+            return self._pick_account(value)
+        if action == "button":
+            name = BUTTONS.get(plain(value), value.strip().upper())
+            if name not in set(BUTTONS.values()):
+                raise ToolError(f"Nežinau pultelio mygtuko „{value}“.")
+            self.webos.buttons([name] * max(1, min(amount or 1, 10)))
+            return "Paspaudžiau."
         if action == "input":
             m = re.search(r"\d", value)
             input_id = f"HDMI_{m.group(0)}" if m else value.upper()
@@ -370,6 +416,39 @@ class LgTv:
             self.webos.requests([("ssap://system.launcher/launch", payload)])
             return f"Paleidžiu YouTube televizoriuje: {value}." if video else "Atidarau YouTube televizoriuje."
         raise ToolError("Šios komandos televizorius nepalaiko.")
+
+    def account_index(self, value: str) -> int | None:
+        """„Ingrida“, „Ingridos“, „antrą“, „2“ -> paskyros eilės numeris (nuo 1) arba None."""
+        words = [plain(w) for w in value.split() if plain(w)]
+        for w in words:
+            if w.isdigit() and 0 < int(w) <= 9:
+                return int(w)
+            for stem, n in ORDINALS.items():
+                if w.startswith(stem):
+                    return n
+        for i, name in enumerate(self.accounts, 1):
+            first = plain(name.split()[0]) if name.split() else ""
+            stem = first[:max(4, len(first) - 2)]
+            if stem and any(w.startswith(stem) or w == first for w in words):
+                return i
+        return None
+
+    def _pick_account(self, value: str) -> str:
+        index = self.account_index(value)
+        if index is None:
+            if self.accounts:
+                raise ToolError(f"Neradau paskyros „{value}“. Yra: {', '.join(self.accounts)}.")
+            raise ToolError("Nežinau paskyrų vardų. Sakykite, kelintą paskyrą pasirinkti, pvz. „pasirink antrą "
+                            "paskyrą“, arba įrašykite JARVIS_TV_YOUTUBE_ACCOUNTS į .env.")
+        app = self.webos.requests([("ssap://com.webos.applicationManager/getForegroundAppInfo", None)])[0]
+        if app.get("appId") != APPS["youtube"][0]:
+            self.webos.requests([("ssap://system.launcher/launch", {"id": APPS["youtube"][0]})])
+            self.webos.sleep(PICKER_WAIT)
+        # Pirma į patį kairį kraštą, tada į reikiamą paskyrą ir patvirtinti
+        self.webos.buttons(["LEFT"] * 4 + ["RIGHT"] * (index - 1) + ["ENTER"])
+        if index <= len(self.accounts):
+            return f"Renkuosi YouTube paskyrą „{self.accounts[index - 1]}“."
+        return f"Renkuosi {index}-ą YouTube paskyrą."
 
     def _run_netcast(self, action: str, amount: int) -> str:
         if action == "pair":
@@ -399,6 +478,8 @@ class LgTv:
             "LG televizorius tame pačiame tinkle. Veiksmai: on, off, volume_up/volume_down (amount – kiek žingsnių), "
             "set_volume (amount 0–100), mute, unmute, channel_up, channel_down, play, pause, "
             "open_app (value: youtube, netflix, spotify, prime, disney, browser, tv), youtube (value – ką ieškoti), "
+            "youtube_account (value – paskyros vardas arba eilės numeris YouTube „Kas žiūri?“ lange), "
+            "button (value: left, right, up, down, ok, back, home; amount – kiek kartų), "
             "input (value: HDMI 1, HDMI 2...), message (value – tekstas ekrane), pair, status.",
             {"action": {"type": "string", "enum": ACTIONS},
              "value": {"type": "string", "description": "Programa, paieška, įvestis ar tekstas; kitaip tuščia"},
@@ -414,6 +495,9 @@ class LgTv:
         if not words or len(words) > 9:
             return None
         tv_idx = [i for i, w in enumerate(words) if w.startswith(TV_WORDS) or w in ("tv", "lg")]
+        picked = self._match_account(words, toks, bool(tv_idx))
+        if picked:
+            return picked
         if not tv_idx:
             return None
         rest = [w for i, w in enumerate(words) if i not in tv_idx]
@@ -463,6 +547,23 @@ class LgTv:
         if any(w.startswith(("rodyk", "parodyk", "parasyk")) for w in rest[:1]) and len(rest) > 1:
             return act("message", " ".join(rest_orig[1:]).strip(" ,.?!"))
         return None
+
+
+    def _match_account(self, words: list[str], toks: list[tuple[str, str]], tv: bool):
+        """„pasirink Ingridos paskyrą“, „YouTube antra paskyra“, „televizoriuje pasirink Almintą“."""
+        about_account = any(w.startswith(("paskyr", "profil", "akaunt", "account")) for w in words)
+        youtube = any(w.startswith("youtub") or w in ("jutub", "jutuba", "jutube") for w in words)
+        choose = any(w.startswith(("pasirink", "rinkis", "isrink")) for w in words)
+        skip = ("paskyr", "profil", "akaunt", "account", "youtub", "pasirink", "rinkis", "isrink")
+        cands = [(o, p) for o, p in toks if not p.startswith(skip) and self.account_index(o) is not None]
+        names = [o for o, p in cands if not p.isdigit() and not p.startswith(tuple(ORDINALS))]
+        if about_account and cands and (tv or youtube or choose):
+            value = (names or [o for o, _ in cands])[0]
+        elif choose and names:  # „pasirink Ingridą“: tik su .env įrašytu vardu
+            value = names[0]
+        else:
+            return None
+        return "lg_tv", {"action": "youtube_account", "value": value.strip(" ,.?!"), "amount": 0}
 
 
 def _steps(words: list[str]) -> int:

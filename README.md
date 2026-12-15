@@ -153,6 +153,7 @@ Jarvis siurblį valdo tiesiai namų Wi-Fi tinkle (Xiaomi miio protokolu), be deb
 | „kitas kanalas televizoriuje“, „ankstesnis kanalas per televizorių“ | Kanalai |
 | „paleisk YouTube televizoriuje Imagine Dragons“, „atidaryk Netflix televizoriuje“ | Programos ir YouTube |
 | „perjunk televizorių į HDMI 2“, „pauzė televizoriuje“ | Įvestis, pauzė |
+| „pasirink Ingridos paskyrą“, „televizoriuje pasirink antrą paskyrą“ | YouTube paskyra „Kas žiūri?“ lange (vardai iš `JARVIS_TV_YOUTUBE_ACCOUNTS`, ta tvarka kaip ekrane) |
 
 Komandoje turi būti žodis „televizorius“, kitaip „garsiau“ ar „pauzė“ valdo kompiuterį. Kitus prašymus („parodyk televizoriuje, kad vakarienė paruošta“) supranta Claude per įrankį `lg_tv`.
 
