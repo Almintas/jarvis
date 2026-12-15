@@ -9,6 +9,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <!-- Atnaujinimai: tik pranešimas apie naują versiją, APK atsisiunčia naršyklė. Leidimų diegti programas
          sąmoningai nėra – su jais Play Protect Jarvį blokuoja kaip kenkėjišką („Harmful app blocked“). -->
@@ -93,6 +94,11 @@
         <!-- Automatizacijos pasiūlymo („Gal įjungti nakties režimą?“) mygtukai „Taip“ / „Ne“ -->
         <receiver
             android:name=".OfferReceiver"
+            android:exported="false" />
+
+        <!-- „Rasti telefoną“: mygtukas „Radau“ nutildo skambėjimą -->
+        <receiver
+            android:name=".PhoneFinder$FoundReceiver"
             android:exported="false" />
 
         <!-- Žinučių (Messenger, Discord ir kt.) skaitymas: įjungiama Android nustatymuose -->

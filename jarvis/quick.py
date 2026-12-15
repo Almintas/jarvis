@@ -43,6 +43,9 @@ _add("notifications", {"enabled": False},
      "be pranesimu", "uzdrausk pranesimus", "isjunk notifikacijas")
 _add("notifications", {"enabled": True},
      "ijunk pranesimus", "grazink pranesimus", "isjunk netrukdymo rezima", "leisk pranesimus", "ijunk notifikacijas")
+_add("find_phone", {},
+     "surask telefona", "rask telefona", "kur mano telefonas", "kur telefonas", "kur padejau telefona",
+     "paskambink i telefona", "paskambink i mano telefona", "suskambink telefona", "kur dingo telefonas")
 _add("media_control", {"action": "next", "amount": 0},
      "kita daina", "kitas video", "kitas", "kita", "sekanti daina", "sekantis video", "sekantis", "praleisk",
      "praleisk daina", "next", "kitas vaizdo irasas", "kita dainele")

@@ -88,6 +88,9 @@ class JarvisService : Service() {
     @Volatile private var reportedAt = 0L
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     @Volatile private var notesSyncedAt = 0L
+    // Kada ir kokia baterija paskutinį kartą nusiųsta kompiuteriui (HUD „Telefonas“ eilutė)
+    @Volatile private var statusSentAt = 0L
+    @Volatile private var statusCharging: Boolean? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -211,6 +214,7 @@ class JarvisService : Service() {
         AppUpdater.checkAsync(this)  // naujos programėlės versijos (kas 6 val., per GitHub)
         if (!laptopOnline || !prefs.isConfigured) return
         val api = JarvisApi(prefs.serverUrl, prefs.token)
+        reportStatus(api)
         if (prefs.phoneAlerts) {
             try {
                 PhoneAlerts.poll(this, prefs, api)
@@ -228,6 +232,21 @@ class JarvisService : Service() {
                 notesSyncedAt = System.currentTimeMillis()
             }
         }
+    }
+
+    /** Baterija ir įkrovimas kompiuterio HUD: kas minutę arba iškart, kai prijungiamas ar atjungiamas kroviklis. */
+    private fun reportStatus(api: JarvisApi) {
+        val (battery, charging) = PhoneFinder.battery(this) ?: return
+        val now = System.currentTimeMillis()
+        if (charging == statusCharging && now - statusSentAt < STATUS_REPORT_MS) return
+        try {
+            api.phoneStatus(battery, charging, atHome)
+            statusCharging = charging
+        } catch (e: Exception) {
+            // Senas serveris be /phone/status ar laikina klaida: bandysime po minutės
+            Log.w(TAG, "phone status", e)
+        }
+        statusSentAt = now
     }
 
     /** Patikrina, ar kompiuterio serveris pasiekiamas, ir prireikus perjungia režimą. */
@@ -1002,6 +1021,7 @@ class JarvisService : Service() {
         private const val NOTES_SYNC_MS = 2 * 60_000L
         private const val PRESENCE_CHECK_S = 60L
         private const val PRESENCE_REPORT_MS = 5 * 60_000L
+        private const val STATUS_REPORT_MS = 60_000L
         // Pokalbio tęsinio laukiama ~6 s (gabalas = 80 ms); gyvas vertimas baigiasi po 5 min. tylos
         private const val FOLLOW_UP_CHUNKS = 75
         private const val INTERPRET_IDLE_CHUNKS = 5 * 60 * 1000 / 80

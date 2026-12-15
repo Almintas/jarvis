@@ -802,7 +802,28 @@ function renderPc(p) {
   setBody("cPc", html);
 }
 
-function renderDevices(d, g) {
+function agoText(sec) {
+  const m = Math.round(sec / 60);
+  if (m < 1) return "ką tik";
+  if (m < 60) return `prieš ${m} min.`;
+  const h = Math.round(m / 60);
+  if (h < 24) return `prieš ${h} val.`;
+  return `prieš ${Math.round(h / 24)} d.`;
+}
+// Telefonas: ar Jarvis programėlė prisijungusi, baterija ir „Rasti“ (telefonas garsiai suskamba)
+function phoneRow(p) {
+  if (!p || p.loading || p.error) return "";
+  if (!p.seen) return `<div class="dev"><span class="dot"></span><span class="nm">Telefonas<small>Jarvis programėlė dar neprisijungė</small></span></div>`;
+  const parts = [p.online ? "prisijungęs" : `matytas ${agoText(p.ago_s || 0)}`];
+  if (p.battery != null) parts.push(`${p.charging ? "⚡ " : ""}${p.battery}%${p.charging ? " kraunasi" : ""}`);
+  if (p.online && p.home != null) parts.push(p.home ? "namie" : "ne namie");
+  const low = p.online && p.battery != null && p.battery <= 15 && !p.charging;
+  return `<div class="dev"><span class="dot ${low ? "alarm" : p.online ? "on" : ""}"></span>
+    <span class="nm">Telefonas<small>${esc(parts.join(" · "))}</small></span>
+    <button data-cmd="surask telefoną" title="Telefonas garsiai suskambės, net begarsiame režime">${p.ringing ? "SKAMBA…" : "RASTI"}</button></div>`;
+}
+
+function renderDevices(d, g, p) {
   if (!d || d.loading) return;
   if (d.error) return setMuted("cDev", d.error);
   let html = "";
@@ -818,6 +839,7 @@ function renderDevices(d, g) {
   if (t.configured === false) html += `<div class="dev"><span class="dot"></span><span class="nm">Televizorius<small>Neprijungtas (JARVIS_TV_IP)</small></span></div>`;
   else html += `<div class="dev"><span class="dot ${t.online ? "on" : ""}"></span><span class="nm">Televizorius<small>${esc(t.state || "")}</small></span>
       <button data-cmd="${t.online ? "išjunk televizorių" : "įjunk televizorių"}">${t.online ? "IŠJUNGTI" : "ĮJUNGTI"}</button></div>`;
+  html += phoneRow(p);
   if (g && !g.error && !g.loading) html += `<div class="dev"><span class="dot ${g.armed ? (g.events ? "alarm" : "busy") : ""}"></span>
       <span class="nm">Apsauga<small>${g.armed ? (g.events ? `Įjungta · kompiuteriu naudotasi ${g.events} k.` : "Įjungta, niekas nelietė") : "Išjungta"}</small></span></div>`;
   setBody("cDev", html);
@@ -841,7 +863,7 @@ function renderNotes(n) {
 
 function renderAll(data) {
   renderWeather(data.weather); renderCalendar(data.calendar); renderReminders(data.reminders);
-  renderPc(data.pc); renderDevices(data.devices, data.guard); renderNotes(data.notes);
+  renderPc(data.pc); renderDevices(data.devices, data.guard, data.phone); renderNotes(data.notes);
 }
 
 let dataTimer = null;
@@ -886,6 +908,7 @@ function demoData() {
       limits: { cpu_temp: 90, gpu_temp: 85, disk_free_gb: 10 } },
     devices: { vacuum: { name: "Siurbikas", online: true, state: "kraunasi bazėje", battery: 100 }, tv: { online: false, state: "išjungtas" } },
     guard: { armed: false, events: 0 },
+    phone: { seen: true, online: true, ago_s: 12, battery: 76, charging: false, home: true },
   };
 }
 
