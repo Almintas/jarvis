@@ -42,6 +42,11 @@ class SettingsActivity : AppCompatActivity() {
 
     private val phonePermissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         showPhoneStatus()
+        showWakeLog()
+    }
+
+    private fun showWakeLog() {
+        findViewById<TextView>(R.id.wakeLog).text = WakeLog.read(this).ifBlank { "Dar nė vieno." }
     }
 
     @SuppressLint("UseSwitchCompatOrMaterialCode")
@@ -99,6 +104,10 @@ class SettingsActivity : AppCompatActivity() {
             override fun onStopTrackingTouch(s: SeekBar?) {}
         })
 
+        findViewById<Button>(R.id.clearWakeLog).setOnClickListener {
+            WakeLog.clear(this)
+            showWakeLog()
+        }
         findViewById<Button>(R.id.back).setOnClickListener { finish() }
         findViewById<Button>(R.id.save).setOnClickListener { saveAndTest() }
         findViewById<Button>(R.id.testClaude).setOnClickListener { saveAndTestClaude() }
