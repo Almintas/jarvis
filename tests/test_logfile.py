@@ -1,0 +1,36 @@
+import logging
+import logging.config
+import sys
+import threading
+
+from jarvis import logfile
+
+
+def test_setup_writes_messages_and_crashes_to_file(tmp_path, monkeypatch):
+    monkeypatch.setenv("JARVIS_LOG_DIR", str(tmp_path))
+    root = logging.getLogger()
+    before = list(root.handlers)
+    monkeypatch.setattr(sys, "excepthook", lambda *a: None)
+    monkeypatch.setattr(threading, "excepthook", lambda a: None)
+    try:
+        logfile.setup("jarvis-test")
+        logging.getLogger("jarvis.test").warning("Siurbikas neatsako")
+        try:
+            raise RuntimeError("bum")
+        except RuntimeError:
+            sys.excepthook(*sys.exc_info())
+    finally:
+        for h in root.handlers[len(before):]:
+            h.close()
+            root.removeHandler(h)
+    text = (tmp_path / "jarvis-test.log").read_text(encoding="utf-8")
+    assert "Siurbikas neatsako" in text
+    assert "RuntimeError: bum" in text
+
+
+def test_uvicorn_config_adds_file_handler(tmp_path, monkeypatch):
+    monkeypatch.setenv("JARVIS_LOG_DIR", str(tmp_path))
+    config = logfile.uvicorn_config("jarvis-server")
+    assert "file" in config["loggers"]["uvicorn"]["handlers"]
+    assert config["handlers"]["file"]["filename"].endswith("jarvis-server.log")
+    assert config["root"]["handlers"] == ["default", "file"]

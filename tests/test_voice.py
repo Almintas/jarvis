@@ -358,6 +358,17 @@ def test_duplicate_guard_forgets_after_window():
     assert g.claim("paleisk raid", "phone") is None
 
 
+def test_duplicate_guard_catches_misheard_copy():
+    """Telefonas užrašė „Pagliauas ka Raid“, kompiuteris – „Paleisk Raid“: tas pats sakinys, vykdoma kartą."""
+    from jarvis.server import DuplicateGuard
+
+    g = DuplicateGuard(window_s=8, clock=lambda: 0.0)
+    assert g.claim("Pagliauas ka Raid.", "phone") is None
+    assert g.claim("Paleisk Raid.", "pc") is not None
+    assert g.claim("garsiau", "phone") is None
+    assert g.claim("tyliau", "pc") is None  # skirtingos komandos nesujungiamos
+
+
 def test_speak_returns_mp3(vclient):
     r = vclient.post("/speak", json={"text": "Laba diena."}, headers=AUTH)
     assert r.status_code == 200 and r.headers["content-type"] == "audio/mpeg"
@@ -618,3 +629,11 @@ def test_api_reads_announcements_and_survives_errors():
         raise httpx.ConnectError("nėra")
 
     assert JarvisAPI(settings(), transport=httpx.MockTransport(boom)).announcements(3) == (3, [])
+
+
+def test_hotwords_include_extra_words_from_env(monkeypatch):
+    from jarvis.voice.stt import hotwords
+
+    monkeypatch.setenv("JARVIS_STT_HOTWORDS", "Plarium Samoška")
+    assert "Siurbikas" in hotwords() and hotwords().endswith("Plarium Samoška")
+    assert "Jarvis" not in hotwords()  # kitaip triukšme kiltų netikri pažadinimai

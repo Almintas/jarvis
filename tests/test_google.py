@@ -242,6 +242,9 @@ def test_new_mail_announced_after_first_check(calendar):
     ("patikrink paštą", ("gmail_unread", {})),
     ("perskaityk paskutinį laišką", ("read_email", {"which": 1})),
     ("parašyk laišką Jonui", None),
+    ("Sustabdyk jį ir gražiangi pastą.", None),  # „grąžink į bazę“ – ne paštas
+    ("paštas", ("gmail_unread", {})),
+    ("kiek neperskaitytų laiškų", ("gmail_unread", {})),
     ("pridėk į kalendorių susitikimą", None),
 ])
 def test_quick_commands(text, expected):

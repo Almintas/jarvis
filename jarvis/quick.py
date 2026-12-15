@@ -246,6 +246,8 @@ class QuickCommands:
                 return "open_website", {"target": "youtube"}
             if _generic(query_words) and not searching:
                 return PAUSE if _is(verb, PAUSE_VERBS) else PLAY  # „paleisk jo YouTube vaizdo įrašą“ – tęsti, ne ieškoti naujo
+            if len(query.replace(" ", "")) < 3:
+                return None  # „atidaryk jūtų ba“ – per mažai, kad ieškotume; tegul sprendžia Claude
             if searching:
                 return "web_search", {"engine": "youtube", "query": query}
             return "youtube_play", {"query": query}

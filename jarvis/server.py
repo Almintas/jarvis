@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import difflib
 import re
 import secrets
 import threading
@@ -27,6 +28,7 @@ from .google import Calendar, Gmail, Google
 from .guard import Guard, _camera_photos
 from .hud import HUD_FILE, STATES, StateHub, show_text_tool
 from .jobs import JobWatcher
+from .learned import LearnedCommands
 from .notes import Notes
 from .push import Ntfy, parse_kinds
 from .pc_health import PcHealth, SystemProbe
@@ -136,6 +138,8 @@ class StateIn(BaseModel):
 
 # Per tiek sekundžių ta pati komanda iš kito įrenginio laikoma tuo pačiu pasakymu
 DUPLICATE_WINDOW_S = 8.0
+# Kiek panašūs turi būti du skirtingų įrenginių tekstai, kad laikytume juos tuo pačiu sakiniu
+SIMILAR_RATIO = 0.7
 
 
 def _norm(text: str) -> str:
@@ -161,6 +165,10 @@ class DuplicateGuard:
             entry = self._recent.get(key)
             if entry and entry["source"] != source:
                 return entry
+            # Tas pats sakinys, kurį vienas įrenginys užrašė kreivai („Pagliauas ka Raid“ ir „Paleisk Raid“)
+            for k, e in self._recent.items():
+                if e["source"] != source and difflib.SequenceMatcher(None, k, key).ratio() >= SIMILAR_RATIO:
+                    return e
             self._recent[key] = {"at": now, "source": source, "done": threading.Event(), "out": None}
             return None
 
@@ -174,7 +182,10 @@ class DuplicateGuard:
 
 # Puslapis be slaptažodžio: jame nėra jokių duomenų, o slaptažodį jis klausia pats
 # ir siunčia jį su kiekviena /events ir /command užklausa.
-PUBLIC_PATHS = {"/hud"}
+PUBLIC_PATHS = {"/hud", "/favicon.ico"}
+# HUD kortelės ikonėlė: be jos naršyklė vis klausdavo /favicon.ico ir žurnale kaupėsi „auth_failed“
+FAVICON_SVG = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><circle cx="16" cy="16" r="14" '
+               'fill="#04121c" stroke="#38d6ff" stroke-width="3"/><circle cx="16" cy="16" r="5" fill="#9ff0ff"/></svg>')
 # POST užklausos, kurios nėra žmogaus veikla (telefonas kas minutę praneša buvimą namie, skriptų pranešimai)
 PASSIVE_POSTS = {"/presence", "/notify"}
 
@@ -259,6 +270,10 @@ def create_app(
     faces = faces or FaceId(data_dir, log=log, camera_index=settings.camera_index)
     toolbox.extra.setdefault("face_id", faces.tool())
     router.early.append(faces)
+    # Mokymasis: kreivai išgirstos komandos, kurias Claude du kartus vienodai suprato, vykdomos iškart
+    learned = LearnedCommands(data_dir / "learned_commands.json", log)
+    toolbox.extra.setdefault("learned_commands", learned.tool())
+    router.early.append(learned)
     greeter = greeter or Greeter(faces, personality, daily.announcer, guard, log,
                                  away_s=settings.greet_away_min * 60, enabled=settings.face_greet)
     if settings.ntfy_topic:
@@ -359,11 +374,12 @@ def create_app(
 
     def run_command(text: str, b) -> CommandOut:
         log.write("command", text=text)
+        started = time.monotonic()  # kiek užtrunka atsakymas – žurnale matosi lėtos komandos
         personality.observe(text)
         dashboard.expire("devices", "calendar")
         reply = router.handle(text)
         if reply is not None:
-            log.write("reply", text=text, reply=reply.text, via="router")
+            log.write("reply", text=text, reply=reply.text, via="router", ms=round((time.monotonic() - started) * 1000))
             hub.publish("speaking", reply.text)
             remember_turn(text, reply.text)
             return CommandOut(reply=reply.text, actions=reply.actions, lang=reply.lang, interpret=reply.interpret)
@@ -379,7 +395,8 @@ def create_app(
             log.write("claude_error", text=text, error=type(exc).__name__, message=message)
             hub.publish("error", _explain(exc, message))
             raise HTTPException(status.HTTP_502_BAD_GATEWAY, _explain(exc, message)) from exc
-        log.write("reply", text=text, reply=reply.text, via=settings.brain)
+        log.write("reply", text=text, reply=reply.text, via=settings.brain, ms=round((time.monotonic() - started) * 1000))
+        learned.observe(text, reply.actions)
         hub.publish("speaking", reply.text)
         remember_turn(text, reply.text)
         return CommandOut(reply=reply.text, actions=reply.actions)
@@ -519,6 +536,10 @@ def create_app(
         log.write("interpret", heard=heard, source=source, text=out, lang=target)
         hub.publish("speaking", out)
         return InterpretOut(heard=heard, source=source, text=out, lang=target)
+
+    @app.get("/favicon.ico", include_in_schema=False)
+    def favicon() -> Response:
+        return Response(FAVICON_SVG, media_type="image/svg+xml", headers={"Cache-Control": "max-age=86400"})
 
     @app.get("/hud")
     def hud_page() -> FileResponse:
@@ -729,8 +750,15 @@ def _explain(exc: anthropic.APIError, message: str) -> str:
 def main() -> None:
     import uvicorn
 
+    import logging.config
+
+    from . import logfile
+
+    log_config = logfile.uvicorn_config("jarvis-server")  # klaidos ir į logs/jarvis-server.log, ne tik į konsolę
+    logging.config.dictConfig(log_config)
+    logfile.catch_crashes()
     settings = load_settings()
-    uvicorn.run(create_app(settings), host=settings.host, port=settings.port)
+    uvicorn.run(create_app(settings), host=settings.host, port=settings.port, log_config=log_config)
 
 
 if __name__ == "__main__":

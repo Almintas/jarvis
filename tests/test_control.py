@@ -310,6 +310,7 @@ def test_close_and_focus_window_by_name():
         ("paleisk dainą Believer", ("youtube_play", {"query": "believer"})),
         ("Ieškok YouTube kačių", ("web_search", {"engine": "youtube", "query": "kaciu"})),
         ("Atidaryk YouTube", ("open_website", {"target": "youtube"})),
+        ("YouTube ab", None),  # per trumpa paieška (Whisper nukirpo žodį) – sprendžia Claude
         ("Atidaryk Delfi", ("open_website", {"target": "delfi"})),
         ("Eik į 15min", ("open_website", {"target": "15min"})),
         ("Google orai Vilniuje", ("web_search", {"engine": "google", "query": "orai vilniuje"})),

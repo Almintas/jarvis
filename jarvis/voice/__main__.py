@@ -35,6 +35,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s  %(message)s", datefmt="%H:%M:%S")
+    from ..logfile import setup as setup_file_log
+
+    setup_file_log("jarvis-voice")  # logs/jarvis-voice.log: lieka pėdsakas, net jei konsolė uždaryta
     log = logging.getLogger("jarvis.voice")
 
     if args.devices:

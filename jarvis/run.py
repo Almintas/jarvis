@@ -333,6 +333,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--no-hud", action="store_true", help="neatidaryti HUD ekrano")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s  %(message)s", datefmt="%H:%M:%S")
+    from .logfile import setup as setup_file_log
+
+    setup_file_log("jarvis-run")  # logs/jarvis-run.log: lieka pėdsakas, net jei konsolė uždaryta
 
     try:
         settings = load_settings()
