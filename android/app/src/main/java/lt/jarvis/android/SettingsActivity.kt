@@ -148,7 +148,7 @@ class SettingsActivity : AppCompatActivity() {
         val messages = MessageNotifications.isEnabled(this)
         val overlay = Settings.canDrawOverlays(this)
         phoneStatus.text = buildString {
-            append("${mark(calls)} skambučiai, SMS, kontaktai\n")
+            append("${mark(calls)} skambučiai, kontaktai, SMS (per Žinutes)\n")
             append("${mark(messages)} žinučių skaitymas\n")
             append("${mark(overlay)} programų ir žadintuvo atidarymas")
             if (!messages || !overlay) {

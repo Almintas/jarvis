@@ -17,7 +17,6 @@ import android.provider.AlarmClock
 import android.provider.ContactsContract
 import android.provider.Settings
 import android.telecom.TelecomManager
-import android.telephony.SmsManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -138,22 +137,19 @@ class PhoneControl(private val context: Context) {
         val name = match.contact.name
         val message = PhoneCommands.messageAfter(cmd.words, match.wordsUsed)
         if (message.isBlank()) return Result("Ką parašyti $name? Pasakykite viską iš karto, pavyzdžiui: parašyk mamai, kad vėluosiu.")
-        if (!granted(Manifest.permission.SEND_SMS)) return needPermission("siųsti SMS")
-        return ask("Siųsti $name SMS: $message?") {
-            sendSms(number, message)
-            Result("Išsiunčiau.")
+        return ask("Rašyti $name SMS: $message?") {
+            Result("Žinutė paruošta, liko paspausti „Siųsti“.") { composeSms(number, message, name) }
         }
     }
 
-    @Suppress("DEPRECATION")
-    private fun sendSms(number: String, message: String) {
-        val sms = if (Build.VERSION.SDK_INT >= 31) {
-            context.getSystemService(SmsManager::class.java)
-        } else {
-            SmsManager.getDefault()
-        }
-        val parts = sms.divideMessage(message)
-        sms.sendMultipartTextMessage(number, null, parts, null, null)
+    /**
+     * Atidaro Žinučių programą su gavėju ir tekstu – lieka paspausti „Siųsti“. Tiesioginis siuntimas
+     * (SEND_SMS leidimas) sąmoningai nenaudojamas: dėl jo Play Protect laiko programėlę kenkėjiška.
+     */
+    private fun composeSms(number: String, message: String, name: String) {
+        val intent = Intent(Intent.ACTION_SENDTO, Uri.fromParts("smsto", number, null))
+            .putExtra("sms_body", message)
+        launch(intent, "SMS $name")
     }
 
     // ---------- Kontaktai ----------
@@ -367,7 +363,6 @@ class PhoneControl(private val context: Context) {
         val PERMISSIONS = arrayOf(
             Manifest.permission.READ_CONTACTS,
             Manifest.permission.CALL_PHONE,
-            Manifest.permission.SEND_SMS,
         )
     }
 }
