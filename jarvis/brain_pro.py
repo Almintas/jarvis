@@ -39,6 +39,8 @@ class ProBrain:
         self._cwd = tempfile.mkdtemp(prefix="jarvis-")
         # Papildomas kontekstas sistemos nurodymams (atmintis, paskutinis pokalbis); nustato serveris
         self.context: Callable[[], str] | None = None
+        # Ką Jarvis daro dabar („Ieškau internete…“) – serveris rodo HUD ekrane
+        self.status: Callable[[str], None] | None = None
 
     def handle(self, text: str) -> Reply:
         return asyncio.run(self._handle(text))
@@ -52,6 +54,7 @@ class ProBrain:
             PermissionResultDeny,
             ResultMessage,
             TextBlock,
+            ToolUseBlock,
             create_sdk_mcp_server,
             query,
             tool,
@@ -114,6 +117,9 @@ class ProBrain:
             async for message in query(prompt=prompt(), options=options):
                 if isinstance(message, AssistantMessage):
                     texts.extend(b.text for b in message.content if isinstance(b, TextBlock))
+                    if self.status and any(isinstance(b, ToolUseBlock) and b.name == "WebSearch"
+                                           for b in message.content):
+                        self.status("Ieškau internete…")
                 elif isinstance(message, ResultMessage):
                     if message.is_error:
                         raise ProBrainError(message.result or message.subtype)

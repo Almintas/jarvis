@@ -223,9 +223,9 @@ def _warm_tts(tts, settings, log) -> None:
     import threading
 
     from ..tools.launch_app import load_allowlist
-    from .assistant import NOT_HEARD, STT_FAILED
+    from .assistant import NOT_HEARD, STILL_THINKING, STT_FAILED, THINKING_PHRASES
 
-    phrases = [NOT_HEARD, STT_FAILED]
+    phrases = [*THINKING_PHRASES, STILL_THINKING, NOT_HEARD, STT_FAILED]
     try:
         for app in load_allowlist(settings.apps_file).values():
             phrases.append(f"Paleidžiu {app.name}.")

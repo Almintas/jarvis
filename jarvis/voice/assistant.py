@@ -17,7 +17,9 @@ from __future__ import annotations
 
 import logging
 import queue
+import random
 import re
+import threading
 import time
 import unicodedata
 
@@ -44,6 +46,13 @@ GOODBYES = {
     "ne", "ne aciu", "ne nereikia", "gali eiti", "laisvas", "atsisaukiu", "nesvarbu",
 }
 INTERPRET_IDLE_S = 300  # gyvas vertimas baigiasi, jei 5 min. niekas nekalba
+# Kol Claude galvoja ar ieško internete, Jarvis trumpai praneša, kad girdėjo (įgarsinta iš anksto – skamba iškart)
+THINKING_AFTER_S = 1.5
+THINKING_PHRASES = ("Minutėlę.", "Žiūriu.", "Tuoj pažiūrėsiu.", "Sekundėlę.")
+STILL_THINKING_AFTER_S = 9.0
+STILL_THINKING = "Dar ieškau, minutėlę."
+# Ilgas atsakymas įgarsinamas dalimis: pirmas sakinys skamba, kol ruošiamas likusis tekstas
+SPLIT_MIN_CHARS = 90
 
 
 def _plain(word: str) -> str:
@@ -76,7 +85,8 @@ def is_goodbye(text: str) -> bool:
 
 class VoiceAssistant:
     def __init__(self, api, mic, wake, stt, tts, speaker, endpointer: Endpointer | None = None,
-                 decode=None, segmenter: Segmenter | None = None, verifier=None, followup_s: float = 0.0):
+                 decode=None, segmenter: Segmenter | None = None, verifier=None, followup_s: float = 0.0,
+                 thinking_after_s: float = THINKING_AFTER_S):
         self.api = api
         self.mic = mic
         self.wake = wake
@@ -94,6 +104,8 @@ class VoiceAssistant:
         self.verifier = verifier
         # Kiek sekundžių po atsakymo klausytis tęsinio be „Jarvis“ (0 – nesiklausyti)
         self.followup_s = followup_s
+        # Po kiek sekundžių be atsakymo pasakyti „Minutėlę.“ (0 – niekada)
+        self.thinking_after_s = thinking_after_s
 
     def _owner(self, audio: np.ndarray) -> bool:
         return self.verifier is None or self.verifier.is_owner(audio)
@@ -178,8 +190,9 @@ class VoiceAssistant:
 
     def ask(self, text: str) -> bool:
         """Nusiunčia komandą ir pasako atsakymą. True – galima tęsti pokalbį be „Jarvis“."""
+        started = time.monotonic()
         try:
-            answer = self.api.command(text)
+            answer = self._command_with_filler(text)
         except ServerError as exc:
             log.warning("Serverio klaida: %s", exc)
             self.say(f"Atsiprašau, nepavyko. {exc}", state="error")
@@ -189,11 +202,38 @@ class VoiceAssistant:
             return False
         if isinstance(answer, str):
             answer = Answer(answer)
+        log.info("Atsakymas per %.1f s", time.monotonic() - started)
         self.say(answer.text, lang=answer.lang)
         if answer.interpret and answer.interpret != "off":
             self.interpret(answer.interpret)
             return False
         return answer.interpret is None
+
+    def _command_with_filler(self, text: str):
+        """Siunčia komandą; jei atsakymo nėra per kelias sekundes, pasako „Minutėlę.“ (o po ilgesnio laiko –
+        „Dar ieškau“), kad žmogus žinotų, jog Jarvis girdėjo ir dirba."""
+        if self.thinking_after_s <= 0:
+            return self.api.command(text)
+        result: dict = {}
+
+        def call() -> None:
+            try:
+                result["answer"] = self.api.command(text)
+            except BaseException as exc:  # perduodame į pagrindinę giją
+                result["error"] = exc
+
+        worker = threading.Thread(target=call, daemon=True)
+        worker.start()
+        worker.join(self.thinking_after_s)
+        if worker.is_alive():
+            self.say(random.choice(THINKING_PHRASES), state="thinking")
+            worker.join(max(0.0, STILL_THINKING_AFTER_S - self.thinking_after_s))
+            if worker.is_alive():
+                self.say(STILL_THINKING, state="thinking")
+            worker.join()
+        if "error" in result:
+            raise result["error"]
+        return result.get("answer")
 
     def converse(self, text: str) -> None:
         """Atsako ir, kol žmogus tęsia, klausosi toliau be pažadinimo žodžio."""
@@ -335,17 +375,54 @@ class VoiceAssistant:
             return None
         return ep.audio()
 
+    def _voice(self, text: str, lang: str | None):
+        mp3 = self.tts.synthesize(text, lang) if lang and lang != "lt" else self.tts.synthesize(text)
+        return self.decode(mp3)
+
     def say(self, text: str, state: str = "speaking", lang: str | None = None) -> None:
+        """Įgarsina ir pasako. „Kalbu“ HUD'e rodoma tik tada, kai garsas tikrai prasideda.
+        Ilgas tekstas dalijamas: pirmas sakinys groja, kol fone įgarsinamas likęs tekstas."""
+        started = time.monotonic()
+        first, rest = split_first_sentence(text)
+        later: dict = {}
+        worker = None
         try:
-            mp3 = self.tts.synthesize(text, lang) if lang and lang != "lt" else self.tts.synthesize(text)
-            samples, rate = self.decode(mp3)
+            samples, rate = self._voice(first, lang)
         except Exception as exc:  # be interneto Edge balsas neveikia – tekstas lieka ekrane
             log.warning("Nepavyko įgarsinti: %s", exc)
             self.api.state(state, text)
             return
+        if rest:
+            def prepare() -> None:
+                try:
+                    later["audio"] = self._voice(rest, lang)
+                except Exception as exc:
+                    later["error"] = exc
+
+            worker = threading.Thread(target=prepare, daemon=True)
+            worker.start()
+        log.info("Įgarsinta per %.1f s (%d simb.)", time.monotonic() - started, len(first))
         duration_ms = int(len(samples) * 1000 / rate) if rate else None
         self.api.state(state, text, duration_ms)
         self.speaker.play_pcm(samples, rate)
+        if worker is not None:
+            worker.join()
+            if "audio" in later:
+                more, more_rate = later["audio"]
+                self.api.state(state, text, int(len(more) * 1000 / more_rate) if more_rate else None)
+                self.speaker.play_pcm(more, more_rate)
+            else:
+                log.warning("Nepavyko įgarsinti antros dalies: %s", later.get("error"))
+
+
+def split_first_sentence(text: str) -> tuple[str, str]:
+    """(pirmas sakinys, likusi dalis) – tik ilgiems tekstams; trumpi lieka vientisi (ir talpykloje)."""
+    if len(text) < SPLIT_MIN_CHARS:
+        return text, ""
+    m = re.search(r"[.!?…](?=\s+\S)", text)
+    if not m or m.end() < 15 or len(text) - m.end() < 15:
+        return text, ""
+    return text[:m.end()].strip(), text[m.end():].strip()
 
 
 def _decode_mp3(data: bytes) -> tuple[np.ndarray, int]:

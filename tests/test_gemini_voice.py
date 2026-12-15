@@ -66,12 +66,29 @@ def test_gemini_failure_falls_back_to_edge_and_is_not_cached(tmp_path):
 
     def handler(request):
         calls.append(1)
-        return httpx.Response(429, json={"error": {"message": "quota"}})
+        return httpx.Response(500, json={"error": {"message": "internal"}})
 
     edge = EdgeTTS(cache_dir=None, fetch=lambda t, v=None: b"edge")
     tts = GeminiTTS("k", cache_dir=tmp_path, fallback=edge, http=client(handler), apply_fx=lambda d: d)
     assert tts.synthesize("Labas") == b"edge"
     assert tts.synthesize("Labas") == b"edge" and len(calls) == 2  # klaidingas atsakymas neįsimintas
+
+
+def test_daily_limit_pauses_gemini_instead_of_asking_every_time(tmp_path):
+    calls, now = [], [0.0]
+
+    def handler(request):
+        calls.append(1)
+        return httpx.Response(429, json={"error": {"message": "Resource has been exhausted (e.g. check quota)."}})
+
+    edge = EdgeTTS(cache_dir=None, fetch=lambda t, v=None: b"edge")
+    tts = GeminiTTS("k", cache_dir=tmp_path, fallback=edge, http=client(handler), apply_fx=lambda d: d)
+    tts.clock = lambda: now[0]
+    assert tts.synthesize("Labas") == b"edge"
+    assert tts.synthesize("Kitas sakinys") == b"edge" and len(calls) == 1  # Gemini nebeklausiamas
+    now[0] = 4 * 3600.0
+    tts.synthesize("Labas")
+    assert len(calls) == 2  # po kelių valandų bandoma vėl
 
 
 def test_translation_uses_edge_voice_of_that_language():

@@ -30,7 +30,8 @@ class JarvisAPI:
         host = "127.0.0.1" if settings.host in ("0.0.0.0", "::") else settings.host
         self._http = httpx.Client(
             base_url=f"http://{host}:{settings.port}",
-            headers={"Authorization": f"Bearer {settings.token}"},
+            # „voice“: serveris nerodo „kalbu“, kol šis klientas tikrai nepradeda kalbėti
+            headers={"Authorization": f"Bearer {settings.token}", "X-Jarvis-Source": "voice"},
             timeout=httpx.Timeout(10, read=180),
             transport=transport,
         )

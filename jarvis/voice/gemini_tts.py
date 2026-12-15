@@ -11,13 +11,14 @@ from __future__ import annotations
 import base64
 import io
 import logging
+import time
 import wave
 from pathlib import Path
 
 import httpx
 import numpy as np
 
-from .tts import CACHE_DIR, EdgeTTS
+from .tts import CACHE_DIR, EdgeTTS, speakable
 
 log = logging.getLogger("jarvis.voice")
 
@@ -122,6 +123,14 @@ def _wav_to_mp3(data: bytes) -> bytes:
         return data
 
 
+QUOTA_PAUSE_S = 3 * 3600  # limitas atsinaujina kartą per parą; tikriname retai
+
+
+def _quota_exhausted(exc: Exception) -> bool:
+    text = str(exc)
+    return "429" in text or "RESOURCE_EXHAUSTED" in text or "quota" in text.lower()
+
+
 def _post(http: httpx.Client, key: str, path: str, body: dict) -> dict:
     resp = http.post(f"{API}/{path}", json=body, headers={"x-goog-api-key": key})
     if resp.status_code >= 400:
@@ -148,7 +157,10 @@ class GeminiTTS(EdgeTTS):
         self.lang = lang
         self.style = style
         self.fallback = fallback
-        self._http = http or httpx.Client(timeout=30.0)
+        # Gemini įgarsina kelias sekundes; ilgiau laukti neverta – tada kalbame atsarginiu balsu
+        self._http = http or httpx.Client(timeout=12.0)
+        self.clock = time.monotonic
+        self._paused_until = 0.0  # išnaudojus nemokamą limitą (10 užklausų per dieną) Gemini nebeklausiame
 
     def _gemini(self, text: str) -> bytes:
         body = {
@@ -169,12 +181,23 @@ class GeminiTTS(EdgeTTS):
     def synthesize(self, text: str, lang: str | None = None) -> bytes:
         if lang and lang not in ("lt", self.lang) and self.fallback is not None:
             return self.fallback.synthesize(text, lang)  # vertimas – tos kalbos Edge balsu
+        if self.fallback is not None and self.clock() < self._paused_until:
+            cached = self._cache_path(speakable(text))
+            if cached is not None and cached.is_file():
+                return cached.read_bytes()  # anksčiau įgarsinta Gemini – groja iš talpyklos
+            return self.fallback.synthesize(text)
         try:
             return super().synthesize(text)
         except Exception as exc:
             if self.fallback is None:
                 raise
-            log.warning("Gemini balsas neatsakė (%s) – kalbu atsarginiu balsu", exc)
+            if _quota_exhausted(exc):
+                # Kitaip kiekvienas atsakymas pirma laukdavo Gemini atsisakymo ir tik tada kalbėdavo Edge balsu
+                self._paused_until = self.clock() + QUOTA_PAUSE_S
+                log.warning("Gemini balso dienos limitas išnaudotas – %d val. kalbu atsarginiu balsu",
+                            QUOTA_PAUSE_S // 3600)
+            else:
+                log.warning("Gemini balsas neatsakė (%s) – kalbu atsarginiu balsu", exc)
             return self.fallback.synthesize(text)
 
 
