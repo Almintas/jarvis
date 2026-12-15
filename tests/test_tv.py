@@ -35,6 +35,8 @@ class FakeLink:
                 payload = {"volume": 12, "muted": False}
             if msg["uri"].endswith("getPointerInputSocket"):
                 payload = {"socketPath": "wss://192.168.1.60:3001/resources/abc/netinput.pointer.sock"}
+            if msg["uri"].endswith("listApps"):
+                payload = {"apps": [{"id": "lt.go3.tv", "title": "Go3"}, {"id": "com.lrt.play", "title": "LRT"}]}
             if msg["uri"].endswith("getForegroundAppInfo"):
                 payload = {"appId": self.tv.foreground}
             self.inbox.append(json.dumps({"type": "response", "id": msg["id"], "payload": payload}))
@@ -116,6 +118,10 @@ def test_commands(tmp_path):
     assert fake.sent[-1]["payload"] == {"inputId": "HDMI_2"}
     assert tv.run("open_app", "Netflix") == "Atidarau Netflix televizoriuje."
     assert fake.sent[-1]["payload"] == {"id": "netflix"}
+    assert tv.run("open_app", "go 3") == "Atidarau Go3 televizoriuje."  # įdiegta programėlė, ne iš sąrašo
+    assert fake.sent[-1]["payload"] == {"id": "lt.go3.tv"}
+    with pytest.raises(ToolError):
+        tv.run("open_app", "Twitch")
     assert tv.run("youtube", "Believer") == "Paleidžiu YouTube televizoriuje: Believer."
     assert fake.sent[-1]["payload"]["params"] == {"contentTarget": "v=dQw4w9WgXcQ"}
     assert tv.run("off") == "Išjungiu televizorių."
@@ -172,6 +178,7 @@ def test_wake_on_lan_validates_mac():
     ("ankstesnis kanalas per televizorių", "channel_down", "", 0),
     ("paleisk YouTube televizoriuje Imagine Dragons", "youtube", "Imagine Dragons", 0),
     ("įjunk YouTube per televizorių", "youtube", "", 0),
+    ("Per televizorių įjunk Youtube ir naujausias samoškas video.", "youtube", "naujausias samoškas video", 0),
     ("atidaryk Netflix televizoriuje", "open_app", "netflix", 0),
     ("perjunk televizorių į HDMI 2", "input", "HDMI 2", 0),
     ("susiek televizorių", "pair", "", 0),

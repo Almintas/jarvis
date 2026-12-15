@@ -34,3 +34,23 @@ def test_uvicorn_config_adds_file_handler(tmp_path, monkeypatch):
     assert "file" in config["loggers"]["uvicorn"]["handlers"]
     assert config["handlers"]["file"]["filename"].endswith("jarvis-server.log")
     assert config["root"]["handlers"] == ["default", "file"]
+    assert config["loggers"]["httpx"]["level"] == "WARNING"  # be slaptų adresų ir apklausų šiukšlių
+
+
+def test_setup_hides_http_request_lines(tmp_path, monkeypatch):
+    monkeypatch.setenv("JARVIS_LOG_DIR", str(tmp_path))
+    root = logging.getLogger()
+    before = list(root.handlers)
+    monkeypatch.setattr(sys, "excepthook", sys.excepthook)
+    monkeypatch.setattr(threading, "excepthook", threading.excepthook)
+    try:
+        logfile.setup("jarvis-quiet")
+        logging.getLogger("httpx").info("HTTP Request: GET https://calendar.google.com/private-secret/basic.ics")
+        logging.getLogger("httpx").warning("ryšys nutrūko")
+    finally:
+        for h in root.handlers[len(before):]:
+            h.close()
+            root.removeHandler(h)
+        logging.getLogger("httpx").setLevel(logging.NOTSET)
+    text = (tmp_path / "jarvis-quiet.log").read_text(encoding="utf-8")
+    assert "private-secret" not in text and "ryšys nutrūko" in text

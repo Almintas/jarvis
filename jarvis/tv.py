@@ -9,6 +9,7 @@ Valdoma tiesiai namų Wi-Fi tinkle, nemokamai:
 
 from __future__ import annotations
 
+import difflib
 import json
 import logging
 import re
@@ -355,6 +356,22 @@ class LgTv:
         self.wake(mac)
         return "Įjungiu televizorių."
 
+    def _installed_app(self, name: str) -> tuple[str, str] | None:
+        """Ieško tarp televizoriuje įdiegtų programėlių (pavadinimas gali būti išgirstas kreivai)."""
+        wanted = plain(name).replace(" ", "")
+        if not wanted:
+            return None
+        found = self.webos.requests([("ssap://com.webos.applicationManager/listApps", None)])[0]
+        apps = {plain(str(a.get("title", ""))).replace(" ", ""): (str(a["id"]), str(a.get("title", "")))
+                for a in found.get("apps", []) if a.get("id")}
+        if wanted in apps:
+            return apps[wanted]
+        starts = [k for k in apps if k.startswith(wanted) or wanted.startswith(k) and len(k) >= 3]
+        if starts:
+            return apps[min(starts, key=len)]
+        close = difflib.get_close_matches(wanted, list(apps), n=1, cutoff=0.75)
+        return apps[close[0]] if close else None
+
     def _run_webos(self, action: str, value: str, amount: int) -> str:
         step = max(1, min(amount or 3, 20))
         calls: dict[str, tuple[list[tuple[str, dict | None]], str]] = {
@@ -403,8 +420,9 @@ class LgTv:
             return f"Perjungiu į {input_id.replace('_', ' ')}."
         if action == "open_app":
             app = APPS.get(plain(value)) or next((a for k, a in APPS.items() if plain(value).startswith(k[:4])), None)
+            app = app or self._installed_app(value)  # „Go3“ ir kitos televizoriuje įdiegtos programėlės
             if not app:
-                raise ToolError(f"Nežinau, kaip televizoriuje atidaryti „{value}“.")
+                raise ToolError(f"Televizoriuje neradau programėlės „{value}“.")
             self.webos.requests([("ssap://system.launcher/launch", {"id": app[0]})])
             return f"Atidarau {app[1]} televizoriuje."
         if action == "youtube":
@@ -513,7 +531,10 @@ class LgTv:
             return act("pair")
         if any(w.startswith("youtub") or w in ("jutub", "jutuba", "jutube") for w in rest):
             yt = next(i for i, w in enumerate(rest) if w.startswith("youtub") or w in ("jutub", "jutuba", "jutube"))
-            query = " ".join(o for o, p in zip(rest_orig[yt + 1:], rest[yt + 1:]) if p not in STOP)
+            pairs = [(o, p) for o, p in zip(rest_orig[yt + 1:], rest[yt + 1:]) if p not in STOP]
+            while pairs and pairs[0][1] in ("ir", "ta", "tą"):  # „įjunk YouTube ir naujausią Samoškos video“
+                pairs.pop(0)
+            query = " ".join(o for o, _ in pairs)
             return act("youtube", query.strip(" ,.?!"))
         for w in rest:
             for key in ("netflix", "spotify", "disney", "prime", "narsykl", "narsykle"):
