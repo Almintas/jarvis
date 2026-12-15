@@ -45,6 +45,57 @@ class HomeDevices(private val prefs: Prefs) {
 
     fun parse(text: String): HomeCommand? = HomeCommands.parse(text, vacuumName, youtubeAccounts)
 
+    val hasVacuum: Boolean get() = config().optJSONObject("vacuum") != null
+    val hasTv: Boolean get() = config().optJSONObject("tv") != null
+
+    private fun save(key: String, value: JSONObject) {
+        val cfg = config()
+        cfg.put(key, value)
+        prefs.homeDevices = cfg.toString()
+    }
+
+    // ---------------- Nustatymai be kompiuterio ----------------
+
+    /**
+     * Siurblys be kompiuterio: IP (rastas tinkle) ir tokenas (32 simboliai, tas pats kaip JARVIS_VACUUM_TOKEN).
+     * Patikrina, ar siurblys atsako su šiuo raktu, ir sužino jo modelį.
+     */
+    fun setupVacuum(ip: String, token: String, name: String = vacuumName): String {
+        val t = token.trim().lowercase().filter { it.isLetterOrDigit() }
+        if (!Regex("[0-9a-f]{32}").matches(t)) throw HomeException("Tokenas turi būti 32 simbolių (0-9, a-f).")
+        val info = Miio(ip.trim(), t).send("miIO.info") as? JSONObject
+        val model = info?.optString("model").orEmpty()
+        save("vacuum", JSONObject().put("ip", ip.trim()).put("token", t).put("name", name).put("model", model))
+        miio = null
+        return "Siurblys prijungtas" + if (model.isNotBlank()) " ($model)." else "."
+    }
+
+    /**
+     * Televizorius be kompiuterio: susiejama (televizoriuje paspauskite „Leisti“) ir sužinomas MAC adresas,
+     * kad vėliau jį būtų galima įjungti per Wake-on-LAN.
+     */
+    fun setupTv(ip: String): String {
+        val old = config().optJSONObject("tv")
+        val keep = if (old?.optString("ip") == ip) old else null
+        val t = JSONObject().put("ip", ip).put("kind", "webos")
+            .put("mac", keep?.optString("mac").orEmpty())
+            .put("client_key", keep?.optString("client_key").orEmpty())
+            .put("netcast_key", "")
+            .put("youtube_accounts", old?.optJSONArray("youtube_accounts") ?: JSONArray())
+        save("tv", t)
+        val mac = session(ip, t).use { s ->
+            val info = s.request("ssap://com.webos.service.connectionmanager/getinfo", null)
+            listOf("wiredInfo", "wifiInfo").firstNotNullOfOrNull { k ->
+                info.optJSONObject(k)?.optString("macAddress")?.takeIf { it.count { c -> c.isLetterOrDigit() } == 12 }
+            }.orEmpty()
+        }
+        val cfg = config()
+        cfg.optJSONObject("tv")?.let { if (mac.isNotBlank()) it.put("mac", mac) }
+        prefs.homeDevices = cfg.toString()
+        return if (mac.isNotBlank() || t.optString("mac").isNotBlank()) "Televizorius prijungtas."
+        else "Televizorius prijungtas, bet MAC adreso nesužinojau: įjungti jį balsu galės tik kompiuteris."
+    }
+
     /** Komanda -> atsakymas, arba null, jei tai ne siurblio ar televizoriaus komanda. */
     fun handle(text: String): String? {
         val cmd = parse(text) ?: return null
@@ -65,7 +116,7 @@ class HomeDevices(private val prefs: Prefs) {
 
     private fun vacuum(action: String): String {
         val v = config().optJSONObject("vacuum")
-            ?: return "Siurblio nustatymų telefone dar nėra. Kai kompiuteris bus įjungtas, telefonas juos pasiims pats."
+            ?: return "Siurblio telefone dar nėra. Valdymo skydelyje paspauskite „Ieškoti namų tinkle“ arba įjunkite kompiuterį."
         val name = v.optString("name", "Siurbikas")
         val client = client(v.getString("ip"), v.getString("token"))
         val model = v.optString("model")
@@ -137,7 +188,7 @@ class HomeDevices(private val prefs: Prefs) {
 
     private fun tv(cmd: HomeCommand.Tv): String {
         val t = config().optJSONObject("tv")
-            ?: return "Televizoriaus nustatymų telefone dar nėra. Kai kompiuteris bus įjungtas, telefonas juos pasiims pats."
+            ?: return "Televizoriaus telefone dar nėra. Valdymo skydelyje paspauskite „Ieškoti namų tinkle“ arba įjunkite kompiuterį."
         val ip = t.getString("ip")
         if (cmd.action == "on") {
             val mac = t.optString("mac")
@@ -274,6 +325,33 @@ class HomeDevices(private val prefs: Prefs) {
         const val TV_OFF = "Televizorius išjungtas arba nepasiekiamas. Ar telefonas namų Wi-Fi tinkle?"
         // Kiek laukti, kol atsidarys YouTube „Kas žiūri?“ langas
         private const val PICKER_WAIT_MS = 7_000L
+
+        /**
+         * Kompiuterio nustatymai (GET /home/devices) sujungiami su telefone esamais: ko kompiuteris neturi
+         * (pvz. telefone rastas televizorius ar įvestas siurblio tokenas), tas lieka; televizoriaus raktas
+         * ir MAC iš telefono lieka, jei kompiuteris savų dar neturi.
+         */
+        /** Pasiima nustatymus iš kompiuterio ir sujungia su telefone esamais. */
+        fun syncFrom(prefs: Prefs, api: JarvisApi) {
+            val laptop = JSONObject(api.homeDevices())
+            val phone = runCatching { JSONObject(prefs.homeDevices) }.getOrDefault(JSONObject())
+            prefs.homeDevices = merge(phone, laptop).toString()
+        }
+
+        fun merge(phone: JSONObject, laptop: JSONObject): JSONObject {
+            val out = JSONObject(phone.toString())
+            for (key in listOf("vacuum", "tv")) {
+                val fresh = laptop.optJSONObject(key) ?: continue
+                val old = phone.optJSONObject(key)
+                if (key == "tv" && old != null && old.optString("ip") == fresh.optString("ip")) {
+                    for (k in listOf("client_key", "mac")) {
+                        if (fresh.optString(k).isBlank() && old.optString(k).isNotBlank()) fresh.put(k, old.optString(k))
+                    }
+                }
+                out.put(key, fresh)
+            }
+            return out
+        }
         private val APPS = mapOf(
             "youtube" to ("youtube.leanback.v4" to "YouTube"), "netflix" to ("netflix" to "Netflix"),
             "spotify" to ("spotify-beehive" to "Spotify"), "prime" to ("amazon" to "Prime Video"),
