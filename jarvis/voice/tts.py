@@ -37,6 +37,8 @@ class EdgeTTS:
         self._apply_fx = apply_fx
         self.cache_dir = cache_dir
         self._fetch = fetch or self._edge
+        # tarimo žodynas (pronunciation.py) – tik lietuviškam balsui
+        self.respell = voice.startswith("lt-")
 
     @property
     def voice_id(self) -> str:
@@ -63,8 +65,8 @@ class EdgeTTS:
         """Grąžina MP3 baitus. `lang` – kitos kalbos tekstas (vertimas) ištariamas tos kalbos balsu."""
         from ..translate import voice_for
 
-        text = speakable(text)
         voice = voice_for(lang) if lang and lang != "lt" else None
+        text = self.prepare(text, translated=bool(voice))
         path = self._cache_path(text, voice)
         if path is not None and path.is_file():
             return path.read_bytes()
@@ -81,6 +83,15 @@ class EdgeTTS:
             except OSError as exc:
                 log.warning("Nepavyko išsaugoti balso talpykloje: %s", exc)
         return data
+
+    def prepare(self, text: str, translated: bool = False) -> str:
+        """Tekstas, kurį balsas iš tikrųjų ištars (ir pagal kurį įsimenamas įrašas)."""
+        text = speakable(text)
+        if self.respell and not translated:
+            from .pronunciation import respell
+
+            text = respell(text)
+        return text
 
     def warm(self, phrases) -> None:
         """Iš anksto įgarsina dažnas frazes (klaidos nutylimos – pvz. nėra interneto)."""

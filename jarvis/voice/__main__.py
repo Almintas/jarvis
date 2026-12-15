@@ -4,6 +4,7 @@ python -m jarvis.voice --say "…"  – tik ištaria tekstą (išbandyti balsą)
 python -m jarvis.voice --devices  – parodo mikrofonus ir garsiakalbius
 python -m jarvis.voice --enroll   – įrašo jūsų balsą, kad Jarvis reaguotų tik į jus
 python -m jarvis.voice --samples  – ištaria tą pačią frazę visais balsais (išsirinkti balsą)
+python -m jarvis.voice --compare-tts  – ta pati frazė Gemini Flash, Lite ir Pro modeliais (ausies testas)
 python -m jarvis.voice --design-voice – sukuria savo originalų britų liokajaus balsą (Gemini)
 """
 
@@ -30,6 +31,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--devices", action="store_true", help="parodyti garso įrenginius")
     parser.add_argument("--enroll", action="store_true", help="įrašyti savo balsą (Jarvis reaguos tik į jus)")
     parser.add_argument("--samples", action="store_true", help="paklausyti visų balsų ir išsirinkti")
+    parser.add_argument("--compare-tts", action="store_true",
+                        help="ta pati frazė Gemini Flash, Lite ir Pro modeliais (išsirinkti ausimi)")
     parser.add_argument("--design-voice", action="store_true",
                         help="sukurti savo originalų Jarvio balsą (Gemini, reikia GEMINI_API_KEY)")
     args = parser.parse_args(argv)
@@ -54,10 +57,12 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Nustatymų klaida: {exc}", file=sys.stderr)
             return 2
 
-    if args.samples or args.design_voice:
-        from .samples import design, samples
+    if args.samples or args.design_voice or args.compare_tts:
+        from .samples import compare, design, samples
 
         try:
+            if args.compare_tts:
+                return compare()
             return design() if args.design_voice else samples()
         except ConfigError as exc:
             print(f"Nustatymų klaida: {exc}", file=sys.stderr)

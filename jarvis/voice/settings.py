@@ -88,9 +88,9 @@ def load_voice_settings(env_file=None) -> VoiceSettings:
     engine = preset.engine if preset else "edge"
     gemini_key = (os.environ.get("GEMINI_API_KEY", "") or os.environ.get("JARVIS_GEMINI_KEY", "")).strip()
     if engine == "gemini" and not gemini_key:
-        raise ConfigError(f"JARVIS_VOICE={preset.key} reikia nemokamo Gemini rakto: aistudio.google.com/apikey → "
+        raise ConfigError(f"JARVIS_VOICE={preset.key} reikia Gemini rakto: aistudio.google.com/apikey → "
                           ".env GEMINI_API_KEY=...")
-    from .gemini_tts import saved_voice
+    from .gemini_tts import resolve_model, saved_voice
 
     return VoiceSettings(
         whisper_model=os.environ.get("JARVIS_WHISPER_MODEL", "large-v3-turbo").strip(),
@@ -117,5 +117,6 @@ def load_voice_settings(env_file=None) -> VoiceSettings:
         gemini_key=gemini_key,
         # savas (--design-voice) balsas, arba vienas iš paruoštų Gemini balsų (pvz. Charon, Algieba)
         gemini_voice=os.environ.get("JARVIS_GEMINI_VOICE", "").strip() or saved_voice(data_dir) or "Charon",
-        gemini_model=os.environ.get("JARVIS_GEMINI_TTS_MODEL", "gemini-3.8-flash-tts").strip(),
+        # flash (numatytas) | lite | pro | pilnas modelio vardas
+        gemini_model=resolve_model(os.environ.get("JARVIS_GEMINI_TTS_MODEL", "")),
     )

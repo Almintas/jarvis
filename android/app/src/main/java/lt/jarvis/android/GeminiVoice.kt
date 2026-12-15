@@ -15,8 +15,13 @@ import java.net.URL
 object GeminiVoice {
     const val MODEL = "gemini-3.8-flash-tts"
     const val DEFAULT_VOICE = "Charon"
-    private const val STYLE = "calm, composed and quietly confident; unhurried with precise, crisp diction and a " +
-        "hint of dry, understated warmth, like a discreet butler briefing his employer"
+    // Tas pats, kaip STYLE_LT kompiuteryje: gimtakalbio lietuvio tarimas, be angliško akcento
+    private const val STYLE = "Speak fluent, native Lithuanian (lt-LT) exactly like a born Lithuanian radio announcer " +
+        "from Vilnius: correct Lithuanian word stress and vowel length, clear soft and hard consonants, a lightly " +
+        "rolled r, pure Lithuanian vowels (no English diphthongs, no aspirated p/t/k, no English r) and natural " +
+        "Lithuanian sentence melody. Absolutely no English or other foreign accent. Read numbers, dates and units " +
+        "the Lithuanian way. Mood: calm, composed and quietly confident; unhurried with precise, crisp diction and " +
+        "a hint of dry, understated warmth, like a discreet butler briefing his employer"
 
     fun requestBody(text: String, voice: String): JSONObject = JSONObject()
         .put("model", MODEL)
@@ -26,7 +31,7 @@ object GeminiVoice {
             )),
         ))))
         .put("response_format", JSONObject().put("type", "audio"))
-        .put("generation_config", JSONObject().put("speech_config", JSONArray().put(JSONObject().put("voice", voice))))
+        .put("generation_config", JSONObject().put("speech_config", JSONArray().put(JSONObject().put("voice", voice).put("language", "lt-LT"))))
 
     fun synthesize(key: String, text: String, voice: String = DEFAULT_VOICE): Pcm? {
         val conn = URL("https://generativelanguage.googleapis.com/v1beta/interactions").openConnection() as HttpURLConnection

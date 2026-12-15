@@ -52,9 +52,11 @@ def test_gemini_request_has_voice_style_and_key(tmp_path):
     assert tts.synthesize("Laba diena, pone.") == b"fx:RIFF"
     body = seen["body"]
     assert seen["url"].endswith("/v1beta/interactions") and seen["key"] == "AIza-test"
-    assert body["generation_config"]["speech_config"] == [{"voice": "voice_abc"}]
+    assert body["model"] == "gemini-3.8-flash-tts"
+    assert body["generation_config"]["speech_config"] == [{"voice": "voice_abc", "language": "lt-LT"}]
     part = body["input"][0]["content"][0]
-    assert part["text"] == "Laba diena, pone." and "butler" in part["annotations"][0]["style"]
+    style = part["annotations"][0]["style"]
+    assert part["text"] == "Laba diena, pone." and "butler" in style and "native Lithuanian" in style
     # antrą kartą – iš talpyklos, be užklausos
     seen.clear()
     assert tts.synthesize("Laba diena, pone.") == b"fx:RIFF" and not seen
@@ -86,9 +88,12 @@ def test_daily_limit_pauses_gemini_instead_of_asking_every_time(tmp_path):
     tts.clock = lambda: now[0]
     assert tts.synthesize("Labas") == b"edge"
     assert tts.synthesize("Kitas sakinys") == b"edge" and len(calls) == 1  # Gemini nebeklausiamas
-    now[0] = 4 * 3600.0
+    now[0] = 5 * 60.0
     tts.synthesize("Labas")
-    assert len(calls) == 2  # po kelių valandų bandoma vėl
+    assert len(calls) == 1
+    now[0] = 11 * 60.0
+    tts.synthesize("Labas")
+    assert len(calls) == 2  # mokamame plane 429 – trumpam; netrukus bandoma vėl
 
 
 def test_translation_uses_edge_voice_of_that_language():
@@ -149,3 +154,59 @@ def test_new_fx_is_not_boxy_comb_and_keeps_low_rumble_out():
     rumble = (10000 * np.sin(2 * np.pi * 30 * t)).astype(np.int16)  # 30 Hz ūžesys
     y = jarvis_fx(rumble, rate).astype(np.float32)
     assert np.abs(y[: rate]).mean() < 0.5 * np.abs(rumble).mean()
+
+
+def test_pro_model_uses_generate_content_with_lithuanian(tmp_path):
+    seen = {}
+    pcm = (np.ones(2400) * 500).astype(np.int16).tobytes()
+
+    def handler(request):
+        seen["url"] = str(request.url)
+        seen["body"] = json.loads(request.content)
+        return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"inlineData": {
+            "mimeType": "audio/L16;codec=pcm;rate=24000", "data": base64.b64encode(pcm).decode()}}]}}]})
+
+    tts = GeminiTTS("k", "Charon", model="pro", cache_dir=None, fx=True, apply_fx=lambda d: d[:4],
+                    http=client(handler))
+    assert tts.synthesize("Labas vakaras, pone.") == b"RIFF"
+    assert seen["url"].endswith("/models/gemini-2.5-pro-preview-tts:generateContent")
+    speech = seen["body"]["generationConfig"]["speechConfig"]
+    assert speech["languageCode"] == "lt-LT" and speech["voiceConfig"]["prebuiltVoiceConfig"]["voiceName"] == "Charon"
+    prompt = seen["body"]["contents"][0]["parts"][0]["text"]
+    assert prompt.endswith("\nLabas vakaras, pone.") and "native Lithuanian" in prompt
+
+
+def test_model_aliases_and_english_preset_keeps_british_style():
+    from jarvis.voice.gemini_tts import resolve_model
+
+    assert resolve_model("") == "gemini-3.8-flash-tts" and resolve_model("Lite") == "gemini-3.8-flash-lite-tts"
+    assert resolve_model("gemini-9-tts") == "gemini-9-tts"
+    en = GeminiTTS("k", lang="en", cache_dir=None, apply_fx=lambda d: d)
+    assert "Lithuanian" not in en.style and not en.respell
+
+
+def test_pronunciation_dictionary_respells_words_before_tts(tmp_path):
+    from jarvis.voice.pronunciation import Pronunciation
+
+    path = tmp_path / "tarimas.json"
+    p = Pronunciation(path, defaults={"Raid": "Reid", "Wi-Fi": "vaifai"})
+    assert p.apply("Paleidžiu Raid. Raid'ą, raidė, Wi-Fi.") == "Paleidžiu Reid. Reid'ą, raidė, vaifai."
+    path.write_text(json.dumps({"Siurbikas": "Siurbìkas", "Raid": "Reidas"}), encoding="utf-8")
+    assert p.apply("Siurbikas ir Raid") == "Siurbìkas ir Reidas"
+
+
+def test_gemini_speaks_respelled_text_but_translations_are_untouched(tmp_path, monkeypatch):
+    import jarvis.voice.pronunciation as pr
+
+    monkeypatch.setattr(pr, "_default", pr.Pronunciation(None, defaults={"Raid": "Reid"}))
+    spoken = []
+
+    def handler(request):
+        spoken.append(json.loads(request.content)["input"][0]["content"][0]["text"])
+        return httpx.Response(200, json=interaction_response(wav_bytes()))
+
+    edge = EdgeTTS(cache_dir=None, fetch=lambda t, v=None: t.encode())
+    tts = GeminiTTS("k", cache_dir=None, fallback=edge, http=client(handler), fx=True, apply_fx=lambda d: d)
+    tts.synthesize("Paleidžiu **Raid**.")
+    assert spoken == ["Paleidžiu Reid."]
+    assert tts.synthesize("Launching Raid", "en") == b"Launching Raid"

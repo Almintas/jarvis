@@ -1,4 +1,5 @@
-"""Balso pasirinkimas: --samples (paklausyti visų balsų) ir --design-voice (susikurti savo balsą su Gemini).
+"""Balso pasirinkimas: --samples (paklausyti visų balsų), --compare-tts (Gemini modeliai ta pačia fraze)
+ir --design-voice (susikurti savo balsą su Gemini).
 
 Pavyzdžiai išsaugomi cache/voice-samples/, kad juos būtų galima perklausyti ar nusiųsti į telefoną.
 """
@@ -140,4 +141,43 @@ def design() -> int:
         print(f"Išsaugota: {path}. .env nustatykite JARVIS_VOICE=jarvis ir perkraukite Jarvis.")
     else:
         print("Nieko nepakeista. Balsus vėliau perklausysite su --samples.")
+    return 0
+
+
+# Ausies testui: skaičiai, datos, linksniai ir angliški pavadinimai (pastarieji – per tarimo žodyną)
+COMPARE_LINE = ("Gerai, pone. Paleidžiu Raid ir įjungiau YouTube televizoriuje. Šiandien gruodžio penkioliktoji, "
+                "Vilniuje plius du laipsniai, o rytoj – šlapdriba. Siurbikas baigė tvarkyti svetainę.")
+
+
+def compare() -> int:
+    """Ta pati frazė tuo pačiu balsu skirtingais Gemini modeliais – išsirinkti ausimi (flash / lite / pro)."""
+    import time
+
+    from .gemini_tts import MODELS, STYLE, GeminiTTS
+    from .settings import load_voice_settings
+
+    load_dotenv(ROOT / ".env")
+    key = _key()
+    if not key:
+        raise ConfigError("Reikia Gemini rakto: aistudio.google.com/apikey → .env GEMINI_API_KEY=...")
+    voice = os.environ.get("JARVIS_GEMINI_VOICE", "").strip() or "Charon"
+    try:
+        voice = load_voice_settings().gemini_voice or voice
+    except ConfigError:
+        pass
+    fx = _fx()
+    options = [("flash-senas-stilius", "flash", STYLE)] + [(alias, alias, None) for alias in MODELS]
+    print(f"Balsas {voice}. Frazė: {COMPARE_LINE}\n")
+    for i, (name, model, style) in enumerate(options, 1):
+        tts = GeminiTTS(key, voice, model=model, style=style, cache_dir=None, fx=fx)
+        started = time.monotonic()
+        try:
+            audio = tts.synthesize(COMPARE_LINE)
+        except Exception as exc:
+            print(f"{i}. {name}: nepavyko: {exc}")
+            continue
+        took = time.monotonic() - started
+        print(f"{i}. {name} ({tts.model}, {took:.1f} s)  ->  {_save(f'palyginimas-{i}-{name}', audio)}")
+        _play(audio)
+    print("\nPatikusį modelį įrašykite į .env: JARVIS_GEMINI_TTS_MODEL=flash | lite | pro, ir perkraukite Jarvis.")
     return 0
