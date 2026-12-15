@@ -33,6 +33,10 @@ class FakeLink:
             payload = {"returnValue": True}
             if msg["uri"] == "ssap://audio/getVolume":
                 payload = {"volume": 12, "muted": False}
+            if msg["uri"].endswith("getPointerInputSocket"):
+                payload = {"socketPath": "wss://192.168.1.60:3001/resources/abc/netinput.pointer.sock"}
+            if msg["uri"].endswith("getForegroundAppInfo"):
+                payload = {"appId": self.tv.foreground}
             self.inbox.append(json.dumps({"type": "response", "id": msg["id"], "payload": payload}))
 
     def recv(self, timeout):
@@ -42,16 +46,32 @@ class FakeLink:
         self.tv.closed += 1
 
 
+class FakePad:
+    def __init__(self, tv):
+        self.tv = tv
+
+    def send(self, data):
+        assert data.startswith("type:button\nname:") and data.endswith("\n\n")
+        self.tv.pressed.append(data.split("name:")[1].strip())
+
+    def close(self):
+        self.tv.closed += 1
+
+
 class FakeTv:
-    def __init__(self, online=True, reject=False):
+    def __init__(self, online=True, reject=False, foreground="youtube.leanback.v4"):
         self.online = online
         self.reject = reject
+        self.foreground = foreground
         self.sent = []
+        self.pressed = []
         self.closed = 0
 
     def __call__(self, ip):
         if not self.online:
             raise OSError("connection refused")
+        if ip.endswith("netinput.pointer.sock"):
+            return FakePad(self)
         return FakeLink(self)
 
     def uris(self):
@@ -62,7 +82,7 @@ def make_tv(tmp_path, fake=None, **kw):
     fake = fake or FakeTv()
     woken = []
     tv = LgTv("192.168.1.60", data_dir=tmp_path, kind="webos",
-              webos=WebOS("192.168.1.60", tmp_path / "lg_tv.json", link=fake),
+              webos=WebOS("192.168.1.60", tmp_path / "lg_tv.json", link=fake, sleep=lambda s: None),
               wake=woken.append, find_video=lambda q: "dQw4w9WgXcQ", arp=lambda ip: "A8:23:FE:12:34:56", **kw)
     return tv, fake, woken
 
@@ -200,3 +220,65 @@ def test_home_devices_export(tmp_path):
     # nenustatyti įrenginiai
     c2 = TestClient(create_app(make_settings(tmp_path / "x")))
     assert c2.get("/home/devices", headers={"Authorization": f"Bearer {TOKEN}"}).json() == {"vacuum": None, "tv": None}
+
+
+def test_youtube_account_by_name_moves_right_and_selects(tmp_path):
+    tv, fake, _ = make_tv(tmp_path, accounts="Almintas, Ingrida")
+    assert tv.run("youtube_account", "Ingridos") == "Renkuosi YouTube paskyrą „Ingrida“."
+    assert fake.pressed == ["LEFT"] * 4 + ["RIGHT", "ENTER"]
+    fake.pressed.clear()
+    tv.run("youtube_account", "Almintą")
+    assert fake.pressed == ["LEFT"] * 4 + ["ENTER"]
+    assert "ssap://system.launcher/launch" not in fake.uris()  # YouTube jau atidarytas
+
+
+def test_youtube_account_by_number_opens_youtube_first(tmp_path):
+    fake = FakeTv(foreground="com.webos.app.livetv")
+    tv, fake, _ = make_tv(tmp_path, fake)
+    tv.run("youtube_account", "antrą")
+    assert "ssap://system.launcher/launch" in fake.uris()
+    assert fake.pressed[-2:] == ["RIGHT", "ENTER"]
+
+
+def test_youtube_account_unknown_name(tmp_path):
+    tv, fake, _ = make_tv(tmp_path, accounts="Almintas,Ingrida")
+    with pytest.raises(ToolError, match="Almintas, Ingrida"):
+        tv.run("youtube_account", "Petras")
+    tv2, _, _ = make_tv(tmp_path)
+    with pytest.raises(ToolError, match="JARVIS_TV_YOUTUBE_ACCOUNTS"):
+        tv2.run("youtube_account", "Ingrida")
+    assert fake.pressed == []
+
+
+def test_remote_button(tmp_path):
+    tv, fake, _ = make_tv(tmp_path)
+    tv.run("button", "dešinėn", amount=2)
+    tv.run("button", "ok")
+    assert fake.pressed == ["RIGHT", "RIGHT", "ENTER"]
+    with pytest.raises(ToolError):
+        tv.run("button", "raketa")
+
+
+@pytest.mark.parametrize("text,value", [
+    ("pasirink Ingridos paskyrą", "Ingridos"),
+    ("Jarvis, YouTube Ingrida paskyra", "Ingrida"),
+    ("televizoriuje pasirink antrą paskyrą", "antrą"),
+    ("pasirink Almintą", "Almintą"),
+    ("youtube profilis Almintas", "Almintas"),
+])
+def test_match_youtube_account(tmp_path, text, value):
+    tv, _, _ = make_tv(tmp_path, accounts="Almintas,Ingrida")
+    assert tv.match(text) == ("lg_tv", {"action": "youtube_account", "value": value, "amount": 0})
+
+
+@pytest.mark.parametrize("text", [
+    "pasirink antrą",
+    "perjunk televizorių į HDMI 2",
+    "paleisk YouTube televizoriuje antra dalis",
+    "kokia mano Gmail paskyra",
+    "paskambink Ingridai",
+])
+def test_match_ignores_other_commands(tmp_path, text):
+    tv, _, _ = make_tv(tmp_path, accounts="Almintas,Ingrida")
+    found = tv.match(text)
+    assert not found or found[1]["action"] != "youtube_account"
