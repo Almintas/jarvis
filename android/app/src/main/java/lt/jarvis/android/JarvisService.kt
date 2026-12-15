@@ -104,7 +104,10 @@ class JarvisService : Service() {
                 stopListening()
                 return START_NOT_STICKY
             }
-            ACTION_LISTEN_NOW -> listenNow.set(true)
+            ACTION_LISTEN_NOW -> {
+                WakeLog.add(this, "Paspaustas „Kalbėti“ (programėlė ar pranešimas)")
+                listenNow.set(true)
+            }
             ACTION_RELOAD -> {
                 // Pakeistas pažadinimo režimas: klausymas perkraunamas su naujais nustatymais
                 if (running.get()) reload.set(true) else stopSelf()
@@ -252,6 +255,7 @@ class JarvisService : Service() {
         JarvisStatus.update { it.copy(laptop = online) }
         if (!changed) return
         Log.i(TAG, if (online) "Kompiuteris pasiekiamas" else "Kompiuteris nepasiekiamas: veikiu telefone")
+        WakeLog.add(this, if (online) "Kompiuteris pasiekiamas" else "Kompiuteris nepasiekiamas: klausausi „Hey Jarvis“ telefone")
         if (online) {
             serverDownUntil = 0L
             reportedAt = 0L // kompiuteris vėl pasiekiamas: pranešime, ar esame namie
@@ -536,7 +540,10 @@ class JarvisService : Service() {
         }
         api?.let { background.execute { it.setState("idle") } }
         // Jarvis paklausė „taip ar ne“: klausomės iškart, be pažadinimo žodžio
-        if (r.expectsAnswer) listenNow.set(true)
+        if (r.expectsAnswer) {
+            WakeLog.add(this, "Laukiu atsakymo „taip ar ne“")
+            listenNow.set(true)
+        }
         return true
     }
 

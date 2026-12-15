@@ -42,7 +42,6 @@ class SettingsActivity : AppCompatActivity() {
 
     private val phonePermissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         showPhoneStatus()
-        showWakeLog()
     }
 
     private fun showWakeLog() {
@@ -147,6 +146,7 @@ class SettingsActivity : AppCompatActivity() {
         val pm = getSystemService(PowerManager::class.java)
         battery.visibility = if (pm.isIgnoringBatteryOptimizations(packageName)) View.GONE else View.VISIBLE
         showPhoneStatus()
+        showWakeLog()
     }
 
     private fun showPhoneStatus() {
