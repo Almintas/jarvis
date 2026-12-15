@@ -85,3 +85,10 @@ def test_hud_has_phone_row(tmp_path):
     c = TestClient(create_app(make_settings(tmp_path), brain=SimpleNamespace(handle=None)))
     html = c.get("/hud").text
     assert "phoneRow(p)" in html and 'data-cmd="surask telefoną"' in html
+
+
+def test_hud_shows_phone_row_without_server_data(tmp_path):
+    """Senas serveris be „phone“ dalies: eilutė vis tiek matoma su patarimu paleisti iš naujo."""
+    c = TestClient(create_app(make_settings(tmp_path), brain=SimpleNamespace(handle=None)))
+    html = c.get("/hud").text
+    assert "paleiskite Jarvis serverį iš naujo" in html

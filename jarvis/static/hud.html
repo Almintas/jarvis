@@ -812,7 +812,9 @@ function agoText(sec) {
 }
 // Telefonas: ar Jarvis programėlė prisijungusi, baterija ir „Rasti“ (telefonas garsiai suskamba)
 function phoneRow(p) {
-  if (!p || p.loading || p.error) return "";
+  if (p && p.loading) return "";
+  // Senas serveris (dar nepaleistas iš naujo po atnaujinimo) telefono duomenų nesiunčia: eilutė vis tiek rodoma
+  if (!p || p.error) return `<div class="dev"><span class="dot"></span><span class="nm">Telefonas<small>${esc(p && p.error ? p.error : "Nėra duomenų – paleiskite Jarvis serverį iš naujo")}</small></span></div>`;
   if (!p.seen) return `<div class="dev"><span class="dot"></span><span class="nm">Telefonas<small>Jarvis programėlė dar neprisijungė</small></span></div>`;
   const parts = [p.online ? "prisijungęs" : `matytas ${agoText(p.ago_s || 0)}`];
   if (p.battery != null) parts.push(`${p.charging ? "⚡ " : ""}${p.battery}%${p.charging ? " kraunasi" : ""}`);
