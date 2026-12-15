@@ -37,6 +37,24 @@ class HomeCommandsTest {
     }
 
     @Test
+    fun youtubeAccount() {
+        val accounts = listOf("Almintas", "Ingrida")
+        fun acc(text: String) = HomeCommands.parse(text, accounts = accounts)
+        assertEquals(HomeCommand.Tv("youtube_account", "Ingridos"), acc("pasirink Ingridos paskyrą"))
+        assertEquals(HomeCommand.Tv("youtube_account", "antrą"), acc("televizoriuje pasirink antrą paskyrą"))
+        assertEquals(HomeCommand.Tv("youtube_account", "Almintą"), acc("Jarvis, pasirink Almintą"))
+        assertEquals(HomeCommand.Tv("youtube_account", "2"), HomeCommands.parse("YouTube 2 paskyra"))
+        // Be žinomų vardų – tik eilės numeris
+        assertNull(HomeCommands.parse("pasirink Ingridą"))
+        assertNull(acc("pasirink dainą"))
+        assertEquals(HomeCommand.Tv("on"), acc("įjunk televizorių"))
+        assertEquals(2, HomeCommands.accountIndex("Ingridos", accounts))
+        assertEquals(1, HomeCommands.accountIndex("Almintui", accounts))
+        assertEquals(3, HomeCommands.accountIndex("trečią", accounts))
+        assertNull(HomeCommands.accountIndex("Petro", accounts))
+    }
+
+    @Test
     fun notHome() {
         assertNull(HomeCommands.parse("garsiau"))
         assertNull(HomeCommands.parse("paskambink mamai"))

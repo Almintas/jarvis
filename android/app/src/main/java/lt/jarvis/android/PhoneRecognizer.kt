@@ -76,6 +76,9 @@ class PhoneRecognizer(private val context: Context) {
                     .putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "lt-LT")
                     .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
                     .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
+                    // Dažni žodžiai, kuriuos atpažinimas iškraipydavo (kaip kompiuterio Whisper užuominos);
+                    // Android 13+ juos pirmenybiškai renkasi, senesni šį nustatymą tiesiog ignoruoja
+                    .putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, ArrayList(HOTWORDS))
                 r.startListening(intent)
             } catch (e: Exception) {
                 Log.e(TAG, "startListening", e)
@@ -91,5 +94,9 @@ class PhoneRecognizer(private val context: Context) {
 
     companion object {
         private const val TAG = "JarvisStt"
+        private val HOTWORDS = listOf(
+            "paleisk", "įjunk", "uždaryk", "išjunk", "atidaryk", "sustabdyk", "Raid", "Siurbikas", "siurblį", "bazę",
+            "YouTube", "vaizdo įrašą", "televizorių", "garsiau", "tyliau", "pauzė", "paskyrą",
+        )
     }
 }

@@ -7,10 +7,13 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Log
 import java.io.File
+import java.io.IOException
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.Callable
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 /**
@@ -19,6 +22,8 @@ import java.util.concurrent.TimeUnit
  * Lietuviškai kalba Google balsų variklis (Speech Services by Google), jei jame įdiegtas lietuvių balsas.
  * Lietuviški atsakymai įrašomi į failą ir pagrojami su tuo pačiu „Jarvio“ efektu kaip kompiuteryje;
  * jei nepavyksta, kalbama tiesiog.
+ * Lietuviškam balsui taikomas tarimo žodynas (Pronunciation); trumpi Gemini įrašai laikomi talpykloje,
+ * o ilgo atsakymo pirmas sakinys skamba, kol įgarsinamas likęs tekstas.
  */
 class PhoneSpeech(context: Context) {
     private val app = context.applicationContext
@@ -29,15 +34,31 @@ class PhoneSpeech(context: Context) {
         ok = status == TextToSpeech.SUCCESS
         ready.countDown()
     }
+    private val later = Executors.newSingleThreadExecutor()
 
     /** Pasako tekstą ir laukia, kol baigs. Grąžina false, jei balsas neveikia. */
     fun speakBlocking(text: String, locale: Locale = Locale("lt", "LT")): Boolean {
+        val spoken = if (locale.language == "lt") Pronunciation.apply(text) else text
         if (locale.language == "lt" || locale.language == "en") {
             val prefs = Prefs(app)
-            if (prefs.hasGeminiKey && runCatching { speakWithGemini(prefs, text) }
+            if (prefs.hasGeminiKey && runCatching { speakWithGemini(prefs, spoken, locale) }
                     .onFailure { Log.w(TAG, "gemini", it) }.getOrDefault(false)
             ) return true
         }
+        return speakAndroid(spoken, locale)
+    }
+
+    /** Iš anksto įgarsina trumpas frazes („Minutėlę.“) Gemini balsu, kad jos skambėtų iškart. */
+    fun warm(phrases: List<String>) {
+        val prefs = Prefs(app)
+        if (!prefs.hasGeminiKey) return
+        for (p in phrases) {
+            if (geminiPaused()) return
+            runCatching { geminiWav(prefs, Pronunciation.apply(p)) }.onFailure { Log.w(TAG, "warm", it) }
+        }
+    }
+
+    private fun speakAndroid(text: String, locale: Locale): Boolean {
         if (!ready.await(5, TimeUnit.SECONDS) || !ok) return false
         val lang = tts.setLanguage(locale)
         if (lang == TextToSpeech.LANG_MISSING_DATA || lang == TextToSpeech.LANG_NOT_SUPPORTED) {
@@ -61,11 +82,50 @@ class PhoneSpeech(context: Context) {
         return true
     }
 
-    private fun speakWithGemini(prefs: Prefs, text: String): Boolean {
-        val pcm = GeminiVoice.synthesize(prefs.geminiKey, text, prefs.geminiVoice) ?: return false
-        if (pcm.samples.isEmpty()) return false
-        ReplyPlayer(app).playBlocking(VoiceFx.writeWav(VoiceFx.apply(pcm)), "phone-gemini.wav")
+    private fun speakWithGemini(prefs: Prefs, text: String, locale: Locale): Boolean {
+        val (first, rest) = Thinking.splitFirstSentence(text)
+        if (geminiPaused() && rest.isNotEmpty()) return false // ilgas tekstas talpykloje nebūna
+        val next = if (rest.isNotEmpty()) later.submit(Callable { geminiWav(prefs, rest) }) else null
+        val wav = try {
+            geminiWav(prefs, first)
+        } catch (e: Exception) {
+            next?.cancel(true)
+            throw e
+        }
+        ReplyPlayer(app).playBlocking(wav, "phone-gemini.wav")
+        if (next != null) {
+            val more = runCatching { next.get(60, TimeUnit.SECONDS) }.onFailure { Log.w(TAG, "gemini rest", it) }.getOrNull()
+            if (more != null) ReplyPlayer(app).playBlocking(more, "phone-gemini-2.wav") else speakAndroid(rest, locale)
+        }
         return true
+    }
+
+    /** Gemini įrašas (WAV su „Jarvio“ efektu); trumpi laikomi talpykloje. Išnaudojus limitą – tik iš talpyklos. */
+    private fun geminiWav(prefs: Prefs, text: String): ByteArray =
+        geminiCache(prefs.geminiVoice).get(text) { t ->
+            if (geminiPaused()) throw IOException("Gemini balsas laikinai nenaudojamas (limitas)")
+            val pcm = try {
+                GeminiVoice.synthesize(prefs.geminiKey, t, prefs.geminiVoice)
+            } catch (e: GeminiVoiceException) {
+                if (e.quota) {
+                    // Kitaip kiekvienas atsakymas pirma lauktų Gemini atsisakymo ir tik tada kalbėtų telefono balsu
+                    pausedUntil = System.currentTimeMillis() + QUOTA_PAUSE_MS
+                    Log.w(TAG, "Gemini balso limitas: ${QUOTA_PAUSE_MS / 60_000} min. kalbu telefono balsu")
+                }
+                throw e
+            }
+            if (pcm == null || pcm.samples.isEmpty()) throw IOException("Gemini negrąžino garso")
+            Speech(VoiceFx.writeWav(VoiceFx.apply(pcm)), null)
+        }
+
+    private fun geminiCache(voice: String): ReplyCache {
+        val dir = File(app.cacheDir, "$GEMINI_CACHE-${BuildConfig.VERSION_CODE}")
+        if (!cacheCleaned) {
+            cacheCleaned = true
+            app.cacheDir.listFiles { f -> f.isDirectory && f.name.startsWith("$GEMINI_CACHE-") && f != dir }
+                ?.forEach { it.deleteRecursively() }
+        }
+        return ReplyCache(File(dir, voice.filter { it.isLetterOrDigit() || it == '_' || it == '-' }.ifEmpty { "default" }))
     }
 
     /** Įrašo balsą į WAV, uždeda efektą ir pagroja. false – nepavyko (tada kalbama be efekto). */
@@ -99,11 +159,19 @@ class PhoneSpeech(context: Context) {
     }
 
     fun close() {
+        later.shutdownNow()
         runCatching { tts.stop() }
         runCatching { tts.shutdown() }
     }
 
     companion object {
         private const val TAG = "JarvisTts"
+        private const val GEMINI_CACHE = "gemini-tts"
+        // Mokamame plane 429 – minutės limitas ar pasibaigęs kreditas: atsarginis balsas 10 min. (kaip kompiuteryje)
+        private const val QUOTA_PAUSE_MS = 10 * 60_000L
+        @Volatile private var pausedUntil = 0L
+        @Volatile private var cacheCleaned = false
+
+        fun geminiPaused() = System.currentTimeMillis() < pausedUntil
     }
 }

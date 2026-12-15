@@ -37,9 +37,17 @@ class HomeDevices(private val prefs: Prefs) {
     val vacuumName: String
         get() = config().optJSONObject("vacuum")?.optString("name")?.ifBlank { null } ?: "Siurbikas"
 
+    /** YouTube paskyrų vardai televizoriaus „Kas žiūri?“ lango tvarka (JARVIS_TV_YOUTUBE_ACCOUNTS kompiuteryje). */
+    val youtubeAccounts: List<String>
+        get() = config().optJSONObject("tv")?.optJSONArray("youtube_accounts")?.let { a ->
+            (0 until a.length()).map { a.optString(it).trim() }.filter { it.isNotEmpty() }
+        }.orEmpty()
+
+    fun parse(text: String): HomeCommand? = HomeCommands.parse(text, vacuumName, youtubeAccounts)
+
     /** Komanda -> atsakymas, arba null, jei tai ne siurblio ar televizoriaus komanda. */
     fun handle(text: String): String? {
-        val cmd = HomeCommands.parse(text, vacuumName) ?: return null
+        val cmd = parse(text) ?: return null
         return try {
             when (cmd) {
                 is HomeCommand.Vacuum -> vacuum(cmd.action)
@@ -145,7 +153,36 @@ class HomeDevices(private val prefs: Prefs) {
         return if (netcast) netcast(ip, t.optString("netcast_key"), cmd) else webos(ip, t, cmd)
     }
 
+    private fun session(ip: String, t: JSONObject) = WebOsSession(ip, t.optString("client_key")) { newKey ->
+        val cfg = config()
+        cfg.optJSONObject("tv")?.put("client_key", newKey)
+        prefs.homeDevices = cfg.toString()
+    }
+
+    /**
+     * YouTube „Kas žiūri?“ lange nueina iki reikiamos paskyros pultelio mygtukais ir ją patvirtina
+     * (kaip kompiuterio jarvis/tv.py). Jei YouTube neatidarytas – pirma jį atidaro.
+     */
+    private fun pickAccount(ip: String, t: JSONObject, value: String): String {
+        val accounts = youtubeAccounts
+        val index = HomeCommands.accountIndex(value, accounts)
+            ?: return if (accounts.isNotEmpty()) "Neradau paskyros „$value“. Yra: ${accounts.joinToString(", ")}."
+            else "Nežinau paskyrų vardų. Sakykite, kelintą paskyrą pasirinkti, pvz. „pasirink antrą paskyrą“."
+        session(ip, t).use { s ->
+            val app = s.request("ssap://com.webos.applicationManager/getForegroundAppInfo", null)
+            if (app.optString("appId") != APPS.getValue("youtube").first) {
+                s.request("ssap://system.launcher/launch", JSONObject().put("id", APPS.getValue("youtube").first))
+                Thread.sleep(PICKER_WAIT_MS)
+            }
+            // Pirma į patį kairį kraštą, tada į reikiamą paskyrą ir patvirtinti
+            s.buttons(List(4) { "LEFT" } + List(index - 1) { "RIGHT" } + "ENTER")
+        }
+        return if (index <= accounts.size) "Renkuosi YouTube paskyrą „${accounts[index - 1]}“."
+        else "Renkuosi $index-ą YouTube paskyrą."
+    }
+
     private fun webos(ip: String, t: JSONObject, cmd: HomeCommand.Tv): String {
+        if (cmd.action == "youtube_account") return pickAccount(ip, t, cmd.value)
         val step = cmd.amount.coerceIn(1, 20).takeIf { cmd.amount > 0 } ?: 3
         val (calls, reply) = when (cmd.action) {
             "off" -> listOf("ssap://system/turnOff" to null) to "Išjungiu televizorių."
@@ -177,11 +214,7 @@ class HomeDevices(private val prefs: Prefs) {
             }
             else -> return "Šios komandos televizorius nepalaiko."
         }
-        WebOsSession(ip, t.optString("client_key")) { newKey ->
-            val cfg = config()
-            cfg.optJSONObject("tv")?.put("client_key", newKey)
-            prefs.homeDevices = cfg.toString()
-        }.use { session -> calls.forEach { (uri, payload) -> session.request(uri, payload) } }
+        session(ip, t).use { session -> calls.forEach { (uri, payload) -> session.request(uri, payload) } }
         return reply
     }
 
@@ -239,6 +272,8 @@ class HomeDevices(private val prefs: Prefs) {
     companion object {
         private const val TAG = "JarvisHome"
         const val TV_OFF = "Televizorius išjungtas arba nepasiekiamas. Ar telefonas namų Wi-Fi tinkle?"
+        // Kiek laukti, kol atsidarys YouTube „Kas žiūri?“ langas
+        private const val PICKER_WAIT_MS = 7_000L
         private val APPS = mapOf(
             "youtube" to ("youtube.leanback.v4" to "YouTube"), "netflix" to ("netflix" to "Netflix"),
             "spotify" to ("spotify-beehive" to "Spotify"), "prime" to ("amazon" to "Prime Video"),
@@ -333,7 +368,8 @@ private class WebOsSession(ip: String, key: String, onNewKey: (String) -> Unit) 
         return null
     }
 
-    fun request(uri: String, payload: JSONObject?) {
+    /** @return atsakymo „payload“ (tuščias, jei jo nėra). */
+    fun request(uri: String, payload: JSONObject?): JSONObject {
         val id = "jarvis_${counter++}"
         val req = JSONObject().put("type", "request").put("id", id).put("uri", uri)
         if (payload != null) req.put("payload", payload)
@@ -344,7 +380,27 @@ private class WebOsSession(ip: String, key: String, onNewKey: (String) -> Unit) 
             val msg = JSONObject(raw)
             if (msg.optString("id") != id) continue
             if (msg.optString("type") == "error") throw HomeException("Televizorius nepriėmė komandos.")
-            return
+            return msg.optJSONObject("payload") ?: JSONObject()
+        }
+    }
+
+    /** Pultelio mygtukai (LEFT, RIGHT, UP, DOWN, ENTER, BACK, HOME) per webOS mygtukų lizdą. */
+    fun buttons(names: List<String>, gapMs: Long = 350) {
+        val url = request("ssap://com.webos.service.networkinput/getPointerInputSocket", null).optString("socketPath")
+        if (url.isBlank()) throw HomeException("Televizorius neleido spausti pultelio mygtukų.")
+        val opened = LinkedBlockingQueue<Boolean>()
+        val pad = CLIENT.newWebSocket(Request.Builder().url(url).build(), object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) { opened.offer(true) }
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) { opened.offer(false) }
+        })
+        try {
+            if (opened.poll(6, TimeUnit.SECONDS) != true) throw HomeException(HomeDevices.TV_OFF)
+            for (name in names) {
+                if (!pad.send("type:button\nname:$name\n\n")) throw HomeException(HomeDevices.TV_OFF)
+                Thread.sleep(gapMs)
+            }
+        } finally {
+            pad.close(1000, null)
         }
     }
 

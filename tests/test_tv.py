@@ -213,7 +213,7 @@ def test_home_devices_export(tmp_path):
     r = c.get("/home/devices", headers={"Authorization": f"Bearer {TOKEN}"})
     data = r.json()
     assert data["tv"] == {"ip": "192.168.1.60", "mac": "A8:23:FE:12:34:56", "kind": "webos",
-                          "client_key": "KEY123", "netcast_key": ""}
+                          "client_key": "KEY123", "netcast_key": "", "youtube_accounts": []}
     assert data["vacuum"]["token"] == DEVICE_TOKEN and data["vacuum"]["model"] == "xiaomi.vacuum.c102gl"
     assert data["vacuum"]["spec"]["start"] == [2, 1] and data["vacuum"]["spec"]["dock"] == [3, 1]
     assert c.get("/home/devices").status_code == 401
