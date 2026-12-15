@@ -240,12 +240,7 @@ class JarvisService : Service() {
     /** Pasiima siurblio ir televizoriaus nustatymus iš kompiuterio, kad juos valdytų ir be jo. */
     private fun syncHome() {
         try {
-            val fresh = org.json.JSONObject(JarvisApi(prefs.serverUrl, prefs.token).homeDevices())
-            // Telefono gautas televizoriaus raktas lieka, jei kompiuteris savo dar neturi
-            val oldKey = runCatching { org.json.JSONObject(prefs.homeDevices).optJSONObject("tv")?.optString("client_key") }
-                .getOrNull().orEmpty()
-            fresh.optJSONObject("tv")?.let { if (it.optString("client_key").isBlank() && oldKey.isNotBlank()) it.put("client_key", oldKey) }
-            prefs.homeDevices = fresh.toString()
+            HomeDevices.syncFrom(prefs, JarvisApi(prefs.serverUrl, prefs.token))
             homeSyncedAt = System.currentTimeMillis()
         } catch (e: Exception) {
             // Senas serveris be /home/devices ar laikina klaida: bandysime kitą kartą

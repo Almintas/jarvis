@@ -6,7 +6,9 @@ import android.os.Bundle
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
+import android.text.InputType
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -120,6 +122,8 @@ class DashboardActivity : AppCompatActivity() {
                 val json = JSONObject(body)
                 prefs.panelCache = body
                 prefs.panelCacheTime = System.currentTimeMillis()
+                // Siurblio ir televizoriaus nustatymai telefonui, kad juos valdytų ir be kompiuterio
+                if (!HomeDevices(prefs).let { it.hasVacuum && it.hasTv }) runCatching { HomeDevices.syncFrom(prefs, api()) }
                 return Loaded(PanelMode.LAPTOP, json, prefs.panelCacheTime)
             } catch (e: JarvisApiException) {
                 if (!e.unreachable) error = e.message
@@ -128,7 +132,11 @@ class DashboardActivity : AppCompatActivity() {
             }
         }
         val cache = cached()
-        if (HomePresence.check(this, prefs) != true) return Loaded(PanelMode.AWAY, cache, prefs.panelCacheTime, error = error)
+        val home = HomePresence.check(this, prefs)
+        // Nežinoma (dar nėra įrenginių nustatymų), bet Wi-Fi yra – leidžiame juos susirasti tinkle
+        val onWifi = getSystemService(android.net.ConnectivityManager::class.java)
+            ?.let { HomeDiscovery.wifiNetwork(it) } != null
+        if (home == false || (home == null && !onWifi)) return Loaded(PanelMode.AWAY, cache, prefs.panelCacheTime, error = error)
         val cfg = homeConfig()
         val vacuum = if (cfg.optJSONObject("vacuum") != null) {
             runCatching { HomeDevices(prefs).handle("kokia siurblio būsena") }.getOrNull()
@@ -216,10 +224,21 @@ class DashboardActivity : AppCompatActivity() {
                 "Nutildyti" to { home("tv", "mute", "nutildyk televizorių") },
             ))
         }
-        if (!hasVacuum && !hasTv) {
-            box.addView(line("Siurblio ir televizoriaus nustatymų dar nėra. Jie atsiranda, kai telefonas " +
-                "bent kartą prisijungia prie kompiuterio, kuriame jie nustatyti.", MUTED))
-        } else if (!canControl) {
+        if (!hasVacuum || !hasTv) {
+            box.addView(line(
+                if (!hasVacuum && !hasTv) "Siurblio ir televizoriaus telefone dar nėra. Būdami namie paspauskite " +
+                    "„Ieškoti namų tinkle“ (televizorius turi būti įjungtas) arba įjunkite kompiuterį – telefonas " +
+                    "nustatymus pasiims pats."
+                else if (!hasVacuum) "Siurblio telefone dar nėra."
+                else "Televizoriaus telefone dar nėra (paieškai jis turi būti įjungtas).",
+                MUTED, top = dp(6),
+            ))
+            box.addView(buttons(true,
+                "Ieškoti namų tinkle" to { runOnUiThread { setupHome() }; "" },
+                "Siurblio tokenas" to { runOnUiThread { askVacuum(cfg.optJSONObject("vacuum")?.optString("ip").orEmpty()) }; "" },
+            ))
+        }
+        if (!canControl && (hasVacuum || hasTv)) {
             box.addView(line("Ne namie ir be kompiuterio valdyti negalima: įjunk kompiuterį ir Tailscale.", MUTED, top = dp(6)))
         }
         content.addView(box)
@@ -420,6 +439,96 @@ class DashboardActivity : AppCompatActivity() {
             delay(1_500)
             refresh()
         }
+    }
+
+    /** Siurblio ir televizoriaus paieška namų Wi-Fi tinkle be kompiuterio. */
+    private fun setupHome() {
+        Toast.makeText(this, "Ieškau siurblio ir televizoriaus namų tinkle...", Toast.LENGTH_SHORT).show()
+        lifecycleScope.launch {
+            val devices = HomeDevices(prefs)
+            val found = withContext(Dispatchers.IO) { HomeDiscovery.scan(this@DashboardActivity) }
+            if (!found.onWifi) {
+                info("Prisijunkite prie namų Wi-Fi ir bandykite dar kartą.")
+                return@launch
+            }
+            val lines = mutableListOf<String>()
+            val tvIp = found.tvs.firstOrNull()
+            val oldTv = homeConfig().optJSONObject("tv")?.optString("ip").orEmpty()
+            when {
+                tvIp == null -> lines += if (devices.hasTv) "Televizorius jau nustatytas." else
+                    "Televizoriaus neradau: jis turi būti įjungtas ir tame pačiame Wi-Fi."
+                tvIp == oldTv && devices.hasTv -> lines += "Televizorius jau nustatytas ($tvIp)."
+                else -> {
+                    Toast.makeText(this@DashboardActivity,
+                        "Radau televizorių. Jei televizoriuje paklaus, spauskite „Leisti“.", Toast.LENGTH_LONG).show()
+                    lines += withContext(Dispatchers.IO) {
+                        runCatching { devices.setupTv(tvIp) }.getOrElse { "Televizorius: ${it.message ?: "nepavyko"}" }
+                    }
+                }
+            }
+            val vac = found.vacuums.firstOrNull()
+            var askToken: String? = null
+            when {
+                vac == null -> lines += if (devices.hasVacuum) "Siurblys jau nustatytas." else
+                    "Siurblio neradau. Jei žinote jo IP, spauskite „Siurblio tokenas“."
+                vac.token != null -> lines += withContext(Dispatchers.IO) {
+                    runCatching { devices.setupVacuum(vac.ip, vac.token) }.getOrElse { "Siurblys: ${it.message ?: "nepavyko"}" }
+                }
+                homeConfig().optJSONObject("vacuum")?.optString("ip") == vac.ip -> lines += "Siurblys jau nustatytas (${vac.ip})."
+                else -> {
+                    lines += "Radau siurblį (${vac.ip}), bet jis neatskleidžia savo rakto."
+                    askToken = vac.ip
+                }
+            }
+            AlertDialog.Builder(this@DashboardActivity)
+                .setTitle("Namų įrenginiai")
+                .setMessage(lines.joinToString("\n\n"))
+                .setPositiveButton(if (askToken != null) "Įvesti tokeną" else "Gerai") { _, _ ->
+                    askToken?.let { askVacuum(it) }
+                }
+                .show()
+            refresh()
+        }
+    }
+
+    /** Siurblio IP ir tokenas ranka (tokenas – tas pats, kaip kompiuterio .env JARVIS_VACUUM_TOKEN). */
+    private fun askVacuum(ip: String) {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+        }
+        val ipField = EditText(this).apply {
+            hint = "Siurblio IP, pvz. 192.168.1.50"
+            setText(ip)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+        }
+        val tokenField = EditText(this).apply {
+            hint = "Tokenas (32 simboliai)"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+        }
+        box.addView(ipField)
+        box.addView(tokenField)
+        AlertDialog.Builder(this)
+            .setTitle("Siurblys be kompiuterio")
+            .setMessage("Tokenas yra kompiuterio .env faile (JARVIS_VACUUM_TOKEN). Įvesti reikia tik kartą.")
+            .setView(box)
+            .setPositiveButton("Išsaugoti") { _, _ ->
+                val newIp = ipField.text.toString().trim()
+                val token = tokenField.text.toString()
+                lifecycleScope.launch {
+                    val text = withContext(Dispatchers.IO) {
+                        runCatching { HomeDevices(prefs).setupVacuum(newIp, token) }.getOrElse { it.message ?: "Nepavyko." }
+                    }
+                    info(text)
+                    refresh()
+                }
+            }
+            .setNegativeButton("Atšaukti", null)
+            .show()
+    }
+
+    private fun info(text: String) {
+        AlertDialog.Builder(this).setTitle("Namų įrenginiai").setMessage(text).setPositiveButton("Gerai", null).show()
     }
 
     // ---------- elementai ----------
