@@ -1,0 +1,58 @@
+package lt.jarvis.android
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class WakeGateTest {
+    private fun quiet(gate: WakeGate, n: Int = 30) = repeat(n) { gate.feed(0.0f, 120.0, 0.5f) }
+
+    @Test
+    fun singleSpikeDoesNotWake() {
+        val gate = WakeGate()
+        quiet(gate)
+        assertFalse(gate.feed(0.9f, 2000.0, 0.5f))
+        assertFalse(gate.feed(0.2f, 2000.0, 0.5f))
+        assertFalse(gate.feed(0.9f, 2000.0, 0.5f))
+    }
+
+    @Test
+    fun spokenHeyJarvisWakes() {
+        val gate = WakeGate()
+        quiet(gate)
+        gate.feed(0.05f, 1500.0, 0.5f)
+        assertFalse(gate.feed(0.7f, 1800.0, 0.5f))
+        assertTrue(gate.feed(0.95f, 900.0, 0.5f))
+    }
+
+    @Test
+    fun quietNoiseIsRejectedAndLoggedOnce() {
+        val gate = WakeGate()
+        quiet(gate)
+        assertFalse(gate.feed(0.8f, 150.0, 0.5f))
+        assertFalse(gate.feed(0.8f, 150.0, 0.5f))
+        assertNotNull(gate.rejected)
+        assertFalse(gate.feed(0.8f, 150.0, 0.5f))
+        assertEquals(null, gate.rejected)
+    }
+
+    @Test
+    fun loudRoomRaisesTheBar() {
+        val gate = WakeGate()
+        repeat(200) { gate.feed(0.0f, 1000.0, 0.5f) } // televizorius fone
+        gate.feed(0.8f, 1100.0, 0.5f)
+        assertFalse(gate.feed(0.8f, 1100.0, 0.5f))
+        gate.reset()
+        gate.feed(0.8f, 3000.0, 0.5f)
+        assertTrue(gate.feed(0.8f, 3000.0, 0.5f))
+    }
+
+    @Test
+    fun wakeLogKeepsNewestFirstAndLimitsSize() {
+        var log = ""
+        repeat(5) { log = WakeLog.append(log, "e$it", max = 3) }
+        assertEquals("e4\ne3\ne2", log)
+    }
+}

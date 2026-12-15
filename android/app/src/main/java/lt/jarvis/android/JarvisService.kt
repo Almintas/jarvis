@@ -325,7 +325,7 @@ class JarvisService : Service() {
         }
         val tones = ToneGenerator(AudioManager.STREAM_MUSIC, 60)
         val chunk = ShortArray(WakeWordDetector.CHUNK)
-        var noise = 300.0
+        val gate = WakeGate()
         var n = 0
         try {
             recorder.startRecording()
@@ -344,6 +344,7 @@ class JarvisService : Service() {
                         busy.set(false)
                     }
                     detector?.reset()
+                    gate.reset()
                     segmenter.reset()
                     continue
                 }
@@ -351,11 +352,12 @@ class JarvisService : Service() {
                     val followUp = followUpNext.getAndSet(false)
                     busy.set(true)
                     try {
-                        handleCommand(recorder, chunk, if (nameMode) segmenter.noise else noise, tones, followUp)
+                        handleCommand(recorder, chunk, if (nameMode) segmenter.noise else gate.noise, tones, followUp)
                     } finally {
                         busy.set(false)
                     }
                     detector?.reset()
+                    gate.reset()
                     segmenter.reset()
                     continue
                 }
@@ -369,6 +371,7 @@ class JarvisService : Service() {
                     // Išmetamas garsas, susikaupęs kol kalbėjome (kad Jarvis neišgirstų savęs)
                     repeat(4) { readChunk(recorder, chunk) }
                     detector?.reset()
+                    gate.reset()
                     segmenter.reset()
                     setPhase(Phase.WAITING)
                     continue
@@ -384,12 +387,18 @@ class JarvisService : Service() {
                     continue
                 }
                 val score = detector.process(chunk)
-                if (score < 0.1f) noise = noise * 0.97 + CommandRecorder.rms(chunk) * 0.03
+                val woke = gate.feed(score, CommandRecorder.rms(chunk), prefs.threshold)
                 if (++n % 6 == 0) JarvisStatus.update { it.copy(score = score) }
-                if (score >= prefs.threshold) {
+                gate.rejected?.let {
+                    Log.i(TAG, "Hey Jarvis atmestas ($score): $it")
+                    WakeLog.add(this, "„Hey Jarvis“ atmestas: %.2f, %s".format(score, it))
+                }
+                if (woke) {
                     Log.i(TAG, "Hey Jarvis ($score)")
-                    handleCommand(recorder, chunk, noise, tones)
+                    WakeLog.add(this, "„Hey Jarvis“ %.2f%s".format(score, if (laptopOnline) "" else " (be kompiuterio)"))
+                    handleCommand(recorder, chunk, gate.noise, tones)
                     detector.reset()
+                    gate.reset()
                 }
             }
         } catch (e: Exception) {
@@ -431,6 +440,7 @@ class JarvisService : Service() {
                 if (JarvisStatus.state.value.error.isNotEmpty()) JarvisStatus.update { it.copy(error = "") }
                 if (!heard.addressed || !running.get()) return@execute
                 Log.i(TAG, "Jarvis: ${heard.text}")
+                WakeLog.add(this, "„Jarvis“ (kompiuteris išgirdo): ${heard.text}")
                 if (heard.command.isBlank()) {
                     // Pasakyta tik „Jarvis“: pyptelėjimas ir laukiame komandos
                     listenNow.set(true)
@@ -551,6 +561,7 @@ class JarvisService : Service() {
         while (running.get()) {
             val m = announcements.poll() ?: break
             MessageStore.markRead(m)
+            WakeLog.add(this, "Skaitoma žinutė: ${m.sender} per ${m.app}")
             JarvisStatus.update { it.copy(heard = "", reply = m.spoken()) }
             say("Žinutė. ${m.spoken()}", api)
         }
@@ -727,6 +738,7 @@ class JarvisService : Service() {
             is PhoneRecognizer.Result.Text -> {
                 val command = stripWakeWord(result.text)
                 Log.i(TAG, "Telefonas išgirdo: ${result.text}")
+                WakeLog.add(this, "${if (followUp) "Tęsinys" else "Komanda"} (telefonas): ${result.text}")
                 JarvisStatus.update { it.copy(heard = result.text) }
                 if (followUp && Conversation.isGoodbye(command)) return false
                 tones.startTone(ToneGenerator.TONE_PROP_ACK, 80)
@@ -740,6 +752,7 @@ class JarvisService : Service() {
             PhoneRecognizer.Result.NothingHeard -> {
                 // Tęsinio nebuvo – tyliai grįžtame laukti pažadinimo
                 if (!followUp) {
+                    WakeLog.add(this, "Komanda (telefonas): nieko neišgirdau")
                     tones.startTone(ToneGenerator.TONE_PROP_NACK, 150)
                     JarvisStatus.update { it.copy(heard = "", reply = "Nieko neišgirdau") }
                 }
@@ -785,6 +798,7 @@ class JarvisService : Service() {
 
         if (result != CommandRecorder.Result.DONE) {
             if (!followUp) {
+                WakeLog.add(this, "Komanda: nieko neišgirdau")
                 tones.startTone(ToneGenerator.TONE_PROP_NACK, 150)
                 JarvisStatus.update { it.copy(heard = "", reply = "Nieko neišgirdau") }
             }
@@ -799,6 +813,11 @@ class JarvisService : Service() {
             // kitas – kompiuteris
             val heard = api.hear(command.wav(), followUp)
             val text = if (heard.addressed) heard.command else if (followUp) "" else heard.text.trim()
+            WakeLog.add(
+                this,
+                "${if (followUp) "Tęsinys" else "Komanda"}: ${heard.text.ifBlank { "(tyla)" }}" +
+                    if (heard.owner) "" else " – ne savininko balsas, ignoruoju",
+            )
             if (!heard.owner) Log.i(TAG, "Ne savininko balsas, ignoruoju: ${heard.text}")
             else JarvisStatus.update { it.copy(heard = heard.text) }
             if (!heard.owner || (followUp && Conversation.isGoodbye(text))) {
