@@ -1,5 +1,9 @@
 """Jarvis balsas per Google Gemini TTS: daug natūralesnis už Edge, valdomas nuotaika (ramus, rafinuotas
-britų liokajus) ir moka lietuviškai. Reikia nemokamo AI Studio rakto (GEMINI_API_KEY).
+liokajus) ir moka lietuviškai. Reikia AI Studio rakto (GEMINI_API_KEY); su įjungtu mokėjimu (Tier 1)
+dienos limito praktiškai nėra.
+
+Modelis (JARVIS_GEMINI_TTS_MODEL): flash (numatytas, greitas), lite (pigiausias), pro (lėtesnis) arba
+pilnas modelio vardas. Palyginti ausimi: python -m jarvis.voice --compare-tts.
 
 Galima susikurti savo originalų balsą („Voice design“): python -m jarvis.voice --design-voice.
 Tai ne aktoriaus klonas – balsas aprašomas žodžiais (amžius, tembras, akcentas, charakteris).
@@ -18,7 +22,7 @@ from pathlib import Path
 import httpx
 import numpy as np
 
-from .tts import CACHE_DIR, EdgeTTS, speakable
+from .tts import CACHE_DIR, EdgeTTS
 
 log = logging.getLogger("jarvis.voice")
 
@@ -28,6 +32,32 @@ VOICE_FILE = "gemini_voice.txt"  # data/ aplanke: --design-voice pasirinktas bal
 # Situacinė nuotaika (pastovūs bruožai – amžius, akcentas – nustatomi balso aprašyme, ne čia)
 STYLE = ("calm, composed and quietly confident; unhurried with precise, crisp diction and a hint of dry, "
          "understated warmth, like a discreet butler briefing his employer")
+# Lietuviškai: ta pati nuotaika, bet tarimas – gimtakalbio lietuvio, be angliško akcento
+STYLE_LT = ("Speak fluent, native Lithuanian (lt-LT) exactly like a born Lithuanian radio announcer from Vilnius: "
+            "correct Lithuanian word stress and vowel length, clear soft and hard consonants, a lightly rolled r, "
+            "pure Lithuanian vowels (no English diphthongs, no aspirated p/t/k, no English r) and natural "
+            "Lithuanian sentence melody. Absolutely no English or other foreign accent. Read numbers, dates and "
+            "units the Lithuanian way. Mood: " + STYLE)
+STYLES = {"lt": STYLE_LT}
+STYLE_VERSION = 2
+LANG_CODES = {"lt": "lt-LT", "en": "en-GB"}
+
+# Trumpi vardai .env nustatymui; „pro“ – tik senesnės kartos (2.5), naujesnio Pro TTS dar nėra
+MODELS = {
+    "flash": "gemini-3.8-flash-tts",
+    "lite": "gemini-3.8-flash-lite-tts",
+    "pro": "gemini-2.5-pro-preview-tts",
+}
+DEFAULT_MODEL = MODELS["flash"]
+
+
+def resolve_model(name: str) -> str:
+    name = (name or "").strip()
+    return MODELS.get(name.lower(), name) or DEFAULT_MODEL
+
+
+def style_for(lang: str) -> str:
+    return STYLES.get(lang, STYLE)
 
 # Originalūs personažai balso kūrimui. Jokių aktorių ar tikrų žmonių – tik aprašymas žodžiais.
 PERSONAS = {
@@ -123,7 +153,9 @@ def _wav_to_mp3(data: bytes) -> bytes:
         return data
 
 
-QUOTA_PAUSE_S = 3 * 3600  # limitas atsinaujina kartą per parą; tikriname retai
+# 429: per daug užklausų per minutę arba baigėsi mokėjimo kreditas. Kurį laiką kalbame atsarginiu balsu,
+# kad kiekvienas atsakymas nelauktų Gemini atsisakymo, ir netrukus bandome vėl.
+QUOTA_PAUSE_S = 10 * 60
 
 
 def _quota_exhausted(exc: Exception) -> bool:
@@ -145,24 +177,53 @@ def _post(http: httpx.Client, key: str, path: str, body: dict) -> dict:
 class GeminiTTS(EdgeTTS):
     """Kaip EdgeTTS (talpykla, efektas, warm), tik įgarsina Gemini. Klaidos atveju – atsarginis Edge balsas."""
 
-    def __init__(self, key: str, voice: str = "Charon", model: str = "gemini-3.8-flash-tts", lang: str = "lt",
-                 fallback: EdgeTTS | None = None, style: str = STYLE, cache_dir: Path | None = CACHE_DIR,
+    def __init__(self, key: str, voice: str = "Charon", model: str = DEFAULT_MODEL, lang: str = "lt",
+                 fallback: EdgeTTS | None = None, style: str | None = None, cache_dir: Path | None = CACHE_DIR,
                  fx: bool = False, apply_fx=None, http: httpx.Client | None = None):
         super().__init__(f"gemini:{model}:{voice}", "", "", cache_dir=cache_dir, fx=fx, apply_fx=apply_fx,
                          fetch=lambda text: b"")
         self._fetch = self._gemini
         self.key = key
         self.gemini_voice = voice
-        self.model = model
+        self.model = model = resolve_model(model)
+        # stiliaus versija – pakeitus tarimo instrukciją seni įrašai talpykloje ir telefone perkuriami
+        self.voice = f"gemini:{model}:{voice}:s{STYLE_VERSION}"
         self.lang = lang
-        self.style = style
+        self.style = style if style is not None else style_for(lang)
+        self.respell = lang == "lt"
         self.fallback = fallback
-        # Gemini įgarsina kelias sekundes; ilgiau laukti neverta – tada kalbame atsarginiu balsu
-        self._http = http or httpx.Client(timeout=12.0)
+        # Gemini įgarsina kelias sekundes (Pro – ilgiau); dar ilgiau laukti neverta – tada atsarginis balsas
+        self._http = http or httpx.Client(timeout=25.0 if self.legacy else 12.0)
         self.clock = time.monotonic
-        self._paused_until = 0.0  # išnaudojus nemokamą limitą (10 užklausų per dieną) Gemini nebeklausiame
+        self._paused_until = 0.0  # gavus 429 kurį laiką Gemini nebeklausiame
+
+    @property
+    def legacy(self) -> bool:
+        """2.5 kartos modeliai (pvz. Pro) nepalaiko interactions – jiems senasis generateContent."""
+        return self.model.startswith("gemini-2")
 
     def _gemini(self, text: str) -> bytes:
+        wav = to_wav(*self._request(text))
+        return wav if self.fx else _wav_to_mp3(wav)  # efektas pats perkoduoja į MP3
+
+    def _request(self, text: str) -> tuple[bytes, str]:
+        lang_code = LANG_CODES.get(self.lang)
+        if self.legacy:
+            speech = {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": self.gemini_voice}}}
+            if lang_code:
+                speech["languageCode"] = lang_code
+            body = {
+                # senesni modeliai stilių supranta tik iš paties teksto; dvitaškis atskiria, ką ištarti
+                "contents": [{"parts": [{"text": f"{self.style}\n\nSay exactly this text and nothing else:\n{text}"}]}],
+                "generationConfig": {"responseModalities": ["AUDIO"], "speechConfig": speech},
+            }
+            found = find_audio(_post(self._http, self.key, f"models/{self.model}:generateContent", body))
+            if not found:
+                raise GeminiError("Gemini atsakyme nėra garso")
+            return found
+        speaker = {"voice": self.gemini_voice}
+        if lang_code:
+            speaker["language"] = lang_code
         body = {
             "model": self.model,
             "input": [{"type": "user_input", "content": [{
@@ -170,19 +231,18 @@ class GeminiTTS(EdgeTTS):
                 "annotations": [{"type": "speech_metadata", "style": self.style}],
             }]}],
             "response_format": {"type": "audio"},
-            "generation_config": {"speech_config": [{"voice": self.gemini_voice}]},
+            "generation_config": {"speech_config": [speaker]},
         }
         found = find_audio(_post(self._http, self.key, "interactions", body))
         if not found:
             raise GeminiError("Gemini atsakyme nėra garso")
-        wav = to_wav(*found)
-        return wav if self.fx else _wav_to_mp3(wav)  # efektas pats perkoduoja į MP3
+        return found
 
     def synthesize(self, text: str, lang: str | None = None) -> bytes:
         if lang and lang not in ("lt", self.lang) and self.fallback is not None:
             return self.fallback.synthesize(text, lang)  # vertimas – tos kalbos Edge balsu
         if self.fallback is not None and self.clock() < self._paused_until:
-            cached = self._cache_path(speakable(text))
+            cached = self._cache_path(self.prepare(text))
             if cached is not None and cached.is_file():
                 return cached.read_bytes()  # anksčiau įgarsinta Gemini – groja iš talpyklos
             return self.fallback.synthesize(text)
@@ -194,14 +254,14 @@ class GeminiTTS(EdgeTTS):
             if _quota_exhausted(exc):
                 # Kitaip kiekvienas atsakymas pirma laukdavo Gemini atsisakymo ir tik tada kalbėdavo Edge balsu
                 self._paused_until = self.clock() + QUOTA_PAUSE_S
-                log.warning("Gemini balso dienos limitas išnaudotas – %d val. kalbu atsarginiu balsu",
-                            QUOTA_PAUSE_S // 3600)
+                log.warning("Gemini balsas atsisakė (%s) – %d min. kalbu atsarginiu balsu",
+                            exc, QUOTA_PAUSE_S // 60)
             else:
                 log.warning("Gemini balsas neatsakė (%s) – kalbu atsarginiu balsu", exc)
             return self.fallback.synthesize(text)
 
 
-def design_voice(key: str, description: str, name: str, model: str = "gemini-3.8-flash-tts",
+def design_voice(key: str, description: str, name: str, model: str = DEFAULT_MODEL,
                  language_code: str = DESIGN_LANG, http: httpx.Client | None = None) -> tuple[str, bytes]:
     """Sukuria ir išsaugo Gemini projekte naują balsą pagal aprašymą. Grąžina (voice_... id, pavyzdys WAV)."""
     http = http or httpx.Client(timeout=90.0)

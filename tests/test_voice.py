@@ -465,9 +465,9 @@ from jarvis.voice.tts import EdgeTTS  # noqa: E402
 def test_tts_cache_skips_second_download(tmp_path):
     calls = []
     tts = EdgeTTS(cache_dir=tmp_path, fetch=lambda t: calls.append(t) or b"mp3:" + t.encode())
-    assert tts.synthesize("Paleidžiu Raid.") == "mp3:Paleidžiu Raid.".encode()
-    assert tts.synthesize("**Paleidžiu Raid.**") == "mp3:Paleidžiu Raid.".encode()
-    assert calls == ["Paleidžiu Raid."]
+    assert tts.synthesize("Paleidžiu Raid.") == "mp3:Paleidžiu Reid.".encode()
+    assert tts.synthesize("**Paleidžiu Raid.**") == "mp3:Paleidžiu Reid.".encode()
+    assert calls == ["Paleidžiu Reid."]
 
 
 def test_tts_cache_depends_on_voice_and_skips_long_text(tmp_path):
