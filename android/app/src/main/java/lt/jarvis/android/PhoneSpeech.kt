@@ -42,7 +42,10 @@ class PhoneSpeech(context: Context) {
         if (locale.language == "lt" || locale.language == "en") {
             val prefs = Prefs(app)
             if (prefs.hasGeminiKey && runCatching { speakWithGemini(prefs, spoken, locale) }
-                    .onFailure { Log.w(TAG, "gemini", it) }.getOrDefault(false)
+                    .onFailure {
+                        Log.w(TAG, "gemini", it)
+                        WakeLog.add(app, "Gemini balsas nepavyko (${it.message}), kalba Android balsas")
+                    }.getOrDefault(false)
             ) return true
         }
         return speakAndroid(spoken, locale)
