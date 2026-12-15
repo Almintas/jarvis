@@ -183,7 +183,7 @@ def client(tmp_path, apps, log):
 
 
 @pytest.mark.parametrize("headers", [{}, {"Authorization": "Bearer wrong"}, {"Authorization": TOKEN}])
-@pytest.mark.parametrize("method,path", [("get", "/health"), ("post", "/command"), ("get", "/log"), ("get", "/docs")])
+@pytest.mark.parametrize("method,path", [("post", "/command"), ("get", "/log"), ("get", "/docs")])
 def test_every_request_needs_token(client, headers, method, path):
     r = getattr(client, method)(path, headers=headers, **({"json": {"text": "paleisk Raid"}} if method == "post" else {}))
     assert r.status_code == 401
@@ -200,8 +200,13 @@ def test_command_with_token_goes_to_claude(client, log):
 
 
 def test_failed_auth_is_logged(client, log):
-    client.get("/health")
+    client.get("/health", headers={"Authorization": "Bearer neteisingas"})
     assert log.tail()[-1]["event"] == "auth_failed"
+
+
+def test_health_opens_in_browser_but_checks_wrong_token(client):
+    assert client.get("/health").json() == {"status": "ok"}  # naršyklė, be slaptažodžio
+    assert client.get("/health", headers={"Authorization": "Bearer neteisingas"}).status_code == 401
 
 
 # ---------- nustatymai ----------

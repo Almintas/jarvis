@@ -19,6 +19,14 @@ ROOT = Path(__file__).resolve().parent.parent
 MAX_BYTES = 1_000_000
 BACKUPS = 3
 FORMAT = "%(asctime)s %(levelname)-7s %(name)s: %(message)s"
+# httpx kiekvieną užklausą rašo INFO lygiu: telefono apklausa kas 2 s užpildydavo žurnalą (4500 eilučių per
+# vakarą), o kalendoriaus užklausose matėsi slaptas iCal adresas. Rašome tik jų įspėjimus ir klaidas.
+QUIET = ("httpx", "httpcore", "hpack", "websockets")
+
+
+def quiet_noisy_loggers() -> None:
+    for name in QUIET:
+        logging.getLogger(name).setLevel(logging.WARNING)
 
 
 def log_dir() -> Path:
@@ -46,6 +54,7 @@ def setup(name: str) -> None:
     handler = file_handler(name)
     if handler is None:
         return
+    quiet_noisy_loggers()
     root = logging.getLogger()
     root.addHandler(handler)
     if root.level > logging.INFO or root.level == logging.NOTSET:
@@ -89,4 +98,6 @@ def uvicorn_config(name: str) -> dict:
     config["loggers"]["uvicorn"]["handlers"] = [*config["loggers"]["uvicorn"].get("handlers", []), "file"]
     # Jarvio moduliai (jarvis.*) rašo per šakninį logger'į: į konsolę ir į failą
     config["root"] = {"handlers": ["default", "file"], "level": "INFO"}
+    for name in QUIET:
+        config["loggers"][name] = {"level": "WARNING"}
     return config

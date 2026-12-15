@@ -372,6 +372,10 @@ def create_app(
         if request.method == "GET" and request.url.path in PUBLIC_PATHS:
             return await call_next(request)
         header = request.headers.get("authorization", "")
+        if request.method == "GET" and request.url.path == "/health" and not header:
+            # Naršyklėje (be slaptažodžio) galima patikrinti, ar serveris veikia. Telefonas siunčia
+            # slaptažodį – jam neteisingas vis tiek grąžina 401, todėl ryšio patikra telefone lieka tikra.
+            return await call_next(request)
         scheme, _, given = header.partition(" ")
         if scheme.lower() != "bearer" or not secrets.compare_digest(given.encode(), settings.token.encode()):
             client = request.client.host if request.client else "?"
