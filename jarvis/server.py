@@ -140,6 +140,8 @@ class StateIn(BaseModel):
 DUPLICATE_WINDOW_S = 8.0
 # Kiek panašūs turi būti du skirtingų įrenginių tekstai, kad laikytume juos tuo pačiu sakiniu
 SIMILAR_RATIO = 0.7
+# Kompiuterio balso klientas (jarvis.voice): HUD būseną „kalbu“ praneša pats, kai pradeda groti garsą
+VOICE_SOURCE = "voice"
 
 
 def _norm(text: str) -> str:
@@ -291,6 +293,8 @@ def create_app(
             brain = ProBrain(launcher, log, settings.model, toolbox)
     try:
         brain.context = lambda: personality.context() + "\n\n" + daily.context() + "\n\n" + notes.context()
+        if hasattr(brain, "status"):
+            brain.status = lambda text: hub.publish("thinking", text)
     except AttributeError:
         pass
 
@@ -372,7 +376,9 @@ def create_app(
     def health_check() -> dict:
         return {"status": "ok"}
 
-    def run_command(text: str, b) -> CommandOut:
+    def run_command(text: str, b, announce: bool = True) -> CommandOut:
+        """announce=False – kompiuterio balso klientas pats praneš „kalbu“, kai garsas tikrai prasidės
+        (kitaip HUD rodydavo „kalbu“ dar ~5 s, kol balsas buvo įgarsinamas)."""
         log.write("command", text=text)
         started = time.monotonic()  # kiek užtrunka atsakymas – žurnale matosi lėtos komandos
         personality.observe(text)
@@ -380,7 +386,8 @@ def create_app(
         reply = router.handle(text)
         if reply is not None:
             log.write("reply", text=text, reply=reply.text, via="router", ms=round((time.monotonic() - started) * 1000))
-            hub.publish("speaking", reply.text)
+            if announce:
+                hub.publish("speaking", reply.text)
             remember_turn(text, reply.text)
             return CommandOut(reply=reply.text, actions=reply.actions, lang=reply.lang, interpret=reply.interpret)
         hub.publish("thinking")
@@ -397,7 +404,8 @@ def create_app(
             raise HTTPException(status.HTTP_502_BAD_GATEWAY, _explain(exc, message)) from exc
         log.write("reply", text=text, reply=reply.text, via=settings.brain, ms=round((time.monotonic() - started) * 1000))
         learned.observe(text, reply.actions)
-        hub.publish("speaking", reply.text)
+        if announce:
+            hub.publish("speaking", reply.text)
         remember_turn(text, reply.text)
         return CommandOut(reply=reply.text, actions=reply.actions)
 
@@ -417,7 +425,7 @@ def create_app(
                               lang=out.lang if out else None, interpret=out.interpret if out else None)
         out = None
         try:
-            out = run_command(text, b)
+            out = run_command(text, b, announce=source != VOICE_SOURCE)
             return out
         finally:
             dup_guard.done(text, source, out)

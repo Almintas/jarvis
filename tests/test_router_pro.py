@@ -187,3 +187,22 @@ def test_pro_brain_uses_low_effort(apps, log, fake_sdk):
     fake_sdk["make_query"](None, result="Gerai.")
     ProBrain(Recorder().launcher(apps), log).handle("labas")
     assert fake_sdk["options"].effort == "low"
+
+
+def test_pro_brain_reports_web_search_to_hud(apps, log, monkeypatch):
+    import claude_agent_sdk as sdk
+
+    async def fake_query(prompt, options):
+        async for _ in prompt:
+            pass
+        yield sdk.AssistantMessage(content=[sdk.ToolUseBlock(id="t1", name="WebSearch", input={"query": "orai"})],
+                                   model="m")
+        yield sdk.ResultMessage(subtype="success", duration_ms=1, duration_api_ms=1, is_error=False,
+                                num_turns=1, session_id="s", result="Rytoj snigs.")
+
+    monkeypatch.setattr(sdk, "query", fake_query)
+    brain = ProBrain(Recorder().launcher(apps), log)
+    seen = []
+    brain.status = seen.append
+    assert brain.handle("koks rytoj oras").text == "Rytoj snigs."
+    assert seen == ["Ieškau internete…"]

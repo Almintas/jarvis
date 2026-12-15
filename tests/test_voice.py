@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import time
 
 import httpx
 import numpy as np
@@ -637,3 +638,52 @@ def test_hotwords_include_extra_words_from_env(monkeypatch):
     monkeypatch.setenv("JARVIS_STT_HOTWORDS", "Plarium Samoška")
     assert "Siurbikas" in hotwords() and hotwords().endswith("Plarium Samoška")
     assert "Jarvis" not in hotwords()  # kitaip triukšme kiltų netikri pažadinimai
+
+
+class SlowAPI(FakeAPI):
+    def __init__(self, delay, **kw):
+        super().__init__(**kw)
+        self.delay = delay
+
+    def command(self, text):
+        time.sleep(self.delay)
+        return super().command(text)
+
+
+def test_slow_answer_says_minute_first():
+    """Kol Claude galvoja, Jarvis pasako „Minutėlę.“ ar panašiai – žmogus žino, kad buvo išgirstas."""
+    from jarvis.voice.assistant import THINKING_PHRASES
+
+    a = make(api=SlowAPI(0.3))
+    a.thinking_after_s = 0.05
+    assert a.ask("koks rytoj oras") is True
+    assert a.tts.said[0] in THINKING_PHRASES and a.tts.said[-1] == "Paleidžiu Raid: Shadow Legends."
+    assert a.api.states[0][0] == "thinking"  # užpildas nerodomas kaip „kalbu“
+
+
+def test_fast_answer_has_no_filler():
+    a = make()
+    a.ask("paleisk raid")
+    assert a.tts.said == ["Paleidžiu Raid: Shadow Legends."]
+
+
+def test_long_answer_starts_speaking_after_first_sentence():
+    from jarvis.voice.assistant import split_first_sentence
+
+    text = ("Rytoj Vilniuje bus šalta ir snigs. Naktį iki minus šešių laipsnių, dieną apie minus du, "
+            "vakare vėjas sustiprės.")
+    first, rest = split_first_sentence(text)
+    assert first == "Rytoj Vilniuje bus šalta ir snigs." and rest.startswith("Naktį")
+    assert split_first_sentence("Paleidžiu Raid. Sėkmės.") == ("Paleidžiu Raid. Sėkmės.", "")
+    a = make(api=FakeAPI(reply=text))
+    a.ask("koks oras")
+    assert a.tts.said == [first, rest] and len(a.speaker.played) == 2
+    assert [s[0] for s in a.api.states] == ["speaking", "speaking"]
+
+
+def test_voice_client_command_does_not_show_speaking_early(vclient):
+    """Kompiuterio balso klientas „kalbu“ praneša pats, kai garsas tikrai prasideda."""
+    vclient.post("/command", json={"text": "paleisk raid"}, headers={**AUTH, "X-Jarvis-Source": "voice"})
+    assert vclient.get("/state", headers=AUTH).json()["state"] != "speaking"
+    vclient.post("/command", json={"text": "uždaryk raid"}, headers=AUTH)
+    assert vclient.get("/state", headers=AUTH).json()["state"] == "speaking"
