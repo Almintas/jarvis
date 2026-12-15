@@ -38,14 +38,15 @@ object GeminiVoice {
         try {
             conn.requestMethod = "POST"
             conn.connectTimeout = 10_000
-            conn.readTimeout = 30_000
+            // Gemini įgarsina kelias sekundes; ilgiau laukti neverta – tada kalba telefono balsas
+            conn.readTimeout = 15_000
             conn.setRequestProperty("x-goog-api-key", key)
             conn.setRequestProperty("Content-Type", "application/json")
             conn.doOutput = true
             val bytes = requestBody(text, voice).toString().toByteArray()
             conn.setFixedLengthStreamingMode(bytes.size)
             conn.outputStream.use { it.write(bytes) }
-            if (conn.responseCode !in 200..299) throw IOException("Gemini TTS ${conn.responseCode}")
+            if (conn.responseCode !in 200..299) throw GeminiVoiceException(conn.responseCode)
             val (data, mime) = findAudio(JSONObject(conn.inputStream.use { String(it.readBytes()) })) ?: return null
             val raw = Base64.decode(data, Base64.DEFAULT)
             return VoiceFx.readWav(raw) ?: Pcm(pcmFromL16(raw), rateOf(mime))
@@ -76,4 +77,9 @@ object GeminiVoice {
     private fun pcmFromL16(raw: ByteArray) = ShortArray(raw.size / 2) {
         ((raw[it * 2].toInt() and 0xff) or (raw[it * 2 + 1].toInt() shl 8)).toShort()
     }
+}
+
+/** Gemini balso klaida; 429 – minutės limitas ar pasibaigęs kreditas (tada kurį laiką kalbama telefono balsu). */
+class GeminiVoiceException(val code: Int) : IOException("Gemini TTS $code") {
+    val quota: Boolean get() = code == 429
 }

@@ -24,6 +24,7 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import java.util.concurrent.Callable
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
@@ -63,6 +64,9 @@ class JarvisService : Service() {
     private var audioThread: Thread? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private val background = Executors.newSingleThreadExecutor()
+    // Komanda vykdoma čia, kol garso gija prireikus sako „Minutėlę.“; čia ir įgarsinama atsakymo tąsa
+    private val thinking = Executors.newCachedThreadPool()
+    @Volatile private var fillersWarm = false
     private lateinit var prefs: Prefs
     private lateinit var replyCache: ReplyCache
     private lateinit var phoneBrain: PhoneBrain
@@ -133,6 +137,7 @@ class JarvisService : Service() {
     override fun onDestroy() {
         stopListening()
         background.shutdown()
+        thinking.shutdownNow()
         hearing.shutdownNow()
         monitor.shutdownNow()
         phoneSpeech?.close()
@@ -260,6 +265,7 @@ class JarvisService : Service() {
             serverDownUntil = 0L
             reportedAt = 0L // kompiuteris vėl pasiekiamas: pranešime, ar esame namie
         }
+        warmFillers(online)
         // Režime „Jarvis“ vardą atpažįsta kompiuteris, todėl be jo klausomasi „Hey Jarvis“ telefone
         if (prefs.wakeMode == Prefs.WAKE_NAME && running.get()) reload.set(true)
         if (running.get() && JarvisStatus.state.value.phase == Phase.WAITING) setPhase(Phase.WAITING)
@@ -457,7 +463,7 @@ class JarvisService : Service() {
                     JarvisStatus.update { it.copy(heard = heard.text, reply = "") }
                     setPhase(Phase.THINKING)
                     try {
-                        if (!handleOnPhone(heard.command, api)) more = respond(api, api.command(heard.command))
+                        if (!handleOnPhone(heard.command, api)) more = respond(api, command(api, heard.command))
                     } catch (e: Exception) {
                         Log.e(TAG, "command", e)
                         if (isUnreachable(e)) {
@@ -493,13 +499,7 @@ class JarvisService : Service() {
         JarvisStatus.update { it.copy(reply = r.reply, error = "") }
         if (prefs.speakReplies && r.reply.isNotBlank()) {
             setPhase(Phase.SPEAKING)
-            try {
-                ReplyPlayer(this).playBlocking(replyCache.get(r.reply, r.lang) { api.speak(it, r.lang) })
-            } catch (e: Exception) {
-                // Leono balsas nepasiekiamas: kalba telefono balsas
-                Log.w(TAG, "speak", e)
-                speakOnPhone(r.reply, r.lang)
-            }
+            playReply(api, r.reply, r.lang)
         }
         api.setState("idle")
         r.interpret?.let { lang ->
@@ -507,6 +507,75 @@ class JarvisService : Service() {
             return false
         }
         return prefs.followUp
+    }
+
+    /**
+     * Komanda kompiuteriui. Jei atsakymo nėra per 1,5 s – „Minutėlę.“ (iš talpyklos, skamba iškart),
+     * po 9 s – „Dar ieškau, minutėlę.“, kad būtų aišku, jog Jarvis girdėjo ir dirba.
+     */
+    private fun command(api: JarvisApi, text: String): VoiceReply {
+        val started = System.currentTimeMillis()
+        return withFiller(api) { api.command(text) }.also {
+            WakeLog.add(this, "Atsakymas per %.1f s".format((System.currentTimeMillis() - started) / 1000.0))
+        }
+    }
+
+    private fun <T> withFiller(api: JarvisApi?, work: () -> T): T {
+        if (!prefs.speakReplies) return work()
+        return Thinking.withFiller(thinking, { text -> sayFiller(text, api) }, work = work)
+    }
+
+    /** „Minutėlę.“ kol galvojama: kompiuterio balsu (talpykloje), be kompiuterio – telefono balsu. */
+    private fun sayFiller(text: String, api: JarvisApi?) {
+        setPhase(Phase.SPEAKING)
+        try {
+            if (api != null && laptopOnline) ReplyPlayer(this).playBlocking(replyCache.get(text, api::speak))
+            else speakOnPhone(text)
+        } catch (e: Exception) {
+            Log.w(TAG, "filler", e)
+        } finally {
+            setPhase(Phase.THINKING)
+        }
+    }
+
+    /** „Minutėlę.“ ir kitos frazės įgarsinamos iš anksto, kad kalbant skambėtų iškart. */
+    private fun warmFillers(online: Boolean) {
+        if (!prefs.speakReplies) return
+        runCatching {
+            thinking.execute {
+                if (online && !fillersWarm && prefs.isConfigured) {
+                    val api = JarvisApi(prefs.serverUrl, prefs.token)
+                    fillersWarm = Thinking.ALL.all { p -> runCatching { replyCache.get(p, api::speak) }.isSuccess }
+                } else if (!online) {
+                    speech().warm(Thinking.ALL)
+                }
+            }
+        }
+    }
+
+    /**
+     * Atsakymas kompiuterio balsu. Ilgas – dalimis: pirmas sakinys groja, kol kompiuteris įgarsina likusį tekstą.
+     * Kompiuterio balsas nepasiekiamas – kalba telefono balsas.
+     */
+    private fun playReply(api: JarvisApi, text: String, lang: String?) {
+        val (first, rest) = Thinking.splitFirstSentence(text)
+        val next = if (rest.isNotEmpty()) thinking.submit(Callable { replyCache.get(rest, lang) { api.speak(it, lang) } }) else null
+        val audio = try {
+            replyCache.get(first, lang) { api.speak(it, lang) }
+        } catch (e: Exception) {
+            Log.w(TAG, "speak", e)
+            next?.cancel(true)
+            speakOnPhone(text, lang)
+            return
+        }
+        ReplyPlayer(this).playBlocking(audio)
+        if (next == null) return
+        try {
+            ReplyPlayer(this).playBlocking(next.get(2, TimeUnit.MINUTES))
+        } catch (e: Exception) {
+            Log.w(TAG, "speak rest", e)
+            speakOnPhone(rest, lang)
+        }
     }
 
     /** Po atsakymo: dar kelias sekundes klausomės tęsinio (garso gijoje). */
@@ -595,7 +664,7 @@ class JarvisService : Service() {
         }
         // Siurblys ir televizorius tiesiai iš telefono (namų Wi-Fi), kai kompiuteris išjungtas.
         // Ne namie jų pasiekti negalima: pasakome kodėl, užuot laukę, kol baigsis ryšio bandymai.
-        if (atHome == false && HomeCommands.parse(command, home.vacuumName) != null) {
+        if (atHome == false && home.parse(command) != null) {
             JarvisStatus.update { it.copy(reply = HomeRemote.AWAY, error = "") }
             say(HomeRemote.AWAY, null)
             return prefs.followUp
@@ -621,7 +690,7 @@ class JarvisService : Service() {
             say(reply, null)
             return prefs.followUp
         }
-        val reply = phoneBrain.answer(command)
+        val reply = withFiller(null) { phoneBrain.answer(command) }
         JarvisStatus.update { it.copy(reply = reply, error = "") }
         if (prefs.speakReplies && reply.isNotBlank()) {
             setPhase(Phase.SPEAKING)
@@ -659,8 +728,11 @@ class JarvisService : Service() {
         }, seconds, TimeUnit.SECONDS)
     }
 
+    @Synchronized
+    private fun speech(): PhoneSpeech = phoneSpeech ?: PhoneSpeech(this).also { phoneSpeech = it }
+
     private fun speakOnPhone(text: String, lang: String? = null) {
-        val tts = phoneSpeech ?: PhoneSpeech(this).also { phoneSpeech = it }
+        val tts = speech()
         val ok = if (lang == null || lang == "lt") tts.speakBlocking(text)
         else tts.speakBlocking(text, PhoneTranslator.locale(lang))
         if (!ok) fail("Telefono balsas neveikia: patikrinkite Nustatymai → Teksto į kalbą išvestis")
@@ -836,7 +908,7 @@ class JarvisService : Service() {
                 }
                 background.execute { api.setState("idle") }
             } else if (!handleOnPhone(text, api)) {
-                more = respond(api, api.command(text))
+                more = respond(api, command(api, text))
             }
         } catch (e: Exception) {
             Log.e(TAG, "command", e)

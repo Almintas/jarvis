@@ -470,7 +470,9 @@ class LgTv:
         if not self.ip:
             return None
         return {"ip": self.ip, "mac": self._known_mac(), "kind": self.kind,
-                "client_key": self.webos._state().get("client_key", ""), "netcast_key": self.netcast.key}
+                "client_key": self.webos._state().get("client_key", ""), "netcast_key": self.netcast.key,
+                # telefonas be kompiuterio irgi gali pasirinkti YouTube paskyrą („pasirink Ingridos paskyrą“)
+                "youtube_accounts": list(self.accounts)}
 
     def tool(self) -> Tool:
         return tool(

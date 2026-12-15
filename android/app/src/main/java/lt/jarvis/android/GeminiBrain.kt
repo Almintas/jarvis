@@ -64,7 +64,7 @@ class GeminiBrain(private val tools: PhoneTools) {
                     400 -> if ("API key" in e.message.orEmpty()) "Gemini raktas netinka. Patikrinkite jį nustatymuose."
                     else "Gemini nesuprato užklausos."
                     401, 403 -> "Gemini raktas netinka. Patikrinkite jį nustatymuose."
-                    429 -> "Šiandien nemokamų Gemini užklausų limitas baigėsi arba klausiama per dažnai. Pabandykite vėliau."
+                    429 -> "Gemini užklausų limitas baigėsi arba klausiama per dažnai. Pabandykite po minutės."
                     else -> "Gemini grąžino klaidą ${e.code}."
                 },
                 false,

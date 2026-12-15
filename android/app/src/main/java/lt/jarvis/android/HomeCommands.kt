@@ -32,8 +32,44 @@ object HomeCommands {
 
     private fun startsAny(w: String, prefixes: List<String>) = prefixes.any { w.startsWith(it) }
 
-    fun parse(text: String, vacuumName: String = "Siurbikas"): HomeCommand? =
-        vacuum(text, vacuumName) ?: tv(text)
+    /** @param accounts YouTube paskyrų vardai ta tvarka, kaip televizorius rodo „Kas žiūri?“ lange. */
+    fun parse(text: String, vacuumName: String = "Siurbikas", accounts: List<String> = emptyList()): HomeCommand? =
+        vacuum(text, vacuumName) ?: tv(text, accounts)
+
+    private val ORDINALS = listOf("pirm" to 1, "antr" to 2, "trec" to 3, "ketvirt" to 4, "penkt" to 5)
+    private val ACCOUNT_SKIP = listOf("paskyr", "profil", "akaunt", "account", "youtub", "pasirink", "rinkis", "isrink")
+
+    /** „Ingrida“, „Ingridos“, „antrą“, „2“ -> paskyros eilės numeris (nuo 1) arba null (kaip jarvis/tv.py). */
+    fun accountIndex(value: String, accounts: List<String>): Int? {
+        val words = value.split(Regex("\\s+")).map { plain(it) }.filter { it.isNotEmpty() }
+        for (w in words) {
+            if (w.all(Char::isDigit)) w.toIntOrNull()?.takeIf { it in 1..9 }?.let { return it }
+            ORDINALS.firstOrNull { w.startsWith(it.first) }?.let { return it.second }
+        }
+        accounts.forEachIndexed { i, name ->
+            val first = name.trim().split(Regex("\\s+")).firstOrNull()?.let { plain(it) }.orEmpty()
+            val stem = first.take(maxOf(4, first.length - 2))
+            if (stem.isNotEmpty() && words.any { it.startsWith(stem) || it == first }) return i + 1
+        }
+        return null
+    }
+
+    /** „pasirink Ingridos paskyrą“, „YouTube antra paskyra“, „televizoriuje pasirink Almintą“. */
+    private fun account(toks: List<Pair<String, String>>, tv: Boolean, accounts: List<String>): HomeCommand? {
+        val words = toks.map { it.second }
+        val aboutAccount = words.any { w -> listOf("paskyr", "profil", "akaunt", "account").any { w.startsWith(it) } }
+        val youtube = words.any { it.startsWith("youtub") || it in setOf("jutub", "jutuba", "jutube") }
+        val choose = words.any { w -> listOf("pasirink", "rinkis", "isrink").any { w.startsWith(it) } }
+        val cands = toks.filter { (o, p) -> ACCOUNT_SKIP.none { p.startsWith(it) } && accountIndex(o, accounts) != null }
+        val names = cands.filter { (_, p) -> !p.all(Char::isDigit) && ORDINALS.none { p.startsWith(it.first) } }
+            .map { it.first }
+        val value = when {
+            aboutAccount && cands.isNotEmpty() && (tv || youtube || choose) -> names.firstOrNull() ?: cands.first().first
+            choose && names.isNotEmpty() -> names.first() // „pasirink Ingridą“: tik su žinomu vardu
+            else -> return null
+        }
+        return HomeCommand.Tv("youtube_account", value.trim(' ', ',', '.', '?', '!'))
+    }
 
     private fun vacuum(text: String, name: String): HomeCommand? {
         val words = text.split(Regex("\\s+")).map { plain(it) }.filter { it.isNotEmpty() && it !in FILLER }
@@ -52,12 +88,13 @@ object HomeCommands {
         return HomeCommand.Vacuum(act)
     }
 
-    private fun tv(text: String): HomeCommand? {
+    private fun tv(text: String, accounts: List<String>): HomeCommand? {
         val toks = text.split(Regex("\\s+"))
             .map { it.trim(',', '.', '!', '?', ':', ';', '„', '“', '"') to plain(it) }
             .filter { it.second.isNotEmpty() && it.second !in FILLER }
         if (toks.isEmpty() || toks.size > 9) return null
         val tvIdx = toks.indices.filter { startsAny(toks[it].second, TV_WORDS) || toks[it].second in setOf("tv", "lg") }
+        account(toks, tvIdx.isNotEmpty(), accounts)?.let { return it }
         if (tvIdx.isEmpty()) return null
         val restToks = toks.filterIndexed { i, _ -> i !in tvIdx }
         val rest = restToks.map { it.second }
