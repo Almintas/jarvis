@@ -96,6 +96,37 @@ def test_daily_limit_pauses_gemini_instead_of_asking_every_time(tmp_path):
     assert len(calls) == 2  # mokamame plane 429 – trumpam; netrukus bandoma vėl
 
 
+def test_daily_limit_switches_to_same_voice_on_spare_model(tmp_path):
+    """Logai: „limit: 100 requests per day … retry in 12h41m54s“ – balsas neturi virsti Edge balsu."""
+    from jarvis.voice.gemini_tts import retry_after_s
+
+    asked = []
+
+    def handler(request):
+        model = request.read().decode()
+        asked.append("lite" if "flash-lite" in model else "flash")
+        if "flash-lite" in model:
+            return httpx.Response(200, json={"outputs": [{"type": "audio", "data": "UklGRg==", "mime_type": "audio/wav"}]})
+        return httpx.Response(429, json={"error": {"message": "Rate limit exceeded for model gemini-3.8-flash-tts "
+                                                              "(limit: 100 requests per day on Tier 1). Please retry "
+                                                              "in 12h41m54s or upgrade your tier."}})
+
+    edge = EdgeTTS(cache_dir=None, fetch=lambda t, v=None: b"edge")
+    spare = GeminiTTS("k", model="lite", cache_dir=tmp_path, fallback=edge, http=client(handler),
+                      apply_fx=lambda d: d, fx=True)
+    tts = GeminiTTS("k", cache_dir=tmp_path, fallback=spare, http=client(handler), apply_fx=lambda d: d, fx=True)
+    now = [0.0]
+    tts.clock = lambda: now[0]
+    assert tts.synthesize("Labas") != b"edge"
+    assert asked == ["flash", "lite"]
+    now[0] = 3 * 3600.0  # po 3 val. pagrindinis modelis vis dar ilsisi (Gemini sakė 12 val.)
+    tts.synthesize("Kitas sakinys")
+    assert asked == ["flash", "lite", "lite"]
+    assert retry_after_s(Exception("Please retry in 12h41m54s")) == 12 * 3600 + 41 * 60 + 54
+    assert retry_after_s(Exception("Please retry in 32s")) == 32
+    assert retry_after_s(Exception("quota")) == 0
+
+
 def test_translation_uses_edge_voice_of_that_language():
     edge = EdgeTTS(cache_dir=None, fetch=lambda t, v=None: f"edge:{v}".encode())
     tts = GeminiTTS("k", cache_dir=None, fallback=edge, http=client(lambda r: httpx.Response(500)),
@@ -143,7 +174,10 @@ def test_jarvis_voice_needs_key_and_picks_saved_voice(monkeypatch, tmp_path):
     vs = load_voice_settings(tmp_path / "nera.env")
     assert vs.gemini_voice == "voice_mine"
     tts = make_tts(vs)
-    assert isinstance(tts, GeminiTTS) and tts.fallback.voice == "lt-LT-LeonasNeural"
+    # baigus dienos limitą – tas pats balsas per kitą Gemini modelį, tik tada Edge
+    assert isinstance(tts, GeminiTTS) and isinstance(tts.fallback, GeminiTTS)
+    assert tts.fallback.model == "gemini-3.8-flash-lite-tts" and tts.fallback.gemini_voice == "voice_mine"
+    assert tts.fallback.fallback.voice == "lt-LT-LeonasNeural"
     monkeypatch.setenv("JARVIS_VOICE", "leonas")
     assert not isinstance(make_tts(load_voice_settings(tmp_path / "nera.env")), GeminiTTS)
 
