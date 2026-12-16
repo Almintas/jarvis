@@ -71,7 +71,9 @@ object PhoneCommands {
                 .replace(rx("\\b(telefone|telefono|mano|programėlę|programėlė|programą|aplikaciją|appsą)\\b"), " ")
                 .replace(rx("\\s+"), " ")
                 .trim()
-            if (name.isNotEmpty()) return PhoneCommand.OpenApp(name, saidPhone)
+            // „įjunk Go3“ be „telefone“ – Go3 televizoriuje (HomeCommands), „įjunk Go3 telefone“ – čia
+            val go3 = HomeCommands.go3Word(name.split(' ').map { HomeCommands.plain(it) }).isNotEmpty()
+            if (name.isNotEmpty() && (saidPhone || !go3)) return PhoneCommand.OpenApp(name, saidPhone)
         }
         return null
     }

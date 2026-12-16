@@ -220,7 +220,8 @@ def test_home_devices_export(tmp_path):
     r = c.get("/home/devices", headers={"Authorization": f"Bearer {TOKEN}"})
     data = r.json()
     assert data["tv"] == {"ip": "192.168.1.60", "mac": "A8:23:FE:12:34:56", "kind": "webos",
-                          "client_key": "KEY123", "netcast_key": "", "youtube_accounts": []}
+                          "client_key": "KEY123", "netcast_key": "", "youtube_accounts": [],
+                          "go3_app": "", "go3_profiles": [], "go3_channels": []}
     assert data["vacuum"]["token"] == DEVICE_TOKEN and data["vacuum"]["model"] == "xiaomi.vacuum.c102gl"
     assert data["vacuum"]["spec"]["start"] == [2, 1] and data["vacuum"]["spec"]["dock"] == [3, 1]
     assert c.get("/home/devices").status_code == 401
@@ -289,3 +290,120 @@ def test_match_ignores_other_commands(tmp_path, text):
     tv, _, _ = make_tv(tmp_path, accounts="Almintas,Ingrida")
     found = tv.match(text)
     assert not found or found[1]["action"] != "youtube_account"
+
+
+# ---------------- Go3 ----------------
+
+GO3 = dict(go3_profiles="Almintas, Ingrida, Vaikai", go3_channels="LRT, LNK, TV3, BTV, LRT Plius, TV6")
+
+
+def test_go3_open_remembers_app_id(tmp_path):
+    tv, fake, _ = make_tv(tmp_path, FakeTv(foreground="com.webos.app.livetv"))
+    assert tv.run("go3") == "Atidarau Go3 televizoriuje."
+    assert fake.sent[-1]["payload"] == {"id": "lt.go3.tv"}
+    assert json.loads((tmp_path / "lg_tv.json").read_text())["go3_app"] == "lt.go3.tv"
+    fake.sent.clear()
+    tv.run("go3")
+    assert "ssap://com.webos.applicationManager/listApps" not in fake.uris()  # ID jau žinomas
+
+
+def test_go3_profile_restarts_app_and_picks(tmp_path):
+    tv, fake, _ = make_tv(tmp_path, FakeTv(foreground="lt.go3.tv"), **GO3)
+    assert tv.run("go3_profile", "Ingridos") == "Įjungiu Go3, profilis „Ingrida“."
+    # jau atidarytas Go3 paleidžiamas iš naujo, kad atsirastų profilių langas
+    uris = fake.uris()
+    assert uris.index("ssap://system.launcher/close") + 1 == uris.index("ssap://system.launcher/launch")
+    assert fake.pressed == ["LEFT"] * 5 + ["RIGHT", "ENTER"]
+    fake.pressed.clear()
+    assert tv.run("go3_profile", "trečią") == "Įjungiu Go3, profilis „Vaikai“."
+    assert fake.pressed[-3:] == ["RIGHT", "RIGHT", "ENTER"]
+    with pytest.raises(ToolError, match="Almintas, Ingrida, Vaikai"):
+        tv.run("go3_profile", "Petras")
+
+
+def test_go3_channel_by_name_and_number(tmp_path):
+    tv, fake, _ = make_tv(tmp_path, FakeTv(foreground="lt.go3.tv"), **GO3)
+    assert tv.run("go3_channel", "TV3") == "Go3 perjungiu į TV3."
+    assert fake.pressed == ["3"]
+    assert "ssap://system.launcher/launch" not in fake.uris()  # Go3 jau rodo
+    fake.pressed.clear()
+    assert tv.run("go3_channel", "LRT Plius") == "Go3 perjungiu į LRT Plius."
+    assert fake.pressed == ["5"]
+    fake.pressed.clear()
+    assert tv.run("go3_channel", amount=12) == "Go3 perjungiu į 12 kanalą."
+    assert fake.pressed == ["1", "2"]
+    with pytest.raises(ToolError, match="LRT, LNK"):
+        tv.run("go3_channel", "Discovery")
+
+
+def test_go3_channel_opens_go3_and_skips_profile_picker(tmp_path):
+    tv, fake, _ = make_tv(tmp_path, FakeTv(foreground="com.webos.app.livetv"), **GO3)
+    tv.run("go3_channel", "LNK")
+    assert "ssap://system.launcher/launch" in fake.uris()
+    assert fake.pressed == ["ENTER", "2"]
+
+
+def test_channel_keys_go_to_go3_when_it_is_open(tmp_path):
+    tv, fake, _ = make_tv(tmp_path, FakeTv(foreground="lt.go3.tv"))
+    assert tv.run("channel_up") == "Kitas Go3 kanalas."
+    assert tv.run("channel_down", amount=2) == "Ankstesnis Go3 kanalas."
+    assert fake.pressed == ["CHANNELUP", "CHANNELDOWN", "CHANNELDOWN"]
+    assert "ssap://tv/channelUp" not in fake.uris()
+    tv2, fake2, _ = make_tv(tmp_path / "b", FakeTv(foreground="com.webos.app.livetv"))
+    assert tv2.run("channel_up") == "Kitas kanalas."
+    assert fake2.uris()[-1] == "ssap://tv/channelUp"
+
+
+def test_youtube_account_phrase_picks_go3_profile_when_name_is_only_there(tmp_path):
+    tv, fake, _ = make_tv(tmp_path, FakeTv(foreground="lt.go3.tv"), accounts="Almintas", **GO3)
+    assert tv.match("pasirink Ingridos paskyrą") == ("lg_tv", {"action": "go3_profile", "value": "Ingridos", "amount": 0})
+    assert tv.match("pasirink Almintą")[1]["action"] == "youtube_account"
+    assert tv.run("youtube_account", "Ingridos") == "Įjungiu Go3, profilis „Ingrida“."
+
+
+@pytest.mark.parametrize("text,action,value", [
+    ("Jarvis, įjunk Go3", "go3", ""),
+    ("atidaryk go 3 televizoriuje", "go3", ""),
+    ("paleisk gou trys", "go3", ""),
+    ("Go3 Ingridos profilis", "go3_profile", "Ingridos"),
+    ("įjunk Go3 antrą profilį", "go3_profile", "antrą"),
+    ("Go3 pasirink Almintą", "go3_profile", "Almintą"),
+    ("Go3 įjunk LNK", "go3_channel", "LNK"),
+    ("go3 LRT plius", "go3_channel", "LRT Plius"),
+    ("Go3 TV trys", "go3_channel", "TV3"),
+    ("Go3 penktas kanalas", "go3_channel", "penktas"),
+    ("Go3 kanalas 12", "go3_channel", "12"),
+    ("Go3 kitas kanalas", "channel_up", ""),
+    ("Go3 ankstesnis kanalas", "channel_down", ""),
+    ("perjunk į TV3 kanalą", "go3_channel", "TV3"),
+    ("įjunk LRT kanalą", "go3_channel", "LRT"),
+    ("perjunk į LRT Plius", "go3_channel", "LRT Plius"),
+])
+def test_match_go3(tmp_path, text, action, value):
+    tv, _, _ = make_tv(tmp_path, **GO3)
+    assert tv.match(text) == ("lg_tv", {"action": action, "value": value, "amount": 0})
+
+
+@pytest.mark.parametrize("text", ["įjunk LRT", "kitas kanalas televizoriuje", "perjunk televizorių į HDMI 2",
+                                  "kokia mano Gmail paskyra"])
+def test_match_go3_leaves_other_commands(tmp_path, text):
+    tv, _, _ = make_tv(tmp_path, **GO3)
+    found = tv.match(text)
+    assert not found or not found[1]["action"].startswith("go3")
+
+
+def test_go3_channel_names_need_config(tmp_path):
+    tv, _, _ = make_tv(tmp_path)
+    assert tv.match("perjunk į TV3 kanalą") is None or tv.match("perjunk į TV3 kanalą")[1]["action"] != "go3_channel"
+    assert tv.match("Go3 penktas kanalas")[1] == {"action": "go3_channel", "value": "penktas", "amount": 0}
+    with pytest.raises(ToolError, match="JARVIS_TV_GO3_CHANNELS"):
+        make_tv(tmp_path, FakeTv(foreground="lt.go3.tv"))[0].run("go3_channel", "LNK")
+
+
+def test_server_routes_go3_to_tv(tmp_path):
+    tv, fake, _ = make_tv(tmp_path, FakeTv(foreground="com.webos.app.livetv"))
+    c = TestClient(create_app(make_settings(tmp_path), tv=tv))
+    auth = {"Authorization": f"Bearer {TOKEN}"}
+    r = c.post("/command", json={"text": "Jarvis, įjunk Go3"}, headers=auth)
+    assert r.json()["reply"] == "Atidarau Go3 televizoriuje."
+    assert LgTv().match("atidaryk Go3 telefone") is None

@@ -283,7 +283,8 @@ def mac_from_arp(ip: str) -> str:
 # ---------------- Televizorius ----------------
 
 ACTIONS = ["on", "off", "volume_up", "volume_down", "set_volume", "mute", "unmute", "channel_up", "channel_down",
-           "play", "pause", "open_app", "youtube", "youtube_account", "button", "input", "message", "pair", "status"]
+           "play", "pause", "open_app", "youtube", "youtube_account", "button", "input", "message", "pair", "status",
+           "go3", "go3_profile", "go3_channel"]
 
 # Pultelio mygtukai: lietuviški ir angliški pavadinimai -> webOS vardai
 BUTTONS = {
@@ -294,17 +295,44 @@ BUTTONS = {
 }
 ORDINALS = {"pirm": 1, "antr": 2, "trec": 3, "ketvirt": 4, "penkt": 5}
 PICKER_WAIT = 7.0  # kiek sekundžių laukti, kol atsidarys YouTube „Kas žiūri?“ langas
+GO3_WAIT = 10.0  # Go3 kraunasi lėčiau: kiek laukti, kol atsiras profilių langas
+GO3_HOME_WAIT = 6.0  # po profilio pasirinkimo, kol Go3 pradės rodyti tiesioginę TV
+# Skaičiai žodžiais kanalų pavadinimuose: „TV trys“ -> tv3
+DIGIT_WORDS = {"vienas": "1", "du": "2", "trys": "3", "tris": "3", "tri": "3", "keturi": "4", "penki": "5",
+               "sesi": "6", "septyni": "7", "astuoni": "8", "devyni": "9", "plius": "plus", "pliusas": "plus"}
+
+
+def _split_names(names: str | list[str]) -> list[str]:
+    if isinstance(names, str):
+        names = names.split(",")
+    return [n.strip() for n in names if n.strip()]
+
+
+def _channel_key(text: str) -> str:
+    """„LRT Plius“ -> lrtplus, „TV trys“ -> tv3: kanalų pavadinimų palyginimui."""
+    return "".join(DIGIT_WORDS.get(plain(w), plain(w)) for w in text.split())
+
+
+def go3_word(words: list[str]) -> list[int]:
+    """Žodžių, kurie sudaro „Go3“ („go3“, „go 3“, „gou trys“), indeksai; tuščia, jei Go3 nepaminėtas."""
+    for i, w in enumerate(words):
+        if w in ("go3", "gou3", "go3tv"):
+            return [i]
+        if w in ("go", "gou", "gol") and i + 1 < len(words) and words[i + 1] in ("3", "trys", "tris", "tri"):
+            return [i, i + 1]
+    return []
 
 
 class LgTv:
     def __init__(self, ip: str = "", mac: str = "", key: str = "", data_dir: Path | None = None,
                  kind: str = "auto", webos: WebOS | None = None, netcast: NetCast | None = None,
                  wake: Callable[[str], None] | None = None, find_video: Callable[[str], str | None] | None = None,
-                 arp: Callable[[str], str] | None = None, accounts: str | list[str] = ""):
+                 arp: Callable[[str], str] | None = None, accounts: str | list[str] = "",
+                 go3_profiles: str | list[str] = "", go3_channels: str | list[str] = ""):
         self.ip = ip.strip()
-        if isinstance(accounts, str):
-            accounts = accounts.split(",")
-        self.accounts = [a.strip() for a in accounts if a.strip()]
+        self.accounts = _split_names(accounts)
+        self.go3_profiles = _split_names(go3_profiles)  # Go3 profilių vardai ta tvarka, kaip ekrane (iš kairės)
+        self.go3_channels = _split_names(go3_channels)  # Go3 kanalai jų numerių tvarka: 1-as, 2-as...
         self.mac = mac.strip()
         self.kind = kind.strip().lower() or "auto"
         self.data_dir = Path(data_dir) if data_dir else None
@@ -373,6 +401,18 @@ class LgTv:
         return apps[close[0]] if close else None
 
     def _run_webos(self, action: str, value: str, amount: int) -> str:
+        if action == "go3":
+            self._go3_open(restart=False)
+            return "Atidarau Go3 televizoriuje."
+        if action == "go3_profile":
+            return self._go3_profile(value)
+        if action == "go3_channel":
+            return self._go3_channel(value, amount)
+        if action in ("channel_up", "channel_down") and self._foreground() == self._go3_app(required=False):
+            # Go3 tiesioginėje TV kanalus perjungia pultelio CH+/CH- mygtukai, ne televizoriaus imtuvas
+            n = max(1, min(amount or 1, 20))
+            self.webos.buttons(["CHANNELUP" if action == "channel_up" else "CHANNELDOWN"] * n)
+            return "Kitas Go3 kanalas." if action == "channel_up" else "Ankstesnis Go3 kanalas."
         step = max(1, min(amount or 3, 20))
         calls: dict[str, tuple[list[tuple[str, dict | None]], str]] = {
             "off": ([("ssap://system/turnOff", None)], "Išjungiu televizorių."),
@@ -435,8 +475,101 @@ class LgTv:
             return f"Paleidžiu YouTube televizoriuje: {value}." if video else "Atidarau YouTube televizoriuje."
         raise ToolError("Šios komandos televizorius nepalaiko.")
 
-    def account_index(self, value: str) -> int | None:
+    # ---------------- Go3 ----------------
+
+    def _foreground(self) -> str:
+        app = self.webos.requests([("ssap://com.webos.applicationManager/getForegroundAppInfo", None)])[0]
+        return str(app.get("appId", ""))
+
+    def _go3_app(self, required: bool = True) -> str:
+        """Go3 programėlės ID televizoriuje (randamas vieną kartą ir įsimenamas data/lg_tv.json)."""
+        known = self.webos._state().get("go3_app", "")
+        if known:
+            return known
+        found = self._installed_app("go3")
+        if not found:
+            if required:
+                raise ToolError("Televizoriuje neradau Go3 programėlės. Įdiekite ją iš LG Content Store.")
+            return ""
+        self.webos._save(go3_app=found[0])
+        return found[0]
+
+    def _go3_open(self, restart: bool) -> bool:
+        """Atidaro Go3. restart=True – iš naujo, kad atsirastų profilių langas. Grąžina True, jei teko paleisti."""
+        app = self._go3_app()
+        running = self._foreground() == app
+        if running and not restart:
+            return False
+        calls: list[tuple[str, dict | None]] = []
+        if running:
+            calls.append(("ssap://system.launcher/close", {"id": app}))
+        calls.append(("ssap://system.launcher/launch", {"id": app}))
+        self.webos.requests(calls)
+        self._remember_mac()
+        return True
+
+    def _go3_profile(self, value: str) -> str:
+        index = self.account_index(value, self.go3_profiles)
+        if index is None:
+            if self.go3_profiles:
+                raise ToolError(f"Neradau Go3 profilio „{value}“. Yra: {', '.join(self.go3_profiles)}.")
+            raise ToolError("Nežinau Go3 profilių vardų. Sakykite, kelintą profilį pasirinkti, pvz. „Go3 antras "
+                            "profilis“, arba įrašykite JARVIS_TV_GO3_PROFILES į .env.")
+        self._go3_open(restart=True)
+        self.webos.sleep(GO3_WAIT)
+        # Profilių eilė: pirma į patį kairį kraštą, tada į reikiamą profilį ir patvirtinti
+        self.webos.buttons(["LEFT"] * 5 + ["RIGHT"] * (index - 1) + ["ENTER"])
+        if index <= len(self.go3_profiles):
+            return f"Įjungiu Go3, profilis „{self.go3_profiles[index - 1]}“."
+        return f"Įjungiu Go3, {index}-as profilis."
+
+    def go3_channel_number(self, value: str) -> int | None:
+        """„5“, „penktas“, „LRT“, „TV trys“ -> kanalo numeris Go3 (pavadinimai iš JARVIS_TV_GO3_CHANNELS)."""
+        words = [plain(w) for w in value.split() if plain(w)]
+        for i, w in enumerate(words):
+            n = read_number(words, i)
+            if n and 0 < n[0] < 1000 and not (i > 0 and words[i - 1] == "tv"):
+                return n[0]
+            for stem, num in ORDINALS.items():
+                if w.startswith(stem):
+                    return num
+        return self.go3_channel_index(value)
+
+    def go3_channel_index(self, value: str) -> int | None:
+        key = _channel_key(value)
+        if not key:
+            return None
+        keys = [_channel_key(c) for c in self.go3_channels]
+        if key in keys:
+            return keys.index(key) + 1
+        # ilgiausias pavadinimas, esantis frazėje („įjunk LRT Plius kanalą“ -> LRT Plius, ne LRT)
+        inside = [(len(k), i) for i, k in enumerate(keys) if k and k in key]
+        if inside:
+            return max(inside)[1] + 1
+        close = difflib.get_close_matches(key, keys, n=1, cutoff=0.8)
+        return keys.index(close[0]) + 1 if close else None
+
+    def _go3_channel(self, value: str, amount: int) -> str:
+        number = amount if 0 < amount < 1000 else self.go3_channel_number(value)
+        if number is None:
+            if self.go3_channels:
+                raise ToolError(f"Neradau Go3 kanalo „{value}“. Sakykite kanalo numerį arba vieną iš: "
+                                f"{', '.join(self.go3_channels[:10])}.")
+            raise ToolError("Sakykite kanalo numerį, pvz. „Go3 penktas kanalas“, arba įrašykite kanalų sąrašą "
+                            "JARVIS_TV_GO3_CHANNELS į .env, kad veiktų pavadinimai.")
+        if self._go3_open(restart=False):
+            self.webos.sleep(GO3_WAIT)
+            if self.go3_profiles:
+                self.webos.buttons(["ENTER"])  # profilių langas: pirmas (paryškintas) profilis
+                self.webos.sleep(GO3_HOME_WAIT)
+        # Tiesioginėje TV kanalą perjungia pultelio skaičių mygtukai
+        self.webos.buttons(list(str(number)), gap=0.25)
+        name = self.go3_channels[number - 1] if number <= len(self.go3_channels) else ""
+        return f"Go3 perjungiu į {name}." if name else f"Go3 perjungiu į {number} kanalą."
+
+    def account_index(self, value: str, names: list[str] | None = None) -> int | None:
         """„Ingrida“, „Ingridos“, „antrą“, „2“ -> paskyros eilės numeris (nuo 1) arba None."""
+        names = self.accounts if names is None else names
         words = [plain(w) for w in value.split() if plain(w)]
         for w in words:
             if w.isdigit() and 0 < int(w) <= 9:
@@ -444,7 +577,7 @@ class LgTv:
             for stem, n in ORDINALS.items():
                 if w.startswith(stem):
                     return n
-        for i, name in enumerate(self.accounts, 1):
+        for i, name in enumerate(names, 1):
             first = plain(name.split()[0]) if name.split() else ""
             stem = first[:max(4, len(first) - 2)]
             if stem and any(w.startswith(stem) or w == first for w in words):
@@ -452,6 +585,9 @@ class LgTv:
         return None
 
     def _pick_account(self, value: str) -> str:
+        if self.go3_profiles and self.account_index(value) is None and \
+                self.account_index(value, self.go3_profiles) is not None:
+            return self._go3_profile(value)  # „pasirink Ingridos paskyrą“, kai toks vardas yra tik Go3
         index = self.account_index(value)
         if index is None:
             if self.accounts:
@@ -490,7 +626,10 @@ class LgTv:
         return {"ip": self.ip, "mac": self._known_mac(), "kind": self.kind,
                 "client_key": self.webos._state().get("client_key", ""), "netcast_key": self.netcast.key,
                 # telefonas be kompiuterio irgi gali pasirinkti YouTube paskyrą („pasirink Ingridos paskyrą“)
-                "youtube_accounts": list(self.accounts)}
+                "youtube_accounts": list(self.accounts),
+                # Go3: programėlės ID televizoriuje, profiliai ir kanalai – kad telefonas mokėtų tą patį
+                "go3_app": self.webos._state().get("go3_app", ""), "go3_profiles": list(self.go3_profiles),
+                "go3_channels": list(self.go3_channels)}
 
     def tool(self) -> Tool:
         return tool(
@@ -500,7 +639,10 @@ class LgTv:
             "open_app (value: youtube, netflix, spotify, prime, disney, browser, tv), youtube (value – ką ieškoti), "
             "youtube_account (value – paskyros vardas arba eilės numeris YouTube „Kas žiūri?“ lange), "
             "button (value: left, right, up, down, ok, back, home; amount – kiek kartų), "
-            "input (value: HDMI 1, HDMI 2...), message (value – tekstas ekrane), pair, status.",
+            "input (value: HDMI 1, HDMI 2...), message (value – tekstas ekrane), pair, status, "
+            "go3 (atidaryti Go3), go3_profile (value – Go3 profilio vardas arba eilės numeris), "
+            "go3_channel (value – kanalo pavadinimas, pvz. LRT, TV3, arba amount – kanalo numeris Go3). "
+            "channel_up/channel_down, kai atidarytas Go3, perjungia Go3 kanalus.",
             {"action": {"type": "string", "enum": ACTIONS},
              "value": {"type": "string", "description": "Programa, paieška, įvestis ar tekstas; kitaip tuščia"},
              "amount": {"type": "integer", "description": "Žingsniai ar garsumas; kitaip 0"}},
@@ -514,7 +656,11 @@ class LgTv:
         words = [p for _, p in toks]
         if not words or len(words) > 9:
             return None
-        tv_idx = [i for i, w in enumerate(words) if w.startswith(TV_WORDS) or w in ("tv", "lg")]
+        go3 = self._match_go3(words, toks)
+        if go3:
+            return go3
+        tv_idx = [i for i, w in enumerate(words) if (w.startswith(TV_WORDS) or w in ("tv", "lg"))
+                  and not (w == "tv" and i + 1 < len(words) and (words[i + 1][:1].isdigit() or words[i + 1] in DIGIT_WORDS))]
         picked = self._match_account(words, toks, bool(tv_idx))
         if picked:
             return picked
@@ -572,13 +718,58 @@ class LgTv:
         return None
 
 
+    def _match_go3(self, words: list[str], toks: list[tuple[str, str]]):
+        """„įjunk Go3“, „Go3 Ingridos profilis“, „Go3 penktas kanalas“, „perjunk į LRT kanalą“."""
+        def act(action: str, value: str = "", amount: int = 0):
+            return "lg_tv", {"action": action, "value": value, "amount": amount}
+
+        idx = go3_word(words)
+        if any(w.startswith("telefon") for w in words):
+            return None  # „atidaryk Go3 telefone“ – telefono programėlė, ne televizorius
+        channel_word = any(w.startswith("kanal") for w in words)
+        if not idx:
+            # be „Go3“: tik žinomas kanalo pavadinimas su žodžiu „kanalas“ arba „perjunk į ...“
+            if not self.go3_channels or not (channel_word or words[0].startswith(("perjunk", "persijunk"))):
+                return None
+            if any(w.startswith(("youtub", "hdmi", "ivest")) for w in words):
+                return None
+            rest = [o for o, p in toks if not p.startswith(("kanal", "perjunk", "persijunk", "ijunk", "paleisk",
+                                                             "rodyk", "parodyk")) and not p.startswith(TV_WORDS)]
+            index = self.go3_channel_index(" ".join(rest))
+            return act("go3_channel", self.go3_channels[index - 1]) if index else None
+        rest_toks = [t for i, t in enumerate(toks) if i not in idx]
+        rest = [p for _, p in rest_toks]
+        if any(w.startswith(("profil", "paskyr", "akaunt", "account")) for w in rest):
+            cands = [o for o, p in rest_toks if not p.startswith(("profil", "paskyr", "akaunt", "account"))
+                     and self.account_index(o, self.go3_profiles) is not None]
+            return act("go3_profile", cands[0].strip(" ,.?!")) if cands else act("go3")
+        if self.go3_profiles and any(w.startswith(("pasirink", "rinkis", "isrink")) for w in rest):
+            cands = [o for o, p in rest_toks if self.account_index(o, self.go3_profiles) is not None]
+            if cands:
+                return act("go3_profile", cands[0].strip(" ,.?!"))
+        if channel_word:
+            if any(w.startswith(("ankstesn", "atgal", "zemyn", "praeit")) for w in rest):
+                return act("channel_down")
+            if any(w.startswith(("kit", "sekant", "auksty", "toliau")) for w in rest) and \
+                    not any(w[:1].isdigit() for w in rest):
+                return act("channel_up")
+        skip = ("kanal", "ijunk", "paleisk", "atidaryk", "perjunk", "persijunk", "rodyk", "parodyk", "nr", "numer")
+        value = " ".join(o for o, p in rest_toks if not p.startswith(skip) and not p.startswith(TV_WORDS)).strip(" ,.?!")
+        if value and (self.go3_channel_number(value) is not None):
+            index = self.go3_channel_index(value)
+            if index and not any(plain(w)[:1].isdigit() or plain(w).startswith(tuple(ORDINALS)) for w in value.split()):
+                return act("go3_channel", self.go3_channels[index - 1])
+            return act("go3_channel", value)
+        return act("go3")
+
     def _match_account(self, words: list[str], toks: list[tuple[str, str]], tv: bool):
         """„pasirink Ingridos paskyrą“, „YouTube antra paskyra“, „televizoriuje pasirink Almintą“."""
         about_account = any(w.startswith(("paskyr", "profil", "akaunt", "account")) for w in words)
         youtube = any(w.startswith("youtub") or w in ("jutub", "jutuba", "jutube") for w in words)
         choose = any(w.startswith(("pasirink", "rinkis", "isrink")) for w in words)
         skip = ("paskyr", "profil", "akaunt", "account", "youtub", "pasirink", "rinkis", "isrink")
-        cands = [(o, p) for o, p in toks if not p.startswith(skip) and self.account_index(o) is not None]
+        cands = [(o, p) for o, p in toks if not p.startswith(skip) and (
+            self.account_index(o) is not None or (not youtube and self.account_index(o, self.go3_profiles) is not None))]
         names = [o for o, p in cands if not p.isdigit() and not p.startswith(tuple(ORDINALS))]
         if about_account and cands and (tv or youtube or choose):
             value = (names or [o for o, _ in cands])[0]
@@ -586,7 +777,9 @@ class LgTv:
             value = names[0]
         else:
             return None
-        return "lg_tv", {"action": "youtube_account", "value": value.strip(" ,.?!"), "amount": 0}
+        # vardas yra tik tarp Go3 profilių – renkamės Go3 profilį
+        go3 = not youtube and names and self.account_index(value) is None
+        return "lg_tv", {"action": "go3_profile" if go3 else "youtube_account", "value": value.strip(" ,.?!"), "amount": 0}
 
 
 def _steps(words: list[str]) -> int:

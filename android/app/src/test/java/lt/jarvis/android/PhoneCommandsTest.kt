@@ -70,6 +70,10 @@ class PhoneCommandsTest {
     fun appsMessagesReply() {
         assertEquals(PhoneCommand.OpenApp("spotify", true), PhoneCommands.parse("Atidaryk telefone Spotify"))
         assertEquals(PhoneCommand.OpenApp("raid", false), PhoneCommands.parse("paleisk Raid"))
+        // „įjunk Go3“ – televizoriuje (HomeCommands), „įjunk Go3 telefone“ – telefono programėlė
+        assertNull(PhoneCommands.parse("įjunk Go3"))
+        assertEquals(PhoneCommand.OpenApp("go3", true), PhoneCommands.parse("įjunk Go3 telefone"))
+        assertEquals(PhoneCommand.OpenApp("go 3", true), PhoneCommands.parse("atidaryk go 3 telefone"))
         assertEquals(PhoneCommand.ReadMessages, PhoneCommands.parse("perskaityk žinutes"))
         assertEquals(PhoneCommand.ReadMessages, PhoneCommands.parse("Ar gavau naujų žinučių?"))
         assertEquals(PhoneCommand.ReadMessages, PhoneCommands.parse("kas man parašė"))

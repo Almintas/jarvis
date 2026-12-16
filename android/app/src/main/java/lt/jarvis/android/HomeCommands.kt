@@ -32,9 +32,108 @@ object HomeCommands {
 
     private fun startsAny(w: String, prefixes: List<String>) = prefixes.any { w.startsWith(it) }
 
-    /** @param accounts YouTube paskyrų vardai ta tvarka, kaip televizorius rodo „Kas žiūri?“ lange. */
-    fun parse(text: String, vacuumName: String = "Siurbikas", accounts: List<String> = emptyList()): HomeCommand? =
-        vacuum(text, vacuumName) ?: tv(text, accounts)
+    /**
+     * @param accounts YouTube paskyrų vardai ta tvarka, kaip televizorius rodo „Kas žiūri?“ lange.
+     * @param go3Profiles Go3 profilių vardai ta tvarka, kaip ekrane; @param go3Channels Go3 kanalai numerių tvarka.
+     */
+    fun parse(
+        text: String, vacuumName: String = "Siurbikas", accounts: List<String> = emptyList(),
+        go3Profiles: List<String> = emptyList(), go3Channels: List<String> = emptyList(),
+    ): HomeCommand? = vacuum(text, vacuumName) ?: tv(text, accounts, go3Profiles, go3Channels)
+
+    // ---------------- Go3 (kaip jarvis/tv.py) ----------------
+
+    private val DIGIT_WORDS = mapOf("vienas" to "1", "du" to "2", "trys" to "3", "tris" to "3", "tri" to "3",
+        "keturi" to "4", "penki" to "5", "sesi" to "6", "septyni" to "7", "astuoni" to "8", "devyni" to "9",
+        "plius" to "plus", "pliusas" to "plus")
+    /** Skaičiai žodžiais ir kelintiniai: „penki“, „penktas“, „dvylika“ -> 5, 5, 12. */
+    private val NUMBER_STEMS = listOf("dvidesimt" to 20, "devyniolik" to 19, "astuoniolik" to 18, "septyniolik" to 17,
+        "sesiolik" to 16, "penkiolik" to 15, "keturiolik" to 14, "trylik" to 13, "dvylik" to 12, "vienuolik" to 11,
+        "desimt" to 10, "devyn" to 9, "devint" to 9, "astuon" to 8, "astunt" to 8, "septyn" to 7, "septint" to 7,
+        "ses" to 6, "sest" to 6, "penk" to 5, "ketur" to 4, "ketvirt" to 4, "trys" to 3, "tris" to 3, "trec" to 3,
+        "antr" to 2, "du" to 2, "vien" to 1, "pirm" to 1)
+    private val PROFILE_WORDS = listOf("profil", "paskyr", "akaunt", "account")
+
+    fun channelKey(text: String): String =
+        text.split(Regex("\\s+")).joinToString("") { plain(it).let { p -> DIGIT_WORDS[p] ?: p } }
+
+    /** Žodžių, kurie sudaro „Go3“ („go3“, „go 3“, „gou trys“), indeksai; tuščia, jei Go3 nepaminėtas. */
+    fun go3Word(words: List<String>): List<Int> {
+        words.forEachIndexed { i, w ->
+            if (w in setOf("go3", "gou3", "go3tv")) return listOf(i)
+            if (w in setOf("go", "gou", "gol") && words.getOrNull(i + 1) in setOf("3", "trys", "tris", "tri")) return listOf(i, i + 1)
+        }
+        return emptyList()
+    }
+
+    private fun wordNumber(w: String): Int? =
+        if (w.isNotEmpty() && w.all(Char::isDigit)) w.toIntOrNull()?.takeIf { it in 1..999 }
+        else NUMBER_STEMS.firstOrNull { (stem, n) -> if (n == 2 && stem == "du") w == "du" else w.startsWith(stem) }?.second
+
+    /** Kanalo numeris Go3 pagal pavadinimą (iš go3Channels): „LRT Plius“ -> 5. */
+    fun go3ChannelIndex(value: String, channels: List<String>): Int? {
+        val key = channelKey(value)
+        if (key.isEmpty()) return null
+        val keys = channels.map { channelKey(it) }
+        keys.indexOf(key).takeIf { it >= 0 }?.let { return it + 1 }
+        // ilgiausias pavadinimas, esantis frazėje („LRT Plius“, ne „LRT“)
+        return keys.withIndex().filter { it.value.isNotEmpty() && it.value in key }.maxByOrNull { it.value.length }
+            ?.let { it.index + 1 }
+    }
+
+    /** „5“, „penktas“, „LRT“, „TV trys“ -> kanalo numeris Go3. */
+    fun go3ChannelNumber(value: String, channels: List<String>): Int? {
+        val words = value.split(Regex("\\s+")).map { plain(it) }.filter { it.isNotEmpty() }
+        words.forEachIndexed { i, w ->
+            if (i > 0 && words[i - 1] == "tv") return@forEachIndexed // „TV trys“ – pavadinimas, ne numeris
+            wordNumber(w)?.let { n ->
+                val unit = words.getOrNull(i + 1)?.let { wordNumber(it) }
+                return if (n == 20 && unit != null && unit < 10) n + unit else n
+            }
+        }
+        return go3ChannelIndex(value, channels)
+    }
+
+    private fun go3(toks: List<Pair<String, String>>, profiles: List<String>, channels: List<String>): HomeCommand? {
+        val words = toks.map { it.second }
+        val idx = go3Word(words)
+        if (words.any { it.startsWith("telefon") }) return null // „atidaryk Go3 telefone“ – telefono programėlė
+        val channelWord = words.any { it.startsWith("kanal") }
+        if (idx.isEmpty()) {
+            // be „Go3“: tik žinomas kanalo pavadinimas su žodžiu „kanalas“ arba „perjunk į ...“
+            if (channels.isEmpty() || !(channelWord || words[0].startsWith("perjunk") || words[0].startsWith("persijunk"))) return null
+            if (words.any { w -> listOf("youtub", "hdmi", "ivest").any { w.startsWith(it) } }) return null
+            val skip = listOf("kanal", "perjunk", "persijunk", "ijunk", "paleisk", "rodyk", "parodyk")
+            val rest = toks.filter { (_, p) -> skip.none { p.startsWith(it) } && !startsAny(p, TV_WORDS) }
+            val i = go3ChannelIndex(rest.joinToString(" ") { it.first }, channels) ?: return null
+            return HomeCommand.Tv("go3_channel", channels[i - 1])
+        }
+        val restToks = toks.filterIndexed { i, _ -> i !in idx }
+        val rest = restToks.map { it.second }
+        if (rest.any { startsAny(it, PROFILE_WORDS) }) {
+            val c = restToks.firstOrNull { (o, p) -> !startsAny(p, PROFILE_WORDS) && accountIndex(o, profiles) != null }
+            return if (c != null) HomeCommand.Tv("go3_profile", c.first) else HomeCommand.Tv("go3")
+        }
+        if (profiles.isNotEmpty() && rest.any { startsAny(it, listOf("pasirink", "rinkis", "isrink")) }) {
+            restToks.firstOrNull { (o, _) -> accountIndex(o, profiles) != null }?.let { return HomeCommand.Tv("go3_profile", it.first) }
+        }
+        if (channelWord) {
+            if (rest.any { startsAny(it, listOf("ankstesn", "atgal", "zemyn", "praeit")) }) return HomeCommand.Tv("channel_down")
+            if (rest.any { startsAny(it, listOf("kit", "sekant", "auksty", "toliau")) } && rest.none { it.first().isDigit() }) {
+                return HomeCommand.Tv("channel_up")
+            }
+        }
+        val skip = listOf("kanal", "ijunk", "paleisk", "atidaryk", "perjunk", "persijunk", "rodyk", "parodyk", "nr", "numer")
+        val value = restToks.filter { (_, p) -> skip.none { p.startsWith(it) } && !startsAny(p, TV_WORDS) }
+            .joinToString(" ") { it.first }.trim(' ', ',', '.', '?', '!')
+        if (value.isNotEmpty() && go3ChannelNumber(value, channels) != null) {
+            val named = go3ChannelIndex(value, channels)
+            val spokenNumber = value.split(Regex("\\s+")).map { plain(it) }
+                .any { it.firstOrNull()?.isDigit() == true || ORDINALS.any { o -> it.startsWith(o.first) } }
+            return HomeCommand.Tv("go3_channel", if (named != null && !spokenNumber) channels[named - 1] else value)
+        }
+        return HomeCommand.Tv("go3")
+    }
 
     private val ORDINALS = listOf("pirm" to 1, "antr" to 2, "trec" to 3, "ketvirt" to 4, "penkt" to 5)
     private val ACCOUNT_SKIP = listOf("paskyr", "profil", "akaunt", "account", "youtub", "pasirink", "rinkis", "isrink")
@@ -55,12 +154,17 @@ object HomeCommands {
     }
 
     /** „pasirink Ingridos paskyrą“, „YouTube antra paskyra“, „televizoriuje pasirink Almintą“. */
-    private fun account(toks: List<Pair<String, String>>, tv: Boolean, accounts: List<String>): HomeCommand? {
+    private fun account(
+        toks: List<Pair<String, String>>, tv: Boolean, accounts: List<String>, go3Profiles: List<String> = emptyList(),
+    ): HomeCommand? {
         val words = toks.map { it.second }
         val aboutAccount = words.any { w -> listOf("paskyr", "profil", "akaunt", "account").any { w.startsWith(it) } }
         val youtube = words.any { it.startsWith("youtub") || it in setOf("jutub", "jutuba", "jutube") }
         val choose = words.any { w -> listOf("pasirink", "rinkis", "isrink").any { w.startsWith(it) } }
-        val cands = toks.filter { (o, p) -> ACCOUNT_SKIP.none { p.startsWith(it) } && accountIndex(o, accounts) != null }
+        val cands = toks.filter { (o, p) ->
+            ACCOUNT_SKIP.none { p.startsWith(it) } &&
+                (accountIndex(o, accounts) != null || (!youtube && accountIndex(o, go3Profiles) != null))
+        }
         val names = cands.filter { (_, p) -> !p.all(Char::isDigit) && ORDINALS.none { p.startsWith(it.first) } }
             .map { it.first }
         val value = when {
@@ -68,7 +172,9 @@ object HomeCommands {
             choose && names.isNotEmpty() -> names.first() // „pasirink Ingridą“: tik su žinomu vardu
             else -> return null
         }
-        return HomeCommand.Tv("youtube_account", value.trim(' ', ',', '.', '?', '!'))
+        // vardas yra tik tarp Go3 profilių – renkamės Go3 profilį
+        val go3 = !youtube && names.isNotEmpty() && accountIndex(value, accounts) == null
+        return HomeCommand.Tv(if (go3) "go3_profile" else "youtube_account", value.trim(' ', ',', '.', '?', '!'))
     }
 
     private fun vacuum(text: String, name: String): HomeCommand? {
@@ -88,13 +194,19 @@ object HomeCommands {
         return HomeCommand.Vacuum(act)
     }
 
-    private fun tv(text: String, accounts: List<String>): HomeCommand? {
+    private fun tv(text: String, accounts: List<String>, go3Profiles: List<String>, go3Channels: List<String>): HomeCommand? {
         val toks = text.split(Regex("\\s+"))
             .map { it.trim(',', '.', '!', '?', ':', ';', '„', '“', '"') to plain(it) }
             .filter { it.second.isNotEmpty() && it.second !in FILLER }
         if (toks.isEmpty() || toks.size > 9) return null
-        val tvIdx = toks.indices.filter { startsAny(toks[it].second, TV_WORDS) || toks[it].second in setOf("tv", "lg") }
-        account(toks, tvIdx.isNotEmpty(), accounts)?.let { return it }
+        go3(toks, go3Profiles, go3Channels)?.let { return it }
+        val tvIdx = toks.indices.filter {
+            val w = toks[it].second
+            val next = toks.getOrNull(it + 1)?.second.orEmpty()
+            (startsAny(w, TV_WORDS) || w in setOf("tv", "lg")) &&
+                !(w == "tv" && (next.firstOrNull()?.isDigit() == true || next in DIGIT_WORDS)) // „TV 3“ – kanalas
+        }
+        account(toks, tvIdx.isNotEmpty(), accounts, go3Profiles)?.let { return it }
         if (tvIdx.isEmpty()) return null
         val restToks = toks.filterIndexed { i, _ -> i !in tvIdx }
         val rest = restToks.map { it.second }
