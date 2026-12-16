@@ -92,6 +92,14 @@ object PhoneActionTools {
             "fact",
         ),
         fn("forget", "Pamiršta faktą apie vartotoją.", JSONObject().put("fact", str("Ką pamiršti")), "fact"),
+        fn(
+            "research_in_claude",
+            "Atidaro Claude programėlę telefone su klausimu ilgam tyrimui (palyginimai, pirkimo sprendimai, išsamus " +
+                "tyrimas su šaltiniais). Naudok, kai vartotojas prašo ištirti ar paieškoti išsamiai, ar paminėja Claude; " +
+                "trumpiems faktams atsakyk pats.",
+            JSONObject().put("query", str("Išsamus klausimas lietuviškai, kaip jį užduotų vartotojas")),
+            "query",
+        ),
     )
 
     /** Laikmatis Claude'ui (Gemini jį turi savo sąraše kartu su orais). */

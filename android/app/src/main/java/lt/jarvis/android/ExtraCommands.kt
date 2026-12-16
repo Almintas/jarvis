@@ -39,6 +39,9 @@ sealed class ExtraCommand {
     data class Forget(val fact: String) : ExtraCommand()
 
     data object Recall : ExtraCommand()
+
+    /** Ilgas tyrimas Claude programėlėje: „ištirk Claude programėlėje, kokį elektromobilį pirkti“. */
+    data class Research(val query: String) : ExtraCommand()
 }
 
 /** Lietuviškų papildomų komandų atpažinimas. Grynas Kotlin, todėl testuojamas be Android. */
@@ -49,6 +52,7 @@ object ExtraCommands {
         if (t.isEmpty()) return null
         val saidPhone = "telefon" in t
         if (MORNING.containsMatchIn(t)) return ExtraCommand.Morning
+        parseResearch(t)?.let { return it }
         parseMemory(t)?.let { return it }
         if (LIST_REMINDERS.containsMatchIn(t)) return ExtraCommand.ListReminders
         CANCEL_REMINDERS.find(t)?.let { m ->
@@ -73,6 +77,18 @@ object ExtraCommands {
             return ExtraCommand.Calendar(range, saidPhone)
         }
         return null
+    }
+
+    // ---------- Tyrimas Claude programėlėje ----------
+
+    private fun parseResearch(t: String): ExtraCommand.Research? {
+        val m = RESEARCH_CLAUDE_FIRST.find(t) ?: RESEARCH_VERB_FIRST.find(t) ?: return null
+        val query = m.groupValues[1]
+            .replace(CLAUDE_PLACE, " ")
+            .replace(rx("^(apie|kad|ar)\\s+"), "")
+            .replace(rx("\\s+"), " ")
+            .trim()
+        return if (query.length >= 3) ExtraCommand.Research(query.replaceFirstChar { it.uppercase() }) else null
     }
 
     // ---------- Atmintis ----------
@@ -291,6 +307,15 @@ object ExtraCommands {
     private val BATTERY = rx("\\b(baterij\\S*|įkrov\\S*|akumuliatori\\S*)")
     private val OTHER_DEVICE = rx("\\b(siurbl\\S*|kompiuter\\S*|televizori\\S*|tv|teliko|nešiojam\\S*)\\b")
     private val CALENDAR = rx("\\b(kalendori\\S*|susitikim\\S*|įvyki\\S*|renginiai|renginių|planai|planų|darbotvarkė\\S*)")
+    private const val CLAUDE = "(?:claude|klod\\S*|klaud\\S*|clode)"
+    private val CLAUDE_PLACE = rx("\\b(?:(?:per|su|į|iš)\\s+)?$CLAUDE(?:\\s+(?:programėlėje|programoje|aplikacijoje|appse))?\\b")
+    // „ištirk Claude programėlėje X“, „ištirk per Claude X“, „ištirk X Claude programėlėje“, „paklausk Claude X“
+    private val RESEARCH_VERB_FIRST = rx(
+        "^(?:ištirk|tyrinėk|išnagrinėk|paieškok|ieškok|paklausk|klausk|atidaryk)\\s+(?=.*\\b$CLAUDE\\b)(.+)$",
+    )
+    private val RESEARCH_CLAUDE_FIRST = rx(
+        "^(?:per\\s+|su\\s+)?$CLAUDE\\s+(?:programėlėje\\s+|programoje\\s+)?(?:ištirk|tyrinėk|išnagrinėk|paieškok|ieškok)\\s+(.+)$",
+    )
     private val RECALL = rx("^(ką|kas)\\s+(apie mane\\s+)?(žinai|prisimeni|atsimeni)(\\s+apie mane)?$")
     private val REMEMBER = rx("^(?:prisimink|įsimink|atsimink|užsimink)(?:\\s+kad|\\s+jog)?\\s+(.+)$")
     private val FORGET = rx("^(?:pamiršk|užmiršk)(?:\\s+kad|\\s+jog)?\\s+(.+)$")

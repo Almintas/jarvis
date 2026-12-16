@@ -64,6 +64,8 @@
         <package android:name="com.google.android.youtube" />
         <package android:name="com.google.android.apps.youtube.music" />
         <package android:name="com.google.android.apps.maps" />
+        <!-- „Ištirk Claude programėlėje …“: klausimas perduodamas Claude programėlei -->
+        <package android:name="com.anthropic.claude" />
     </queries>
 
     <application

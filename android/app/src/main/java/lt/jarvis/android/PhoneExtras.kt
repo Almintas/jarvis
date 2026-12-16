@@ -49,6 +49,7 @@ class PhoneExtras(
         val cmd = ExtraCommands.parse(text) ?: return null
         val forPhone = when (cmd) {
             is ExtraCommand.Navigate -> true
+            is ExtraCommand.Research -> true
             is ExtraCommand.Media -> cmd.saidPhone
             is ExtraCommand.PlayMusic -> cmd.saidPhone
             is ExtraCommand.Battery -> cmd.saidPhone
@@ -60,6 +61,7 @@ class PhoneExtras(
         return try {
             when (cmd) {
                 is ExtraCommand.Navigate -> navigate(cmd.destination)
+                is ExtraCommand.Research -> research(cmd.query)
                 is ExtraCommand.Media -> media(cmd.action)
                 is ExtraCommand.PlayMusic -> playMusic(cmd.query, cmd.app)
                 is ExtraCommand.Battery -> PhoneControl.Result(battery())
@@ -180,6 +182,29 @@ class PhoneExtras(
         else Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + Uri.encode(destination)))
         if (intent.resolveActivity(context.packageManager) == null) return PhoneControl.Result("Telefone neradau žemėlapių programos.")
         return PhoneControl.Result("Įjungiu navigaciją: $destination.") { control.launch(intent, "navigacija") }
+    }
+
+    // ---------- Tyrimas Claude programėlėje ----------
+
+    /**
+     * Ilgas tyrimas Claude programėlėje (jūsų Claude prenumerata): Jarvis atidaro ją su įrašytu klausimu,
+     * atsakymą skaitote ten. Jei programėlės nėra – claude.ai naršyklėje. Klausimas dar nukopijuojamas,
+     * kad, jei programėlė jo neįrašytų, užtektų įklijuoti.
+     */
+    private fun research(query: String): PhoneControl.Result {
+        runCatching {
+            val cm = context.getSystemService(android.content.ClipboardManager::class.java)
+            cm.setPrimaryClip(android.content.ClipData.newPlainText("Jarvis", query))
+        }
+        val share = Intent(Intent.ACTION_SEND).setType("text/plain").setPackage(CLAUDE)
+            .putExtra(Intent.EXTRA_TEXT, query)
+        if (installed(CLAUDE) && share.resolveActivity(context.packageManager) != null) {
+            return PhoneControl.Result("Atidarau Claude su klausimu. Atsakymą rasite programėlėje.") {
+                control.launch(share, "Claude")
+            }
+        }
+        val web = Intent(Intent.ACTION_VIEW, Uri.parse("https://claude.ai/new?q=" + Uri.encode(query)))
+        return PhoneControl.Result("Atidarau Claude naršyklėje su klausimu.") { control.launch(web, "Claude") }
     }
 
     // ---------- Kalendorius ----------
@@ -327,6 +352,7 @@ class PhoneExtras(
                 if (open.isEmpty()) "Sąrašas „$list“ tuščias." else "Sąraše „$list“: ${NotesCommands.join(open)}."
             }
             "read_notes" -> PhoneNotes.notes(prefs).reversed().take(5).joinToString("; ") { it.text }.ifEmpty { "Užrašų nėra." }
+            "research_in_claude" -> runNow(research(args.optString("query")))
             "remember" -> PhoneMemory.remember(prefs, args.optString("fact"))
             "forget" -> PhoneMemory.forget(prefs, args.optString("fact"))
             else -> null
@@ -350,6 +376,7 @@ class PhoneExtras(
         const val YOUTUBE = "com.google.android.youtube"
         const val YT_MUSIC = "com.google.android.apps.youtube.music"
         const val MAPS = "com.google.android.apps.maps"
+        const val CLAUDE = "com.anthropic.claude"
         private val LABELS = mapOf(SPOTIFY to "Spotify", YOUTUBE to "YouTube", YT_MUSIC to "YouTube Music")
         private val MONTHS = listOf(
             "sausio", "vasario", "kovo", "balandžio", "gegužės", "birželio",

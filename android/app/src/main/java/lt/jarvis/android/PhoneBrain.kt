@@ -191,7 +191,8 @@ class PhoneBrain(
 
         const val PHONE_ACTIONS_PROMPT = """Telefone gali atlikti veiksmus įrankiais: priminimai konkrečiu laiku (set_reminder), laikmačiai
 (set_timer), priminimų sąrašas ir atšaukimas, kalendorius, baterija, muzika (play_music, media_control), navigacija,
-žadintuvas, programų atidarymas, užrašai ir sąrašai, atmintis (remember, forget). Kai vartotojas prašo tokio veiksmo,
+žadintuvas, programų atidarymas, užrašai ir sąrašai, atmintis (remember, forget), ilgas tyrimas
+Claude programėlėje (research_in_claude). Kai vartotojas prašo tokio veiksmo,
 iškviesk įrankį ir trumpai pasakyk rezultatą. Skambinti ir rašyti SMS įrankių neturi: paprašyk pasakyti tiesiai,
 pvz. „paskambink mamai“ ar „parašyk Jonui, kad vėluosiu“."""
 

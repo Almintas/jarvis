@@ -56,6 +56,7 @@ Su Gemini ar Claude raktu AI pats naudoja telefono veiksmus kaip įrankius, tod�
 | „pauzė“, „tęsk“, „kita daina“, „ankstesnė daina“ | muzika telefone (kaip ausinių mygtukai) |
 | „nuvesk į Akropolį“, „kaip nuvažiuoti iki Kauno“ | Google Maps navigacija (veikia ir kai kompiuteris įjungtas) |
 | „kiek baterijos“ | telefono baterija |
+| „ištirk Claude programėlėje, kokį elektromobilį pirkti“, „paklausk Claude …“ | ilgam tyrimui atidaro Claude programėlę su įrašytu klausimu (jūsų Claude prenumerata, su Research ir šaltiniais); be programėlės – claude.ai naršyklėje. Klausimas dar nukopijuojamas. Veikia ir kai kompiuteris įjungtas |
 | „prisimink, kad mėgstu Imagine Dragons“, „ką apie mane žinai“, „pamiršk ...“ | atmintis: telefonas žino, ką įsiminė kompiuteris, o telefone įsiminta nusiunčiama kompiuteriui |
 
 Kai kompiuteris įjungtas, priminimus, kalendorių, muziką ir atmintį tvarko jis; telefone jie vykdomi pasakius „telefone“ („kiek telefono baterijos“, „paleisk telefone Spotify Queen“). Accessibility leidimo nereikia: muzika valdoma medijos mygtukais, programos atidaromos įprastai.

@@ -103,6 +103,19 @@ class ExtraCommandsTest {
     }
 
     @Test
+    fun researchInClaude() {
+        assertEquals(
+            ExtraCommand.Research("Kokį elektromobilį pirkti"),
+            parse("Jarvis, ištirk Claude programėlėje, kokį elektromobilį pirkti"),
+        )
+        assertEquals(ExtraCommand.Research("Geriausi viešbučiai palangoje"), parse("ištirk per Claude geriausi viešbučiai Palangoje"))
+        assertEquals(ExtraCommand.Research("Kaip veikia šilumos siurblys"), parse("paklausk Claude kaip veikia šilumos siurblys"))
+        assertEquals(ExtraCommand.Research("Kelionė į japoniją su vaikais"), parse("Claude ištirk kelionė į Japoniją su vaikais"))
+        assertNull(parse("atidaryk Claude"))
+        assertNull(parse("ištirk kas yra kvarkas"))
+    }
+
+    @Test
     fun otherCommandsUntouched() {
         assertNull(parse("paskambink mamai"))
         assertNull(parse("koks oras rytoj"))
