@@ -71,6 +71,19 @@ class Prefs(context: Context) {
         get() = sp.getString("gemini_voice", "")?.ifBlank { null } ?: GeminiVoice.DEFAULT_VOICE
         set(v) = sp.edit().putString("gemini_voice", v.trim()).apply()
 
+    /** Kompiuterio Gemini balso nustatymai (GET /voice/phone), kad be kompiuterio kalbėtų tuo pačiu balsu. */
+    var pcVoice: String
+        get() = sp.getString("pc_voice", "") ?: ""
+        set(v) = sp.edit().putString("pc_voice", v).apply()
+
+    /**
+     * Kuo kalbėti Gemini balsu telefone: kompiuterio balsas (raktas, balsas, modelis, stilius – tas pats
+     * kaip kompiuteryje), o jei jo dar nėra – telefone įvestas raktas ir balsas. null – Gemini balso nėra.
+     */
+    val voiceConfig: VoiceConfig?
+        get() = runCatching { VoiceConfig.fromPc(org.json.JSONObject(pcVoice)) }.getOrNull()
+            ?: if (hasGeminiKey) VoiceConfig(geminiKey, geminiVoice) else null
+
     /** Miestas orams, kai jis nepasakytas. */
     var city: String
         get() = sp.getString("city", "")?.takeIf { it.isNotBlank() } ?: "Vilnius"

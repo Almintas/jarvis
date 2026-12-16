@@ -17,8 +17,9 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 /**
- * Telefono balsas, kai kompiuterio balsas nepasiekiamas. Jei įvestas Gemini raktas – Gemini Jarvio balsas
- * (ramus britų liokajaus stilius, GeminiVoice), kitaip Android TextToSpeech.
+ * Telefono balsas, kai kompiuterio balsas nepasiekiamas. Gemini Jarvio balsas (GeminiVoice) – tas pats, kuriuo
+ * kalba kompiuteris (nustatymus telefonas pasiima iš jo, Prefs.voiceConfig), arba telefone įvestas raktas;
+ * kitaip Android TextToSpeech. Frazė, kurią kompiuteris jau buvo pasakęs, groja iš jo talpyklos iškart.
  * Lietuviškai kalba Google balsų variklis (Speech Services by Google), jei jame įdiegtas lietuvių balsas.
  * Lietuviški atsakymai įrašomi į failą ir pagrojami su tuo pačiu „Jarvio“ efektu kaip kompiuteryje;
  * jei nepavyksta, kalbama tiesiog.
@@ -39,9 +40,15 @@ class PhoneSpeech(context: Context) {
     /** Pasako tekstą ir laukia, kol baigs. Grąžina false, jei balsas neveikia. */
     fun speakBlocking(text: String, locale: Locale = Locale("lt", "LT")): Boolean {
         val spoken = if (locale.language == "lt") Pronunciation.apply(text) else text
+        if (locale.language == "lt") {
+            // Kompiuterio balsu jau pasakyta frazė (pvz. „Minutėlę.“) – iš jo talpyklos, be laukimo
+            ReplyCache(app).peek(text)?.let { mp3 ->
+                if (runCatching { ReplyPlayer(app).playBlocking(mp3) }.isSuccess) return true
+            }
+        }
         if (locale.language == "lt" || locale.language == "en") {
-            val prefs = Prefs(app)
-            if (prefs.hasGeminiKey && runCatching { speakWithGemini(prefs, spoken, locale) }
+            val cfg = Prefs(app).voiceConfig
+            if (cfg != null && runCatching { speakWithGemini(cfg, spoken, locale) }
                     .onFailure {
                         Log.w(TAG, "gemini", it)
                         WakeLog.add(app, "Gemini balsas nepavyko (${it.message}), kalba Android balsas")
@@ -53,11 +60,12 @@ class PhoneSpeech(context: Context) {
 
     /** Iš anksto įgarsina trumpas frazes („Minutėlę.“) Gemini balsu, kad jos skambėtų iškart. */
     fun warm(phrases: List<String>) {
-        val prefs = Prefs(app)
-        if (!prefs.hasGeminiKey) return
+        val cfg = Prefs(app).voiceConfig ?: return
         for (p in phrases) {
             if (geminiPaused()) return
-            runCatching { geminiWav(prefs, Pronunciation.apply(p)) }.onFailure { Log.w(TAG, "warm", it) }
+            // Taip pat dalimis, kaip bus kalbama: pirmas sakinys ir likusi dalis
+            val (first, rest) = Thinking.splitFirstSentence(Pronunciation.apply(p))
+            runCatching { geminiWav(cfg, first); if (rest.isNotEmpty()) geminiWav(cfg, rest) }.onFailure { Log.w(TAG, "warm", it) }
         }
     }
 
@@ -85,12 +93,12 @@ class PhoneSpeech(context: Context) {
         return true
     }
 
-    private fun speakWithGemini(prefs: Prefs, text: String, locale: Locale): Boolean {
+    private fun speakWithGemini(cfg: VoiceConfig, text: String, locale: Locale): Boolean {
         val (first, rest) = Thinking.splitFirstSentence(text)
         if (geminiPaused() && rest.isNotEmpty()) return false // ilgas tekstas talpykloje nebūna
-        val next = if (rest.isNotEmpty()) later.submit(Callable { geminiWav(prefs, rest) }) else null
+        val next = if (rest.isNotEmpty()) later.submit(Callable { geminiWav(cfg, rest) }) else null
         val wav = try {
-            geminiWav(prefs, first)
+            geminiWav(cfg, first)
         } catch (e: Exception) {
             next?.cancel(true)
             throw e
@@ -104,11 +112,11 @@ class PhoneSpeech(context: Context) {
     }
 
     /** Gemini įrašas (WAV su „Jarvio“ efektu); trumpi laikomi talpykloje. Išnaudojus limitą – tik iš talpyklos. */
-    private fun geminiWav(prefs: Prefs, text: String): ByteArray =
-        geminiCache(prefs.geminiVoice).get(text) { t ->
+    private fun geminiWav(cfg: VoiceConfig, text: String): ByteArray =
+        geminiCache(cfg.cacheId).get(text) { t ->
             if (geminiPaused()) throw IOException("Gemini balsas laikinai nenaudojamas (limitas)")
             val pcm = try {
-                GeminiVoice.synthesize(prefs.geminiKey, t, prefs.geminiVoice)
+                GeminiVoice.synthesize(cfg, t)
             } catch (e: GeminiVoiceException) {
                 if (e.quota) {
                     // Kitaip kiekvienas atsakymas pirma lauktų Gemini atsisakymo ir tik tada kalbėtų telefono balsu
@@ -118,7 +126,8 @@ class PhoneSpeech(context: Context) {
                 throw e
             }
             if (pcm == null || pcm.samples.isEmpty()) throw IOException("Gemini negrąžino garso")
-            Speech(VoiceFx.writeWav(VoiceFx.apply(pcm)), null)
+            // Efektas – kaip kompiuteryje (JARVIS_VOICE_FX=none – be jo)
+            Speech(VoiceFx.writeWav(if (cfg.fx) VoiceFx.apply(pcm) else pcm), null)
         }
 
     private fun geminiCache(voice: String): ReplyCache {
@@ -128,7 +137,10 @@ class PhoneSpeech(context: Context) {
             app.cacheDir.listFiles { f -> f.isDirectory && f.name.startsWith("$GEMINI_CACHE-") && f != dir }
                 ?.forEach { it.deleteRecursively() }
         }
-        return ReplyCache(File(dir, voice.filter { it.isLetterOrDigit() || it == '_' || it == '-' }.ifEmpty { "default" }))
+        // Balso parašas (balsas, modelis, stilius, efektas) – failo vardui saugus trumpinys
+        val name = voice.filter { it.isLetterOrDigit() || it == '_' || it == '-' }.take(40) +
+            "-" + Integer.toHexString(voice.hashCode())
+        return ReplyCache(File(dir, name))
     }
 
     /** Įrašo balsą į WAV, uždeda efektą ir pagroja. false – nepavyko (tada kalbama be efekto). */

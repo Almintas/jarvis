@@ -34,4 +34,13 @@ class ReplyCacheTest {
         cache.get("Labas.", fetch)
         assertEquals(1, calls)
     }
+
+    @Test
+    fun peekPlaysComputerVoiceWithoutComputer() {
+        val cache = ReplyCache(tmp.newFolder("tts"))
+        assertEquals(null, cache.peek("Minutėlę."))
+        cache.get("Minutėlę.") { Speech("pc".toByteArray(), "gemini") }
+        assertEquals("pc", String(cache.peek("Minutėlę.")!!))
+        assertEquals(null, cache.peek("Minutėlę.", "en"))
+    }
 }

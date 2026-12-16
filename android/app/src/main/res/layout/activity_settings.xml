@@ -93,7 +93,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
-            android:text="Kai kompiuteris išjungtas, Jarvis veikia telefone: pažadina „Hey Jarvis“, kalbą atpažįsta Android, atsako telefono balsas. Kompiuterio valdyti tada negalima. Be jokio rakto telefonas pasako laiką, datą, orus ir nustato laikmačius bei priminimus. Kitiems klausimams įveskite nemokamą Gemini raktą (aistudio.google.com → Get API key)."
+            android:text="Kai kompiuteris išjungtas, Jarvis veikia telefone: pažadina „Hey Jarvis“, kalbą atpažįsta Android, atsako telefono balsas. Kompiuterio valdyti tada negalima. Be jokio rakto telefonas pasako laiką, datą, orus ir nustato laikmačius bei priminimus. Kitiems klausimams įveskite nemokamą Gemini raktą (aistudio.google.com → Get API key). Jei kompiuteris kalba Gemini balsu, telefonas tą patį balsą pasiima iš jo pats, todėl be kompiuterio Jarvis skamba taip pat (balso laukelis tada nenaudojamas)."
             android:textSize="13sp" />
 
         <EditText

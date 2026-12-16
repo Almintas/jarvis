@@ -37,6 +37,9 @@ class JarvisApiException(message: String, val unreachable: Boolean = false) : IO
 class JarvisApi(private val baseUrl: String, private val token: String) {
 
     /** Siurblio ir televizoriaus nustatymai (JSON), kad telefonas juos valdytų ir be kompiuterio. */
+    /** Kompiuterio Gemini balso nustatymai, kad telefonas be kompiuterio kalbėtų tuo pačiu balsu. */
+    fun phoneVoice(): String = String(request("GET", "/voice/phone", readTimeoutMs = 20_000))
+
     fun homeDevices(): String = String(request("GET", "/home/devices", readTimeoutMs = 20_000))
 
     /** Nauji pranešimai (priminimai, laiškai, siurblys, baigti darbai...) po id [after]. */

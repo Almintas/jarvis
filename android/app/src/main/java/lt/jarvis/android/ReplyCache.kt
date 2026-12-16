@@ -41,6 +41,14 @@ class ReplyCache(private val dir: File) {
         return speech.mp3
     }
 
+    /** Jau išsaugotas įrašas (be kompiuterio) arba null. */
+    fun peek(text: String, lang: String? = null): ByteArray? {
+        if (text.length > MAX_CHARS) return null
+        val key = if (lang.isNullOrBlank() || lang == "lt") text else "$lang|$text"
+        val file = File(dir, sha1(key) + ".mp3")
+        return if (file.isFile && file.length() > 0) runCatching { file.readBytes() }.getOrNull() else null
+    }
+
     /** Kompiuteris kalba kitu balsu nei išsaugoti įrašai – jie išmetami. */
     @Synchronized
     private fun remember(voice: String?) {

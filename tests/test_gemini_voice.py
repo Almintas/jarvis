@@ -210,3 +210,25 @@ def test_gemini_speaks_respelled_text_but_translations_are_untouched(tmp_path, m
     tts.synthesize("Paleidžiu **Raid**.")
     assert spoken == ["Paleidžiu Reid."]
     assert tts.synthesize("Launching Raid", "en") == b"Launching Raid"
+
+
+def test_phone_gets_same_gemini_voice_from_pc(tmp_path):
+    from fastapi.testclient import TestClient
+
+    from jarvis.server import create_app
+    from jarvis.voice.service import VoiceService
+
+    from .test_jarvis import TOKEN, make_settings
+
+    tts = GeminiTTS("k" * 39, "Charon", "flash", "lt", fallback=EdgeTTS("lt-LT-LeonasNeural", "-5%", "-4Hz"),
+                    cache_dir=None, fx=True, apply_fx=lambda audio: audio)
+    c = TestClient(create_app(make_settings(tmp_path), voice=VoiceService(None, tts)))
+    assert c.get("/voice/phone").status_code == 401
+    data = c.get("/voice/phone", headers={"Authorization": f"Bearer {TOKEN}"}).json()
+    assert data["engine"] == "gemini" and data["key"] == "k" * 39 and data["voice"] == "Charon"
+    assert data["model"] == "gemini-3.8-flash-tts" and data["fx"] is True
+    assert data["style"].startswith("Speak fluent, native Lithuanian") and data["id"] == tts.voice_id
+
+    edge = TestClient(create_app(make_settings(tmp_path / "e"),
+                                 voice=VoiceService(None, EdgeTTS("lt-LT-LeonasNeural", "-5%", "-4Hz"))))
+    assert edge.get("/voice/phone", headers={"Authorization": f"Bearer {TOKEN}"}).json() == {"engine": "edge"}
