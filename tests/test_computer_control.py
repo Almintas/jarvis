@@ -336,3 +336,71 @@ def test_screenshot_jpeg_stays_small_even_for_detailed_images():
 
     noise = np.random.default_rng(1).integers(0, 255, (1080, 5760, 3), dtype=np.uint8)
     assert len(to_jpeg(Image.fromarray(noise))) <= MAX_BYTES
+
+
+# ---------- keli monitoriai ----------
+
+class MultiDesktop(MouseDesktop):
+    def mouse_move(self, fx, fy, virtual=False):
+        self.mouse.append(("move", round(fx, 4), round(fy, 4), virtual))
+
+
+MAIN, LEFT, RIGHT = (0, 0, 1920, 1080), (-2560, 0, 0, 1440), (1920, 0, 3840, 1080)
+
+
+def multi(active=RIGHT):
+    desktop = MultiDesktop([NOTEPAD])
+    grabbed = []
+
+    def grab(bbox=None):
+        grabbed.append(bbox)
+        l, t, r, b = bbox
+        return Image.new("RGB", (r - l, b - t))
+
+    c = ComputerControl(desktop, grab=grab, sleep=lambda s: None, monitors=lambda: [RIGHT, LEFT, MAIN],
+                        active=lambda: active)
+    return c, desktop, grabbed
+
+
+def test_order_monitors_puts_primary_first():
+    from jarvis.tools.screen import order_monitors
+
+    assert order_monitors([RIGHT, LEFT, MAIN]) == [MAIN, LEFT, RIGHT]
+
+
+def test_first_screenshot_shows_monitor_with_active_window():
+    c, _, grabbed = multi(active=RIGHT)
+    shot = c.act("screenshot")
+    assert grabbed == [RIGHT] and "3 ekranas iš 3" in shot and "screen=1, 2" in shot
+
+
+def test_click_on_other_monitor_maps_to_virtual_desktop():
+    """Logai: „negaliu valdyti pelės kituose ekranuose, tik ten, kur HUD“."""
+    c, desktop, grabbed = multi()
+    c.act("screenshot", screen=2)  # kairysis 2560x1440 -> 1280x720
+    assert grabbed[-1] == LEFT and c.shot_size == (1280, 720)
+    c.act("click", x=640, y=360)
+    # taškas (-1279, 721) virtualiame darbalaukyje nuo -2560 iki 3840 pločio ir 0..1440 aukščio
+    assert ("move", 0.2002, 0.5007, True) in desktop.mouse
+    assert grabbed[-1] == LEFT  # po veiksmo – to paties ekrano vaizdas
+
+    c.act("screenshot", screen=3)
+    desktop.mouse.clear()
+    c.act("click", x=0, y=0)
+    assert desktop.mouse[0] == ("move", round((1920 + 0.75 + 2560) / 6400, 4), round(0.75 / 1440, 4), True)
+
+
+def test_wrong_screen_number_and_click_without_looking():
+    c, _, _ = multi()
+    with pytest.raises(ToolError, match="nuo 1 iki 3"):
+        c.act("screenshot", screen=5)
+    c.act("screenshot", screen=1)
+    with pytest.raises(ToolError, match="Pirma pasižiūrėk į 2 ekraną"):
+        c.act("click", x=10, y=10, screen=2)
+
+
+def test_single_monitor_keeps_old_behaviour():
+    c, desktop = computer()
+    c._monitors = lambda: [MAIN]
+    c.act("click", x=640, y=400)
+    assert ("move", 0.5, 0.501) in desktop.mouse
