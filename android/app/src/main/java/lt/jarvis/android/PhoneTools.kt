@@ -18,7 +18,7 @@ fun interface TimerScheduler {
  * Telefono įrankiai, kuriems nereikia jokio rakto: laikas, data, orai (Open-Meteo, nemokama),
  * laikmačiai ir priminimai. Paprastas komandas atpažįsta pats, sudėtingesnes kviečia Gemini.
  */
-class PhoneTools(private val prefs: Prefs, private val timers: TimerScheduler) {
+class PhoneTools(val prefs: Prefs, private val timers: TimerScheduler) {
 
     /** Atsakymas be AI, jei komanda paprasta. Kitaip null. */
     fun quickAnswer(text: String, now: LocalDateTime = LocalDateTime.now()): String? {

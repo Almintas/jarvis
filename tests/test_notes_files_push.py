@@ -254,3 +254,15 @@ def test_note_verbs_beat_calendar_and_mail(tmp_path, text):
     client = TestClient(create_app(make_settings(tmp_path), brain=object()))
     r = client.post("/command", json={"text": text}, headers=AUTH)
     assert r.json()["actions"][0]["tool"] == "note_add"
+
+
+def test_memory_endpoints_for_phone(tmp_path):
+    client = TestClient(create_app(make_settings(tmp_path), brain=object()))
+    assert client.get("/memory").status_code == 401
+    assert client.get("/memory", headers=AUTH).json() == {"facts": []}
+    r = client.post("/memory", json={"add": ["mėgsta Imagine Dragons", "Šuo vardu Reksas"]}, headers=AUTH)
+    assert r.json()["facts"] == ["Mėgsta Imagine Dragons", "Šuo vardu Reksas"]
+    # Pamiršti – tik tiksliai tas faktas (telefonas siunčia tą patį tekstą)
+    r = client.post("/memory", json={"forget": ["Mėgsta Imagine Dragons", "nėra tokio"]}, headers=AUTH)
+    assert r.json()["facts"] == ["Šuo vardu Reksas"]
+    assert client.get("/memory", headers=AUTH).json()["facts"] == ["Šuo vardu Reksas"]

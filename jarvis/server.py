@@ -112,6 +112,11 @@ class NotesOpsIn(BaseModel):
     ops: list[dict] = Field(default_factory=list, max_length=200)
 
 
+class MemoryIn(BaseModel):
+    add: list[str] = Field(default_factory=list, max_length=100)
+    forget: list[str] = Field(default_factory=list, max_length=100)
+
+
 class PhoneStatusIn(BaseModel):
     battery: int | None = Field(default=None, ge=0, le=100)
     charging: bool | None = None
@@ -625,6 +630,17 @@ def create_app(
         """Telefono pakeitimai (pažymėta, pridėta, ištrinta), taip pat susikaupę be ryšio. Grąžina naują būseną."""
         log.write("notes_ops", count=len(body.ops))
         return notes.apply(body.ops)
+
+    @app.get("/memory")
+    def get_memory() -> dict:
+        """Ką Jarvis įsiminė apie vartotoją: telefonas šiuos faktus žino ir be kompiuterio."""
+        return {"facts": daily.memory.all_facts()}
+
+    @app.post("/memory")
+    def post_memory(body: MemoryIn) -> dict:
+        """Telefone be kompiuterio įsiminti ir pamiršti faktai. Grąžina visus faktus."""
+        log.write("memory_sync", added=len(body.add), forgotten=len(body.forget))
+        return {"facts": daily.memory.sync(body.add, body.forget)}
 
     @app.get("/home/devices")
     def home_devices() -> dict:

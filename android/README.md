@@ -35,11 +35,31 @@ Ką telefonas moka be kompiuterio:
 | Orai (Open-Meteo) | ✓ jūsų miestas | ✓ bet kuris miestas | ✓ per paiešką |
 | Laikmačiai ir priminimai („priminti po 20 min ...“) | ✓ | ✓ | ✓ |
 | Bet kokie klausimai ir pokalbis | – | ✓ | ✓ |
-| Naujienos, kainos (paieška internete) | – | – | ✓ |
+| Naujienos, kainos, rezultatai (paieška internete) | – | ✓ Google paieška | ✓ |
+| Priminimai konkrečiu laiku, kalendorius, muzika, navigacija, baterija, atmintis | ✓ | ✓ + laisva kalba | ✓ + laisva kalba |
 
 **Nemokamas Gemini raktas:** [aistudio.google.com](https://aistudio.google.com) → prisijunkite Google paskyra → **Get API key** → **Create API key**. Kortelės nereikia. Įklijuokite nustatymuose ir spauskite **Išsaugoti ir patikrinti Gemini**. Nemokamame plane Google užklausas naudoja savo produktams tobulinti, o užklausų per dieną skaičius ribotas (asmeniniam naudojimui užtenka).
 
-Laikmačius skaičiuoja Jarvis paslauga: kol klausymas įjungtas, telefonas pyptels ir pasakys priminimą. Išjungus klausymą, laikmačiai dingsta.
+Laikmačius ir priminimus skaičiuoja Android (AlarmManager): jie suskamba pranešimu net išjungus klausymą ar perkrovus telefoną, o kai Jarvis klausosi, jis priminimą ir pasako balsu. Kad suskambėtų minutės tikslumu, nustatymuose paspauskite **Leisti tikslius priminimus ir laikmačius** (Android „Signalai ir priminimai“).
+
+Su Gemini ar Claude raktu AI pats naudoja telefono veiksmus kaip įrankius, todėl supranta ir laisvą kalbą: „ar turiu ką nors rytoj po pietų?“, „primink kitą pirmadienį pasiimti siuntinį“, „įdėk į pirkinių sąrašą kiaušinių ir sviesto“, „paleisk ką nors raminančio per Spotify“. Gemini taip pat ieško Google (naujienos, kainos, rungtynių rezultatai) – nemokamai.
+
+### Daugiau sugebėjimų be kompiuterio
+
+| Pasakykite | Ką daro |
+|---|---|
+| „primink 18:30 paskambinti mamai“, „primink rytoj nupirkti pieno“, „primink penktadienį 8 ryto ...“ | priminimas konkrečiu laiku (be valandos – 9:00, „vakare“ – 19:00) |
+| „kokie mano priminimai“, „atšauk laikmatį“, „atšauk visus priminimus“ | priminimų sąrašas ir atšaukimas |
+| „kas šiandien kalendoriuje“, „kokie susitikimai rytoj“, „kas šią savaitę“, „kada kitas susitikimas“ | telefono kalendorius (Google, Samsung) |
+| „labas rytas“ | data, orai, šiandienos kalendorius ir priminimai |
+| „paleisk Believer per Spotify“, „YouTube lofi“, „paleisk dainą Queen“ | Spotify ar YouTube Music paleidžia patys, YouTube parodo paiešką |
+| „pauzė“, „tęsk“, „kita daina“, „ankstesnė daina“ | muzika telefone (kaip ausinių mygtukai) |
+| „nuvesk į Akropolį“, „kaip nuvažiuoti iki Kauno“ | Google Maps navigacija (veikia ir kai kompiuteris įjungtas) |
+| „kiek baterijos“ | telefono baterija |
+| „ištirk Claude programėlėje, kokį elektromobilį pirkti“, „paklausk Claude …“ | ilgam tyrimui atidaro Claude programėlę su įrašytu klausimu (jūsų Claude prenumerata, su Research ir šaltiniais); be programėlės – claude.ai naršyklėje. Klausimas dar nukopijuojamas. Veikia ir kai kompiuteris įjungtas |
+| „prisimink, kad mėgstu Imagine Dragons“, „ką apie mane žinai“, „pamiršk ...“ | atmintis: telefonas žino, ką įsiminė kompiuteris, o telefone įsiminta nusiunčiama kompiuteriui |
+
+Kai kompiuteris įjungtas, priminimus, kalendorių, muziką ir atmintį tvarko jis; telefone jie vykdomi pasakius „telefone“ („kiek telefono baterijos“, „paleisk telefone Spotify Queen“). Accessibility leidimo nereikia: muzika valdoma medijos mygtukais, programos atidaromos įprastai.
 
 ## Telefono valdymas balsu
 
@@ -72,7 +92,7 @@ Naujas žinutes Jarvis gali perskaityti ir pats, vos jos ateina (nustatymuose �
 **Užrašai ir sąrašai.** Sąrašo ženkliukas pagrindinio ekrano viršuje atidaro tuos pačius užrašus ir pirkinių sąrašą kaip kompiuteryje. Palieskite dalyką, kad išbrauktumėte, ilgai palaikykite, kad ištrintumėte. Be ryšio sąrašas matomas, o pakeitimai nusiunčiami vėliau.
 
 **Leidimai** (Nustatymai → „Telefono valdymas“):
-1. **Leisti skambinti, siųsti SMS ir matyti kontaktus**.
+1. **Leisti skambinti, matyti kontaktus ir kalendorių**.
 2. **Leisti skaityti žinutes**: sąraše įjunkite „Jarvis žinutės“.
 3. **Leisti atidaryti programas ir žadintuvą** („Rodyti virš kitų programų“). Be šio leidimo Jarvis parodo pranešimą, kurį palietus programa atsidaro.
 

@@ -196,7 +196,7 @@ class PhoneControl(private val context: Context) {
 
     // ---------- Programos ----------
 
-    private fun openApp(spoken: String, saidPhone: Boolean): Result? {
+    fun openApp(spoken: String, saidPhone: Boolean): Result? {
         val pm = context.packageManager
         val launchable = pm.queryIntentActivities(
             Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0,
@@ -227,7 +227,7 @@ class PhoneControl(private val context: Context) {
      * Android neleidžia fono paslaugai atidaryti langų, nebent duotas leidimas „Rodyti virš kitų programų“.
      * Be jo parodomas pranešimas, kurį palietus programa atsidaro.
      */
-    private fun launch(intent: Intent, label: String) {
+    fun launch(intent: Intent, label: String) {
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         if (Settings.canDrawOverlays(context)) {
             try {
@@ -279,7 +279,7 @@ class PhoneControl(private val context: Context) {
 
     // ---------- Žadintuvas ----------
 
-    private fun alarm(hour: Int, minute: Int): Result {
+    fun alarm(hour: Int, minute: Int): Result {
         val intent = Intent(AlarmClock.ACTION_SET_ALARM)
             .putExtra(AlarmClock.EXTRA_HOUR, hour)
             .putExtra(AlarmClock.EXTRA_MINUTES, minute)
@@ -363,6 +363,7 @@ class PhoneControl(private val context: Context) {
         val PERMISSIONS = arrayOf(
             Manifest.permission.READ_CONTACTS,
             Manifest.permission.CALL_PHONE,
+            Manifest.permission.READ_CALENDAR,
         )
     }
 }
