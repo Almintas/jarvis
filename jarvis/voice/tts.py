@@ -155,11 +155,10 @@ def make_tts(vs) -> EdgeTTS:
         return edge
     from .gemini_tts import GeminiTTS
 
-    from .gemini_tts import SPARE_MODELS
+    from .gemini_tts import model_chain
 
-    fallback = edge
-    spare = SPARE_MODELS.get(vs.gemini_model)
-    if spare:
-        # Baigus pagrindinio modelio dienos limitą – tas pats balsas per kitą modelį, tik tada Edge
-        fallback = GeminiTTS(vs.gemini_key, vs.gemini_voice, spare, vs.tts_lang, fallback=edge, fx=vs.tts_fx)
-    return GeminiTTS(vs.gemini_key, vs.gemini_voice, vs.gemini_model, vs.tts_lang, fallback=fallback, fx=vs.tts_fx)
+    # Baigus modelio limitą – tas pats balsas per kitą Gemini modelį (flash -> lite -> 3.1 -> pro), tik tada Edge
+    tts: EdgeTTS = edge
+    for model in reversed(model_chain(vs.gemini_model)):
+        tts = GeminiTTS(vs.gemini_key, vs.gemini_voice, model, vs.tts_lang, fallback=tts, fx=vs.tts_fx)
+    return tts

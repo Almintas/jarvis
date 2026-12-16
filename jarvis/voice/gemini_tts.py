@@ -1,6 +1,7 @@
 """Jarvis balsas per Google Gemini TTS: daug natūralesnis už Edge, valdomas nuotaika (ramus, rafinuotas
 liokajus) ir moka lietuviškai. Reikia AI Studio rakto (GEMINI_API_KEY). Tier 1 turi dienos limitą
-(flash – 100 užklausų per dieną); jį pasiekus tas pats balsas įgarsinamas kitu modeliu (lite), tik tada Edge.
+(po 100 užklausų per dieną kiekvienam modeliui); jį pasiekus tas pats balsas įgarsinamas kitu modeliu
+(flash -> lite -> 3.1 flash -> 2.5 pro), tik tada Edge.
 
 Modelis (JARVIS_GEMINI_TTS_MODEL): flash (numatytas, greitas), lite (pigiausias), pro (lėtesnis) arba
 pilnas modelio vardas. Palyginti ausimi: python -m jarvis.voice --compare-tts.
@@ -158,12 +159,14 @@ def _wav_to_mp3(data: bytes) -> bytes:
 QUOTA_PAUSE_S = 10 * 60
 
 
-# Kai baigiasi vieno modelio dienos limitas, tas pats balsas (pvz. Charon) įgarsinamas kitu modeliu:
-# kiekvienas modelis turi atskirą limitą, o balsas skamba taip pat (ne kaip atsarginis Edge)
-SPARE_MODELS = {
-    MODELS["flash"]: MODELS["lite"],
-    MODELS["lite"]: MODELS["flash"],
-}
+# Kai baigiasi vieno modelio limitas, tas pats balsas (pvz. Charon) įgarsinamas kitu modeliu: kiekvienas
+# modelis turi atskirą limitą (Tier 1: po 100 per dieną, Pro – 50), o balsas skamba taip pat (ne kaip Edge)
+SPARE_ORDER = (MODELS["flash"], MODELS["lite"], "gemini-3.1-flash-tts-preview", MODELS["pro"])
+
+
+def model_chain(model: str) -> list[str]:
+    """Pirma pasirinktas modelis, tada kiti atsarginiai ta pačia tvarka."""
+    return [model] + [m for m in SPARE_ORDER if m != model]
 
 
 def retry_after_s(exc: Exception) -> int:
@@ -219,7 +222,7 @@ class GeminiTTS(EdgeTTS):
     @property
     def legacy(self) -> bool:
         """2.5 kartos modeliai (pvz. Pro) nepalaiko interactions – jiems senasis generateContent."""
-        return self.model.startswith("gemini-2")
+        return self.model.startswith(("gemini-2", "gemini-3.1"))
 
     def _gemini(self, text: str) -> bytes:
         wav = to_wav(*self._request(text))
@@ -273,10 +276,11 @@ class GeminiTTS(EdgeTTS):
             if _quota_exhausted(exc):
                 # Kitaip kiekvienas atsakymas pirma laukdavo Gemini atsisakymo ir tik tada kalbėdavo atsarginiu.
                 # Dienos limitas („retry in 12h41m“) – laukiame tiek, kiek sako Gemini.
-                pause = max(QUOTA_PAUSE_S, retry_after_s(exc))
+                # „retry in 32s“ (per minutę) – trumpai; „retry in 12h41m“ (per dieną) – ilgai
+                pause = retry_after_s(exc) or QUOTA_PAUSE_S
                 self._paused_until = self.clock() + pause
                 spare = isinstance(self.fallback, GeminiTTS)
-                log.warning("Gemini balsas (%s) atsisakė (%s) – %d min. kalbu %s", self.model, exc, pause // 60,
+                log.warning("Gemini balsas (%s) atsisakė (%s) – %d s kalbu %s", self.model, exc, pause,
                             f"tuo pačiu balsu per {self.fallback.model}" if spare else "atsarginiu balsu")
             else:
                 log.warning("Gemini balsas neatsakė (%s) – kalbu atsarginiu balsu", exc)

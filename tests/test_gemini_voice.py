@@ -176,8 +176,14 @@ def test_jarvis_voice_needs_key_and_picks_saved_voice(monkeypatch, tmp_path):
     tts = make_tts(vs)
     # baigus dienos limitą – tas pats balsas per kitą Gemini modelį, tik tada Edge
     assert isinstance(tts, GeminiTTS) and isinstance(tts.fallback, GeminiTTS)
-    assert tts.fallback.model == "gemini-3.8-flash-lite-tts" and tts.fallback.gemini_voice == "voice_mine"
-    assert tts.fallback.fallback.voice == "lt-LT-LeonasNeural"
+    chain, t = [], tts
+    while isinstance(t, GeminiTTS):
+        assert t.gemini_voice == "voice_mine"
+        chain.append(t.model)
+        t = t.fallback
+    assert chain == ["gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts", "gemini-3.1-flash-tts-preview",
+                     "gemini-2.5-pro-preview-tts"]
+    assert t.voice == "lt-LT-LeonasNeural"
     monkeypatch.setenv("JARVIS_VOICE", "leonas")
     assert not isinstance(make_tts(load_voice_settings(tmp_path / "nera.env")), GeminiTTS)
 
