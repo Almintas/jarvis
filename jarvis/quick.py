@@ -130,6 +130,7 @@ GENERIC_MEDIA = {
 # „išjunk YouTube“: „isjunk“ panašus į „ijunk“, todėl šie žodžiai niekada nereiškia „atidaryk/paleisk“
 CLOSE_LIKE = {"isjunk", "isjunkite", "isjungti", "uzdaryk", "uzdarykite", "uzdaryti", "isciunk", "isciung"}
 PAUSE_VERBS = {"sustabdyk", "pristabdyk", "stabdyk", "sustok", "pauze"}
+PC_PLACE = ("kompiuter", "kompa", "kompe", "kompu")
 STOP_WORDS = {"per", "i", "is", "in", "on", "e", "a"}  # „paleisk per YouTube“, „YouTube'e“
 
 _VOLUME = re.compile(r"^(nustatyk |padaryk )?(garsa|garsas|garsuma|garsumas|volume)( i| iki| ant| to)? (\d{1,3})( procentu| proc| procentus| procentai)?$")
@@ -234,7 +235,8 @@ class QuickCommands:
         yt = [i for i, w in enumerate(words) if _is(w, YOUTUBE_WORDS, 0.75)]
         verb = words[0]
         if yt:
-            query_words = [w for i, w in enumerate(words) if i not in yt]
+            # „... kompiuteryje“, „per kompiuterį“ – vieta, ne paieškos žodžiai
+            query_words = [w for i, w in enumerate(words) if i not in yt and not w.startswith(PC_PLACE)]
             searching = _is(verb, SEARCH_VERBS)
             if _is(verb, PLAY_VERBS) or searching or _is(verb, OPEN_VERBS):
                 query_words = query_words[1:]
