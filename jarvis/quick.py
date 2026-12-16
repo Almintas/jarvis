@@ -240,7 +240,9 @@ class QuickCommands:
                 query_words = query_words[1:]
             elif yt[0] != 0:
                 return None  # „YouTube“ kažkur sakinio viduryje – tegul sprendžia Claude
-            while query_words and query_words[0] in STOP_WORDS:
+            # „įjunk YouTube ir paleisk Samoškos video“: „ir paleisk“ – ne paieškos dalis
+            while query_words and (query_words[0] in STOP_WORDS or query_words[0] in ("ir", "ten", "dabar")
+                                   or _is(query_words[0], PLAY_VERBS)):
                 query_words = query_words[1:]
             while query_words and query_words[-1] in STOP_WORDS:
                 query_words = query_words[:-1]

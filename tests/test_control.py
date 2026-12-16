@@ -447,3 +447,33 @@ def test_pause_never_resumes():
 
 def test_video_about_something_is_still_a_search(sites):
     assert QuickCommands(sites).match("paleisk YouTube vaizdo įrašą apie katinus")[0] == "youtube_play"
+
+
+@pytest.mark.parametrize("query,expected", [
+    ("naujausia matt armstrong video", ("matt armstrong", True)),
+    ("samoškos naugiausia video", ("samoškos", True)),  # taip Whisper užrašo „naujausią“
+    ("Pauliaus Samoškos naujiausias video", ("Pauliaus Samoškos", True)),
+    ("imagine dragons believer", ("imagine dragons believer", False)),
+])
+def test_newest_query(query, expected):
+    from jarvis.tools.chrome import newest_query
+    assert newest_query(query) == expected
+
+
+def test_youtube_play_newest_plays_channels_latest_upload(sites):
+    """„paleisk naujausią Samoškos video“ – ne populiariausias, o naujausias kanalo įrašas."""
+    search = ('"channelRenderer":{"channelId":"UCjC_7hcKPAWHnGOLjjvgzIg"} '
+              '"videoRenderer":{"videoId":"OLDOLDOLD01","title":{"runs":[{"text":"MANO VESTUVIŲ KELIONĖ!"}]}}')
+    feed = ("<feed><title>Paulius Samoška</title><entry><yt:videoId>NEWNEWNEW01</yt:videoId>"
+            "<title>GOLFAS NEBENORI KELIAUTI PO AFRIKĄ (10)</title></entry></feed>")
+    fetched = []
+
+    def fetch(url):
+        fetched.append(url)
+        return feed if "feeds/videos.xml" in url else search
+
+    c, opened, _ = chrome(FakeDesktop([CHROME_OTHER]), sites)
+    c._fetch = fetch
+    assert c.youtube_play("naujausios samoskos video") == "Leidžiu GOLFAS NEBENORI KELIAUTI PO AFRIKĄ."
+    assert "search_query=samoskos" in fetched[0]
+    assert opened == ["https://www.youtube.com/watch?v=NEWNEWNEW01"]

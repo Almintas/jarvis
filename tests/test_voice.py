@@ -247,6 +247,9 @@ def test_speakable_removes_markdown_and_links():
 def test_whisper_prompt_echo_is_ignored():
     assert clean(f"  {PROMPT} ") == ""
     assert clean(" Paleisk   Raid ") == "Paleisk Raid"
+    assert clean("Pokalbis su asistentu.") == ""  # tikri Whisper „aidai“ iš logų
+    assert clean("Korbis su asistentu.") == ""
+    assert clean("Puikiai. Pokalbis neblogai dirbi") == "Puikiai. Pokalbis neblogai dirbi"
 
 
 def test_voice_settings_defaults_are_free(monkeypatch, tmp_path):

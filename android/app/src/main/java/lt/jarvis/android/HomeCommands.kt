@@ -28,7 +28,7 @@ object HomeCommands {
     private val FIND_VERBS = setOf("surask", "rask", "ieskok", "parodyk", "rodyk", "pastatyk", "uzleisk", "leisk",
         "paleisti", "paleist", "pales", "paleis", "ijungti")
     private val MEDIA_WORDS = listOf("video", "vaizdo", "klip", "dain", "filmuk", "irasa", "irasas")
-    private val NEWEST_WORDS = listOf("naujaus", "paskutin", "naujas", "nauja", "nauju")
+    private val NEWEST_WORDS = listOf("naujaus", "naujiaus", "naugiaus", "naujause", "paskutin", "newest", "latest", "naujas", "nauja", "nauju", "naujo")
     private val QUERY_SKIP = TV_ON + FIND_VERBS + setOf("ir", "ta", "dabar", "ten", "kokia", "koki", "kazkoki")
 
     /** „naujausias Samoškos video“ -> („Samoškos“, true): ką ieškoti YouTube ir ar rikiuoti pagal datą. */

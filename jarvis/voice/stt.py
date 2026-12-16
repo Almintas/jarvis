@@ -139,7 +139,25 @@ class WhisperSTT:
             return clean(self._run(samples))
 
 
+def _plain(text: str) -> str:
+    import re
+    import unicodedata
+
+    text = unicodedata.normalize("NFKD", text.lower())
+    text = "".join(c for c in text if not unicodedata.combining(c))
+    return " ".join(re.sub(r"[^a-z0-9]+", " ", text).split())
+
+
+_PROMPT_ECHOES = (_plain(PROMPT), _plain(PROMPT.replace("Jarvis", "")))
+
+
 def clean(text: str) -> str:
     text = " ".join(text.split()).strip()
-    # Whisper kartais „išgirsta“ užuominą, kai nieko nepasakyta
-    return "" if text == PROMPT or len(text) < 2 else text
+    # Whisper kartais „išgirsta“ užuominą, kai nieko nepasakyta – ir ne visada tiksliai
+    # („Pokalbis su asistentu.“, „Korbis su asistentu.“ iš logų)
+    import difflib
+
+    plain = _plain(text)
+    if any(difflib.SequenceMatcher(None, plain, echo).ratio() >= 0.75 for echo in _PROMPT_ECHOES):
+        return ""
+    return "" if len(text) < 2 else text

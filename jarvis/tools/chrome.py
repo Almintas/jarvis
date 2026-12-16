@@ -137,6 +137,72 @@ def first_video(html: str) -> tuple[str, str] | None:
     return m.group(1), title
 
 
+# „naujausias Samoškos video“: žodžiai, reiškiantys naujausią įrašą (ir kaip juos užrašo Whisper: „naugiausia“)
+NEWEST_WORDS = ("naujaus", "naujiaus", "naugiaus", "naujause", "paskutin", "newest", "latest", "naujas", "nauja",
+                "nauju", "naujo")
+MEDIA_WORDS = ("video", "vaizdo", "klip", "dain", "filmuk", "irasa", "irasas", "irasu")
+YOUTUBE_NEWEST = "&sp=CAI%3D"  # YouTube paieška, surikiuota pagal įkėlimo datą
+YOUTUBE_FEED = "https://www.youtube.com/feeds/videos.xml?channel_id={id}"
+_CHANNEL = re.compile(r'"channelRenderer":\{"channelId":"(UC[\w-]{22})"')
+_OWNER = re.compile(r'"browseId":"(UC[\w-]{22})"')
+_FEED_ENTRY = re.compile(r"<entry>.*?<yt:videoId>([\w-]{11})</yt:videoId>.*?<title>([^<]*)</title>", re.S)
+
+
+def _plain(word: str) -> str:
+    import unicodedata
+
+    word = unicodedata.normalize("NFKD", word.lower())
+    return re.sub(r"[^a-z0-9]", "", "".join(c for c in word if not unicodedata.combining(c)))
+
+
+def _is_newest(word: str) -> bool:
+    w = _plain(word)
+    if w.startswith(NEWEST_WORDS):
+        return True
+    import difflib
+
+    return len(w) >= 6 and difflib.SequenceMatcher(None, w, "naujausia").ratio() >= 0.75
+
+
+def newest_query(query: str) -> tuple[str, bool]:
+    """(paieškos frazė, ar norima naujausio): „naujausias Samoškos video“ -> („Samoškos“, True)."""
+    words = query.split()
+    if not any(_is_newest(w) for w in words):
+        return query, False
+    kept = [w for w in words if not _is_newest(w) and not _plain(w).startswith(MEDIA_WORDS)]
+    return (" ".join(kept) or query), True
+
+
+def find_video(query: str, fetch: Callable[[str], str]) -> tuple[str, str] | None:
+    """(video ID, pavadinimas). „naujausias X video“ – naujausias X kanalo įrašas: kanalas randamas paieškoje
+    (pirmas kanalas arba pirmo įrašo autorius), o naujausias įrašas imamas iš kanalo RSS srauto.
+    Vien paieška („naujausias Samoškos video“) duoda populiariausią, ne naujausią įrašą."""
+    from urllib.parse import quote_plus
+
+    text, newest = newest_query(query)
+    search_url = YOUTUBE_SEARCH.format(q=quote_plus(text))
+    if not newest:
+        return first_video(fetch(search_url + YOUTUBE_VIDEOS_ONLY))
+    html = fetch(search_url)
+    video = _VIDEO.search(html)
+    channel = _CHANNEL.search(html)
+    if channel and (not video or channel.start() < video.start()):
+        channel_id = channel.group(1)
+    else:
+        owner = _OWNER.search(html, video.end(), video.end() + 8000) if video else None
+        channel_id = owner.group(1) if owner else ""
+    if channel_id:
+        try:
+            entry = _FEED_ENTRY.search(fetch(YOUTUBE_FEED.format(id=channel_id)))
+            if entry:
+                import html as html_lib
+
+                return entry.group(1), html_lib.unescape(entry.group(2))
+        except Exception:  # srautas nepasiekiamas – paieška pagal datą
+            pass
+    return first_video(fetch(search_url + YOUTUBE_NEWEST)) or first_video(html)
+
+
 def short_title(title: str, words: int = 8) -> str:
     """YouTube pavadinimai ilgi: balsu pasakome tik pradžią, be skliaustų (Official Video ir pan.)."""
     title = re.sub(r"[\(\[].*?[\)\]]", "", title)
@@ -219,7 +285,7 @@ class ChromeControl:
             raise ToolError("Nepasakėte, ką paleisti.")
         search_url = YOUTUBE_SEARCH.format(q=quote_plus(query))
         try:
-            found = first_video(self._fetch(search_url + YOUTUBE_VIDEOS_ONLY))
+            found = find_video(query, self._fetch)
         except Exception:  # be interneto ar pasikeitė YouTube puslapis – tiesiog parodome paiešką
             found = None
         if not found:

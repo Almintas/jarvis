@@ -865,53 +865,18 @@ def _port_open(ip: str, port: int, timeout: float = 1.0) -> bool:
 
 
 def youtube_search(query: str) -> tuple[str, bool]:
-    """(paieškos frazė, ar rikiuoti pagal datą): „naujausias Samoškos video“ -> („Samoškos“, True)."""
-    words = query.split()
-    newest = any(plain(w).startswith(NEWEST_WORDS) for w in words)
-    if not newest:
-        return query, False
-    kept = [w for w in words if not plain(w).startswith(NEWEST_WORDS + MEDIA_WORDS)]
-    return (" ".join(kept) or query), True
+    """(paieškos frazė, ar norima naujausio) – tas pats kaip kompiuterio YouTube (tools/chrome.py)."""
+    from .tools.chrome import newest_query
 
-
-_CHANNEL = re.compile(r'"channelRenderer":\{"channelId":"(UC[\w-]{22})"')
-_OWNER = re.compile(r'"browseId":"(UC[\w-]{22})"')
-_FEED_VIDEO = re.compile(r"<yt:videoId>([\w-]{11})</yt:videoId>")
+    return newest_query(query)
 
 
 def youtube_pick(query: str, fetch: Callable[[str], str]) -> str | None:
-    """Vaizdo įrašo ID paieškai. „naujausias Samoškos video“ – naujausias to kanalo įrašas: randamas kanalas
-    (pirmas kanalas paieškoje arba pirmo įrašo autorius) ir imamas pirmas jo RSS sraute (naujausi pirmiau).
-    Paieška pagal datą vien vardui dažnai grąžina svetimus įrašus, kuriuose tas vardas tik paminėtas."""
-    from urllib.parse import quote_plus
+    """Vaizdo įrašo ID televizoriui; „naujausias X video“ – naujausias X kanalo įrašas."""
+    from .tools.chrome import find_video
 
-    from .tools.chrome import YOUTUBE_SEARCH, first_video
-
-    text, newest = youtube_search(query)
-    html = fetch(YOUTUBE_SEARCH.format(q=quote_plus(text)))
-    if newest:
-        video = _VIDEO_AT.search(html)
-        channel = _CHANNEL.search(html)
-        owner = _OWNER.search(html, video.end(), video.end() + 8000) if video else None
-        if channel and (not video or channel.start() < video.start()):
-            channel_id = channel.group(1)
-        else:
-            channel_id = owner.group(1) if owner else ""
-        if channel_id:
-            try:
-                found = _FEED_VIDEO.search(fetch(f"https://www.youtube.com/feeds/videos.xml?channel_id={channel_id}"))
-                if found:
-                    return found.group(1)
-            except Exception as exc:  # RSS nepavyko – imsime paiešką pagal datą
-                log.warning("YouTube kanalo srautas: %s", exc)
-        dated = first_video(fetch(YOUTUBE_SEARCH.format(q=quote_plus(text)) + YOUTUBE_NEWEST))
-        if dated:
-            return dated[0]
-    found = first_video(html)
+    found = find_video(query, fetch)
     return found[0] if found else None
-
-
-_VIDEO_AT = re.compile(r'"videoRenderer":\{"videoId":"([\w-]{11})"')
 
 
 def _youtube_first(query: str) -> str | None:
@@ -942,7 +907,5 @@ FIND_VERBS = {"surask", "rask", "ieskok", "parodyk", "rodyk", "pastatyk", "uzlei
               "pales", "paleis", "ijungti"}
 # Žodžiai, rodantys, kad norima vaizdo įrašo („paleisk ... video per televizorių“)
 MEDIA_WORDS = ("video", "vaizdo", "klip", "dain", "filmuk", "irasa", "irasas")
-NEWEST_WORDS = ("naujaus", "paskutin", "naujas", "nauja", "nauju")
 # Ne paieškos žodžiai prieš „YouTube“ ar be jo
 QUERY_SKIP = ON_VERBS | FIND_VERBS | STOP | {"ir", "ta", "dabar", "ten", "kokia", "koki", "kazkoki"}
-YOUTUBE_NEWEST = "&sp=CAI%3D"  # YouTube paieška, surikiuota pagal įkėlimo datą
