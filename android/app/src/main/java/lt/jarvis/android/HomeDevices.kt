@@ -447,19 +447,44 @@ class HomeDevices(private val prefs: Prefs) {
     }
 
     /** Pirmas YouTube paieškos rezultatas (video ID); be interneto – null. */
+    /** YouTube paieška; „naujausias X video“ – naujausias to kanalo įrašas iš RSS srauto (kaip jarvis/tv.py). */
     private fun firstVideo(query: String): String? = try {
         val (text, newest) = HomeCommands.youtubeSearch(query)
-        val conn = URL("https://www.youtube.com/results?search_query=" + URLEncoder.encode(text, "UTF-8") +
-            if (newest) "&sp=CAI%3D" else "") // naujausi pirmiau
-            .openConnection() as HttpURLConnection
+        val searchUrl = "https://www.youtube.com/results?search_query=" + URLEncoder.encode(text, "UTF-8")
+        val html = fetch(searchUrl)
+        val video = Regex("\"videoRenderer\":\\{\"videoId\":\"([\\w-]{11})\"").find(html)
+        var result = video?.groupValues?.get(1)
+        if (newest) {
+            val channel = Regex("\"channelRenderer\":\\{\"channelId\":\"(UC[\\w-]{22})\"").find(html)
+            val channelId = if (channel != null && (video == null || channel.range.first < video.range.first)) {
+                channel.groupValues[1]
+            } else video?.let {
+                Regex("\"browseId\":\"(UC[\\w-]{22})\"")
+                    .find(html.substring(it.range.last, minOf(html.length, it.range.last + 8000)))?.groupValues?.get(1)
+            }
+            val latest = channelId?.let { id ->
+                try {
+                    Regex("<yt:videoId>([\\w-]{11})</yt:videoId>")
+                        .find(fetch("https://www.youtube.com/feeds/videos.xml?channel_id=$id"))?.groupValues?.get(1)
+                } catch (e: IOException) {
+                    null
+                }
+            } ?: Regex("\"videoRenderer\":\\{\"videoId\":\"([\\w-]{11})\"")
+                .find(fetch("$searchUrl&sp=CAI%3D"))?.groupValues?.get(1)
+            result = latest ?: result
+        }
+        result
+    } catch (e: IOException) {
+        null
+    }
+
+    private fun fetch(url: String): String {
+        val conn = URL(url).openConnection() as HttpURLConnection
         conn.connectTimeout = 5000
         conn.readTimeout = 6000
         conn.setRequestProperty("Accept-Language", "lt,en;q=0.8")
         conn.setRequestProperty("Cookie", "SOCS=CAI")
-        val html = conn.inputStream.use { String(it.readBytes()) }
-        Regex("\"videoRenderer\":\\{\"videoId\":\"([\\w-]{11})\"").find(html)?.groupValues?.get(1)
-    } catch (e: IOException) {
-        null
+        return conn.inputStream.use { String(it.readBytes()) }
     }
 
     companion object {

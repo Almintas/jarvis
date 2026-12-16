@@ -38,6 +38,12 @@ class HomeCommandsTest {
             HomeCommands.parse("paleisk Paulių Samošką naujausią video per televizorių."))
         assertEquals(HomeCommand.Tv("youtube", "naujausią Samoškos video"),
             HomeCommands.parse("įjunk televizorių ir įjunk YouTube ir naujausią Samoškos video"))
+        assertEquals(HomeCommand.Tv("youtube", "samoškos naujausią video"),
+            HomeCommands.parse("paleisk samoškos naujausią video apie televizorių."))
+        assertEquals(HomeCommand.Tv("youtube", "naujausias moškas video"),
+            HomeCommands.parse("palęs naujausias moškas video apie YouTube televizorių."))
+        assertEquals(HomeCommand.Tv("youtube", "Samoškos video"), HomeCommands.parse("paleisk Samoškos video per tevizoriu"))
+        assertEquals(false, HomeCommands.isTvWord("telefonu"))
         assertEquals("Samoškos" to true, HomeCommands.youtubeSearch("naujausias Samoškos video"))
         assertEquals("Imagine Dragons" to false, HomeCommands.youtubeSearch("Imagine Dragons"))
         assertEquals(HomeCommand.Tv("open_app", "netflix"), HomeCommands.parse("atidaryk Netflix televizoriuje"))

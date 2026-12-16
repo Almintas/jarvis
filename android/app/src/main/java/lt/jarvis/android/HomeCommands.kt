@@ -25,7 +25,8 @@ object HomeCommands {
     private val PAUSE = setOf("pristabdyk", "pauze", "palauk")
     private val TV_ON = setOf("ijunk", "paleisk", "uzdek", "ijungti", "startuok", "pazadink")
     private val TV_OFF = setOf("isjunk", "isjungti", "uzgesink", "issijunk")
-    private val FIND_VERBS = setOf("surask", "rask", "ieskok", "parodyk", "rodyk", "pastatyk", "uzleisk", "leisk")
+    private val FIND_VERBS = setOf("surask", "rask", "ieskok", "parodyk", "rodyk", "pastatyk", "uzleisk", "leisk",
+        "paleisti", "paleist", "pales", "paleis", "ijungti")
     private val MEDIA_WORDS = listOf("video", "vaizdo", "klip", "dain", "filmuk", "irasa", "irasas")
     private val NEWEST_WORDS = listOf("naujaus", "paskutin", "naujas", "nauja", "nauju")
     private val QUERY_SKIP = TV_ON + FIND_VERBS + setOf("ir", "ta", "dabar", "ten", "kokia", "koki", "kazkoki")
@@ -43,6 +44,22 @@ object HomeCommands {
             .filter { it.isLetterOrDigit() && Character.getType(it) != Character.NON_SPACING_MARK.toInt() }
 
     private fun startsAny(w: String, prefixes: List<String>) = prefixes.any { w.startsWith(it) }
+
+    /** „televizorių“ ir kreivai išgirsti „tevizoriu“, „tebeviziorius“ (kaip jarvis/tv.py is_tv_word). */
+    fun isTvWord(w: String): Boolean {
+        if (startsAny(w, TV_WORDS)) return true
+        return w.length >= 8 && w.startsWith("te") &&
+            listOf("televizoriu", "televizoriuje", "televizorius").any { similarity(w, it) >= 0.75 }
+    }
+
+    /** 2 * bendro poseko ilgis / abiejų ilgių suma (0..1). */
+    private fun similarity(a: String, b: String): Double {
+        val dp = Array(a.length + 1) { IntArray(b.length + 1) }
+        for (i in 1..a.length) for (j in 1..b.length) {
+            dp[i][j] = if (a[i - 1] == b[j - 1]) dp[i - 1][j - 1] + 1 else maxOf(dp[i - 1][j], dp[i][j - 1])
+        }
+        return 2.0 * dp[a.length][b.length] / (a.length + b.length)
+    }
 
     /**
      * @param accounts YouTube paskyrų vardai ta tvarka, kaip televizorius rodo „Kas žiūri?“ lange.
@@ -210,13 +227,18 @@ object HomeCommands {
         val toks = text.split(Regex("\\s+"))
             .map { it.trim(',', '.', '!', '?', ':', ';', '„', '“', '"') to plain(it) }
             .filter { it.second.isNotEmpty() && it.second !in FILLER }
-        if (toks.isEmpty() || toks.size > 9) return null
+        if (toks.isEmpty() || toks.size > 12) return null
         go3(toks, go3Profiles, go3Channels)?.let { return it }
-        val tvIdx = toks.indices.filter {
+        val tvWords = toks.indices.filter {
             val w = toks[it].second
             val next = toks.getOrNull(it + 1)?.second.orEmpty()
-            (startsAny(w, TV_WORDS) || w in setOf("tv", "lg")) &&
+            (isTvWord(w) || w in setOf("tv", "lg")) &&
                 !(w == "tv" && (next.firstOrNull()?.isDigit() == true || next in DIGIT_WORDS)) // „TV 3“ – kanalas
+        }
+        // „video apie televizorių“: atpažinimas dažnai „per“ išgirsta kaip „apie“
+        val tvIdx = tvWords + toks.indices.filter { i ->
+            toks[i].second == "apie" && (i + 1 in tvWords ||
+                (i + 2 in tvWords && toks.getOrNull(i + 1)?.second.orEmpty().startsWith("youtub")))
         }
         account(toks, tvIdx.isNotEmpty(), accounts, go3Profiles)?.let { return it }
         if (tvIdx.isEmpty()) return null

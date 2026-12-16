@@ -859,7 +859,8 @@ function renderNotes(n) {
   let html = "";
   for (const l of lists) html += `<div class="lname">${esc(l.name)} sąrašas</div><ul class="items">${l.items.map((i) => `<li>${esc(i)}</li>`).join("")}
     ${l.more ? `<li class="muted">ir dar ${l.more}</li>` : ""}</ul>`;
-  if (notes.length) html += `<div class="lname">Užrašai</div><ul class="rows">${notes.map((x) => `<li><span class="x">${esc(x.text)}</span></li>`).join("")}</ul>`;
+  // Poantraštė „Užrašai“ tik kai virš jų yra sąrašai: kitaip ji kartotų skydelio antraštę
+  if (notes.length) html += `${lists.length ? '<div class="lname">Užrašai</div>' : ""}<ul class="rows">${notes.map((x) => `<li><span class="x">${esc(x.text)}</span></li>`).join("")}</ul>`;
   setBody("cNotes", html);
 }
 
