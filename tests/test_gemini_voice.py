@@ -293,3 +293,36 @@ def test_frequent_replies_from_action_log(tmp_path):
                    encoding="utf-8")
     assert frequent_replies(log) == ["Įjungiu televizorių."]
     assert frequent_replies(tmp_path / "nera.jsonl") == []
+
+
+def test_phrase_from_spare_model_is_reused_without_new_request(tmp_path):
+    """Kai „Įjungiu televizorių.“ jau įgarsinta lite modeliu, flash jos nebeįgarsina iš naujo (ir atvirkščiai)."""
+    asked = []
+
+    def handler(request):
+        asked.append(1)
+        return httpx.Response(200, json={"outputs": [{"type": "audio", "data": "UklGRg==", "mime_type": "audio/wav"}]})
+
+    lite = GeminiTTS("k", model="lite", cache_dir=tmp_path, http=client(handler), apply_fx=lambda d: d, fx=True)
+    flash = GeminiTTS("k", cache_dir=tmp_path, http=client(handler), apply_fx=lambda d: d, fx=True)
+    lite.synthesize("Įjungiu televizorių.")
+    assert flash.synthesize("Įjungiu televizorių.") and len(asked) == 1
+    assert flash.cached("Įjungiu televizorių.") is not None and flash.cached("Kita frazė.") is None
+
+
+def test_warm_respects_limit_and_stops_when_gemini_is_paused(tmp_path):
+    made = []
+    edge = EdgeTTS(cache_dir=tmp_path, fetch=lambda t, v=None: made.append(t) or b"mp3", apply_fx=lambda d: d)
+    assert edge.warm([f"Frazė {n}." for n in range(10)], limit=3) == 3 and len(made) == 3
+    assert edge.warm([f"Frazė {n}." for n in range(10)], limit=3) == 3 and len(made) == 6  # kitą kartą – kitos
+
+    calls = []
+
+    def handler(request):
+        calls.append(1)
+        return httpx.Response(429, json={"error": {"message": "quota, retry in 12h"}})
+
+    fallback = EdgeTTS(cache_dir=None, fetch=lambda t, v=None: b"edge")
+    tts = GeminiTTS("k", cache_dir=tmp_path / "g", fallback=fallback, http=client(handler), apply_fx=lambda d: d)
+    assert tts.warm(["Pirma.", "Antra.", "Trečia."]) == 1  # po pirmo 429 ruošimas sustoja
+    assert len(calls) == 1 and tts.paused

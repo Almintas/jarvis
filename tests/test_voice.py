@@ -723,7 +723,12 @@ def test_long_answer_starts_speaking_after_first_sentence():
     assert split_sentences("Paleidžiu Raid. Sėkmės.") == ["Paleidžiu Raid. Sėkmės."]
     long = ("Žalgiris šį sezoną laimėjo aštuonerias rungtynes. Makabi žaidžia nepastoviai. "
             "Vis dėlto aš statyčiau už Žalgirį, ypač namuose.")
-    assert len(split_sentences(long)) == 3
+    # pirmas sakinys – atskirai (greita pradžia), likusieji – viena užklausa, o ne po vieną kiekvienam
+    assert split_sentences(long) == ["Žalgiris šį sezoną laimėjo aštuonerias rungtynes.",
+                                     "Makabi žaidžia nepastoviai. Vis dėlto aš statyčiau už Žalgirį, ypač namuose."]
+    many = " ".join(f"Tai yra ilgas {n}-as sakinys apie krepšinio rungtynes ir jų rezultatus." for n in range(12))
+    parts = split_sentences(many)
+    assert 2 < len(parts) < 6 and all(len(p) < 400 for p in parts)
     a = make(api=FakeAPI(reply=text))
     a.ask("koks oras")
     assert a.tts.said == [first, rest] and len(a.speaker.played) == 2

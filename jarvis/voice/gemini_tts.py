@@ -260,13 +260,30 @@ class GeminiTTS(EdgeTTS):
             raise GeminiError("Gemini atsakyme nėra garso")
         return found
 
+    @property
+    def paused(self) -> bool:
+        return self.clock() < self._paused_until
+
+    def cached(self, text: str) -> bytes | None:
+        """Įrašas talpykloje, įgarsintas tuo pačiu balsu bet kuriuo modeliu (flash, lite, 3.1, pro): kai vieno
+        modelio limitas baigiasi, kitas modelis nebeįgarsina iš naujo to, kas jau yra, ir atvirkščiai."""
+        text = self.prepare(text)
+        for model in model_chain(self.model):
+            path = self._cache_path(text, f"gemini:{model}:{self.gemini_voice}:s{STYLE_VERSION}")
+            if path is not None and path.is_file():
+                try:
+                    return path.read_bytes()
+                except OSError:
+                    continue
+        return None
+
     def synthesize(self, text: str, lang: str | None = None) -> bytes:
         if lang and lang not in ("lt", self.lang) and self.fallback is not None:
             return self.fallback.synthesize(text, lang)  # vertimas – tos kalbos Edge balsu
-        if self.fallback is not None and self.clock() < self._paused_until:
-            cached = self._cache_path(self.prepare(text))
-            if cached is not None and cached.is_file():
-                return cached.read_bytes()  # anksčiau įgarsinta Gemini – groja iš talpyklos
+        cached = self.cached(text)
+        if cached is not None:
+            return cached  # jau įgarsinta tuo pačiu balsu (bet kuriuo modeliu) – nauja užklausa nereikalinga
+        if self.fallback is not None and self.paused:
             return self.fallback.synthesize(text)
         try:
             return super().synthesize(text)

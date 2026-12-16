@@ -61,6 +61,9 @@ CONTINUE_WAIT_S = 3.0  # kiek laukti tęsinio po nebaigto sakinio
 # Ilgas atsakymas įgarsinamas dalimis: pirmas sakinys skamba, kol ruošiamas likusis tekstas
 SPLIT_MIN_CHARS = 90
 PARALLEL_TTS = 2  # kiek sakinių įgarsinti vienu metu (Gemini leidžia ~10 užklausų per minutę)
+# Po pirmo sakinio likusieji jungiami į gabalus iki tiek simbolių: kiekvienas gabalas – viena Gemini užklausa
+# (dienos limitas skaičiuoja užklausas, ne simbolius), o pirmas sakinys vis tiek skamba iškart
+REST_CHUNK_CHARS = 320
 
 
 def _plain(word: str) -> str:
@@ -489,12 +492,14 @@ class VoiceAssistant:
 
 
 def split_sentences(text: str) -> list[str]:
-    """Ilgas tekstas -> sakiniai (bent ~15 simbolių kiekvienas); trumpas lieka vientisas (ir talpykloje)."""
+    """Ilgas tekstas -> pirmas sakinys (skamba iškart) ir likusieji, sujungti į gabalus iki REST_CHUNK_CHARS
+    (mažiau Gemini užklausų). Trumpas tekstas lieka vientisas (ir talpykloje)."""
     if len(text) < SPLIT_MIN_CHARS:
         return [text]
     parts: list[str] = []
     for piece in re.split(r"(?<=[.!?…])\s+(?=\S)", text.strip()):
-        if parts and (len(parts[-1]) < 15 or len(piece) < 15):
+        rest = len(parts) > 1 and len(parts[-1]) + len(piece) < REST_CHUNK_CHARS
+        if parts and (len(parts[-1]) < 15 or len(piece) < 15 or rest):
             parts[-1] = f"{parts[-1]} {piece}"
         else:
             parts.append(piece)

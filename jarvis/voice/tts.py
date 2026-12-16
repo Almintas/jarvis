@@ -96,15 +96,34 @@ class EdgeTTS:
             text = respell(text)
         return text
 
-    def warm(self, phrases, pause_s: float = 0.0, sleep=time.sleep) -> int:
+    def cached(self, text: str) -> bytes | None:
+        """Jau įgarsintas įrašas talpykloje (arba None)."""
+        path = self._cache_path(self.prepare(text))
+        if path is not None and path.is_file():
+            try:
+                return path.read_bytes()
+            except OSError:
+                return None
+        return None
+
+    @property
+    def paused(self) -> bool:
+        """Ar balsas šiuo metu laikinai nenaudojamas (Gemini limitas). Edge – niekada."""
+        return False
+
+    def warm(self, phrases, pause_s: float = 0.0, sleep=time.sleep, limit: int | None = None) -> int:
         """Iš anksto įgarsina dažnas frazes (klaidos nutylimos – pvz. nėra interneto). Jau įgarsintos
         praleidžiamos; po kiekvienos naujos – `pause_s` pertrauka (Gemini leidžia ~10 užklausų per minutę).
-        Grąžina, kiek frazių įgarsinta naujai."""
+        `limit` – daugiausia naujų frazių per kartą (Gemini dienos limitas lieka tikriems atsakymams).
+        Pasiekus limitą (paused) ruošimas sustoja. Grąžina, kiek frazių įgarsinta naujai."""
         made = 0
         for phrase in dict.fromkeys(phrases):
-            path = self._cache_path(speakable(phrase))
-            if path is not None and path.is_file():
+            if limit is not None and made >= limit:
+                break
+            if self.cached(phrase) is not None:
                 continue
+            if self.paused:
+                break
             try:
                 self.synthesize(phrase)
             except Exception as exc:
