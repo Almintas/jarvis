@@ -113,6 +113,49 @@ def _windows_target() -> Target:
             user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(old))
 
 
+def monitors() -> list[Rect]:
+    """Visi monitoriai fiziniais pikseliais (visų ekranų koordinatės): pagrindinis pirmas, kiti iš kairės į dešinę.
+    Ne Windows sistemoje – tuščias sąrašas."""
+    if sys.platform != "win32":
+        return []
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        user32.SetThreadDpiAwarenessContext.restype = ctypes.c_void_p
+        user32.SetThreadDpiAwarenessContext.argtypes = (ctypes.c_void_p,)
+        found: list[Rect] = []
+        proc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HANDLE, wintypes.HDC, ctypes.POINTER(wintypes.RECT),
+                                  wintypes.LPARAM)
+
+        def each(_mon, _hdc, rect, _data):
+            r = rect.contents
+            found.append((r.left, r.top, r.right, r.bottom))
+            return True
+
+        old = user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))  # PER_MONITOR_AWARE_V2
+        try:
+            user32.EnumDisplayMonitors(None, None, proc(each), 0)
+        finally:
+            if old:
+                user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(old))
+    except (OSError, AttributeError):
+        return []
+    return order_monitors(found)
+
+
+def order_monitors(rects: list[Rect]) -> list[Rect]:
+    """Pagrindinis (su tašku 0, 0) – pirmas, kiti iš kairės į dešinę, iš viršaus į apačią."""
+    primary = [r for r in rects if r[0] <= 0 < r[2] and r[1] <= 0 < r[3]][:1]
+    return primary + sorted((r for r in rects if r not in primary), key=lambda r: (r[0], r[1]))
+
+
+def active_monitor() -> Rect | None:
+    """Monitorius, kuriame yra aktyvus (ne Jarvio) langas."""
+    return _default_target().monitor
+
+
 def _default_target() -> Target:
     if sys.platform != "win32":
         return Target()

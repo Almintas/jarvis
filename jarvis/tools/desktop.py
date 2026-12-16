@@ -184,14 +184,20 @@ class WinDesktop:
         inp.u.mi = self.MOUSEINPUT(dx=dx, dy=dy, mouseData=data & 0xFFFFFFFF, dwFlags=flags, time=0, dwExtraInfo=0)
         return inp
 
-    def mouse_move(self, fx: float, fy: float) -> None:
+    MOUSEEVENTF_VIRTUALDESK = 0x4000
+
+    def mouse_move(self, fx: float, fy: float, virtual: bool = False) -> None:
         """Perkelia pelę į pagrindinio ekrano tašką (fx, fy – dalis nuo 0 iki 1 pločio ir aukščio).
+        virtual=True – dalis nuo visų monitorių kartu (virtualaus darbalaukio), kad pelė pasiektų bet kurį ekraną.
 
         Absoliučios koordinatės 0–65535 nepriklauso nuo Windows mastelio (DPI), todėl taškas atitinka
         ekrano nuotrauką, kad ir koks būtų mastelis."""
         x = round(min(max(fx, 0.0), 1.0) * 65535)
         y = round(min(max(fy, 0.0), 1.0) * 65535)
-        self._send([self._mouse(self.MOUSEEVENTF_MOVE | self.MOUSEEVENTF_ABSOLUTE, x, y)])
+        flags = self.MOUSEEVENTF_MOVE | self.MOUSEEVENTF_ABSOLUTE
+        if virtual:
+            flags |= self.MOUSEEVENTF_VIRTUALDESK
+        self._send([self._mouse(flags, x, y)])
 
     def mouse_button(self, button: str = "left", down: bool = True) -> None:
         try:
