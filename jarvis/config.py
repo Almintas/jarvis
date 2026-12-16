@@ -55,6 +55,8 @@ class Settings:
     ntfy_topic: str = ""
     ntfy_server: str = "https://ntfy.sh"
     ntfy_kinds: str = ""
+    # Vakaro komandų peržiūra (jarvis/review.py): kada peržiūrėti dienos komandas; „off“ – išjungta
+    review_at: str = "22:00"
     # Kur ieškoti failų („rask failą ...“); tuščia – Darbalaukis, Dokumentai, Atsisiuntimai ir kt.
     file_dirs: tuple[str, ...] = ()
     # Kompiuterio būklė: kas kiek minučių tikrinti (0 – netikrinti fone) ir įspėjimų ribos
@@ -136,6 +138,7 @@ def load_settings(env_file: Path | None = None) -> Settings:
         ntfy_topic=os.environ.get("JARVIS_NTFY_TOPIC", "").strip(),
         ntfy_server=os.environ.get("JARVIS_NTFY_SERVER", "").strip() or "https://ntfy.sh",
         ntfy_kinds=os.environ.get("JARVIS_NTFY_KINDS", "").strip(),
+        review_at=os.environ.get("JARVIS_REVIEW_AT", "22:00").strip(),
         file_dirs=tuple(p.strip() for p in os.environ.get("JARVIS_FILE_DIRS", "").replace(";", ",").split(",")
                         if p.strip()),
         health_check_min=_int("JARVIS_HEALTH_CHECK", 10),
