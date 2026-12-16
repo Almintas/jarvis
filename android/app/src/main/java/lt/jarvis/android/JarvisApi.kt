@@ -77,7 +77,7 @@ class JarvisApi(private val baseUrl: String, private val token: String) {
     /** Siurblys ar televizorius per kompiuterį (veikia bet kur per Tailscale). Grąžina atsakymo tekstą. */
     fun home(device: String, action: String): String = JSONObject(
         String(request("POST", "/home/$device", JSONObject().put("action", action).toString().toByteArray(),
-            "application/json", readTimeoutMs = 30_000)),
+            "application/json", readTimeoutMs = 75_000)), // televizorių kompiuteris gali žadinti ~40 s
     ).optString("text")
 
     /** Telefonas praneša, ar jis namų tinkle (automatizacijoms „kai išeinu iš namų ...“). */
