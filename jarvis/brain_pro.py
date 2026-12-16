@@ -30,6 +30,7 @@ TOOL_NAME = MCP_PREFIX + "launch_app"
 CLOSE_TOOL_NAME = MCP_PREFIX + "close_app"
 # Iš Claude Code įrankių leidžiama tik paieška internete (orai, naujienos): ji nieko nekeičia kompiuteryje
 BUILTIN_TOOLS = ["WebSearch"]
+MAX_BUFFER_BYTES = 16 * 1024 * 1024
 
 log = logging.getLogger("jarvis.brain")
 
@@ -182,6 +183,9 @@ class ProBrain:
             effort="low",
             cwd=self._cwd,
             env={"ANTHROPIC_API_KEY": ""},
+            # Ekrano nuotrauka (look_at_screen) grįžta kaip vienas JSON pranešimas; numatytas 1 MB riba
+            # per maža (žemėlapis per tris ekranus) – tada Claude sutrikdavo su „Failed to decode JSON“.
+            max_buffer_size=MAX_BUFFER_BYTES,
         )
 
     async def _handle(self, text: str) -> Reply:
@@ -248,6 +252,9 @@ class ProBrain:
             cwd=self._cwd,
             # Tuščias API raktas: priverčia naudoti plano prisijungimą, o ne API kreditus
             env={"ANTHROPIC_API_KEY": ""},
+            # Ekrano nuotrauka (look_at_screen) grįžta kaip vienas JSON pranešimas; numatytas 1 MB riba
+            # per maža (žemėlapis per tris ekranus) – tada Claude sutrikdavo su „Failed to decode JSON“.
+            max_buffer_size=MAX_BUFFER_BYTES,
         )
 
         texts: list[str] = []

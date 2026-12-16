@@ -23,6 +23,7 @@ from .base import Tool, ToolError, ToolText, tool
 # Ilgiausia vaizdo kraštinė pikseliais: pakanka tekstui perskaityti, o vaizdas lieka mažas (greitai siunčiamas)
 MAX_SIDE = 1600
 JPEG_QUALITY = 85
+MAX_BYTES = 450 * 1024  # base64 ~600 KB: telpa į vieną Claude pranešimą
 AREAS = ("window", "screen", "all")
 
 Rect = tuple[int, int, int, int]  # kairė, viršus, dešinė, apačia (fiziniai pikseliai, visų ekranų koordinatės)
@@ -145,8 +146,12 @@ def to_jpeg(image, max_side: int = MAX_SIDE, quality: int = JPEG_QUALITY) -> byt
         from PIL import Image
 
         image = image.resize((round(image.width * scale), round(image.height * scale)), Image.LANCZOS)
-    buf = io.BytesIO()
-    image.save(buf, "JPEG", quality=quality)
+    # Ne didesnė nei MAX_BYTES: detalūs vaizdai (žemėlapiai) kitaip būna kelių megabaitų
+    for q in (quality, 70, 55, 40):
+        buf = io.BytesIO()
+        image.save(buf, "JPEG", quality=q)
+        if buf.tell() <= MAX_BYTES:
+            break
     return buf.getvalue()
 
 

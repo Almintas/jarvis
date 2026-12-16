@@ -325,3 +325,14 @@ def test_new_tools_are_registered(apps):
     for name in ("open_program", "close_program", "list_programs", "computer", "manage_files",
                  "windows_settings", "confirm_action"):
         assert name in toolbox.names
+
+
+def test_screenshot_jpeg_stays_small_even_for_detailed_images():
+    """Žemėlapis per kelis ekranus: JPEG turi tilpti į vieną Claude pranešimą (anksčiau „Failed to decode JSON“)."""
+    import numpy as np
+    from PIL import Image
+
+    from jarvis.tools.screen import MAX_BYTES, to_jpeg
+
+    noise = np.random.default_rng(1).integers(0, 255, (1080, 5760, 3), dtype=np.uint8)
+    assert len(to_jpeg(Image.fromarray(noise))) <= MAX_BYTES
