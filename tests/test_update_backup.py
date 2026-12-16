@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from jarvis import backup as bk
 from jarvis.run import RESTART_SELF, Child, Supervisor
 from jarvis.server import create_app
-from jarvis.updater import REQUEST_FILE, Pending, Result, UpdateCommands, Updater, run_cmd
+from jarvis.updater import REQUEST_FILE, Pending, Result, UpdateCommands, Updater, _title, describe, run_cmd
 
 from .test_jarvis import TOKEN, make_settings
 
@@ -175,6 +175,19 @@ class FakeUpdater:
         self.applied = []
         self.rolled_back = []
         self._state = {}
+        self.remote = "a"
+        self.ci = "success"
+        self.ci_calls = 0
+
+    def remote_head(self):
+        return self.remote
+
+    def head(self):
+        return "a"
+
+    def ci_status(self, sha):
+        self.ci_calls += 1
+        return self.ci
 
     def check(self):
         return self.found
@@ -195,14 +208,15 @@ class FakeUpdater:
         return self._state
 
 
-def make_sup(tmp_path, found, result_ok=True, voice=False):
+def make_sup(tmp_path, found, result_ok=True, voice=False, ci_poll_s=0):
     children = [Child("serveris", "jarvis.server", popen=lambda *a, **k: FakeProc())]
     if voice:
         children.append(Child("balso klientas", "jarvis.voice", popen=lambda *a, **k: FakeProc()))
     http = FakeHttp()
     now = [0.0]
     sup = Supervisor(FakeUpdater(found, result_ok), children, "http://127.0.0.1:8765", TOKEN, tmp_path,
-                     check_min=60, idle_s=120, http=http, clock=lambda: now[0], sleep=lambda s: None)
+                     check_min=60, idle_s=120, ci_poll_s=ci_poll_s, http=http, clock=lambda: now[0],
+                     sleep=lambda s: None)
     sup.start_all()
     return sup, http, now
 
@@ -249,6 +263,91 @@ def test_supervisor_exits_to_restart_itself(tmp_path):
     assert sup.exit_code == RESTART_SELF
     assert sup.updater.state()["announce"].startswith("Atsinaujinau")
     assert not sup.children[0].alive()
+
+
+def test_updates_right_after_ci_passes(tmp_path):
+    p = Pending("a", "b", 1, ["jarvis/server.py"], ["Kompiuteris: naujas video"])
+    sup, http, now = make_sup(tmp_path, p, ci_poll_s=60)
+    sup.updater.remote, sup.updater.ci = "b", "pending"
+    now[0] = 40
+    sup.tick()
+    assert sup.pending is None and sup.updater.applied == []  # CI dar vyksta
+    sup.updater.ci = "success"
+    http.activity = {"busy": True, "idle_s": 0}
+    now[0] = 100
+    sup.tick()
+    assert sup.pending is p and sup.updater.applied == []  # Jarvis kalba – nepertraukiame
+    http.activity = {"busy": False, "idle_s": 12}  # užtenka trumpos tylos, 2 min. nebelaukiame
+    sup.tick()
+    assert sup.updater.applied == [p]
+    assert http.notes[-1].startswith("Atsinaujinau")
+
+
+def test_failed_ci_is_not_installed_and_announced_once(tmp_path):
+    sup, http, now = make_sup(tmp_path, Pending("a", "b", 1, ["x.py"]), ci_poll_s=60)
+    sup.updater.remote, sup.updater.ci = "b", "failure"
+    for t in (40, 100, 160):
+        now[0] = t
+        sup.tick()
+    assert sup.updater.applied == [] and sup.pending is None
+    assert sup.updater.state()["ci_failed"] == "b"
+    assert len(http.notes) == 1 and "nepraėjo GitHub patikrų" in http.notes[0]
+    assert sup.updater.ci_calls == 1  # dėl tos pačios versijos GitHub API daugiau neklausiame
+
+
+def test_commit_without_ci_waits_a_little(tmp_path):
+    p = Pending("a", "b", 1, ["README.md"])
+    sup, http, now = make_sup(tmp_path, p, ci_poll_s=60)
+    sup.updater.remote, sup.updater.ci = "b", "none"
+    now[0] = 40
+    sup.tick()
+    assert sup.pending is None  # gal CI dar neprasidėjo
+    now[0] = 200
+    sup.tick()
+    assert sup.updater.applied == [p]
+
+
+def test_ci_status_from_github_checks():
+    answers = {}
+    u = Updater(Path("."), runner=lambda cmd, t=300: (0, "https://github.com/Almintas/jarvis.git"),
+                fetch=lambda url: answers["runs" if "check-runs" in url else "status"])
+    assert u.github_repo() == "Almintas/jarvis"
+    empty = {"statuses": [], "state": "pending"}
+    answers.update(runs={"check_runs": []}, status=empty)
+    assert u.ci_status("b") == "none"
+    answers["runs"] = {"check_runs": [{"status": "in_progress", "conclusion": None}]}
+    assert u.ci_status("b") == "pending"
+    answers["runs"] = {"check_runs": [{"status": "completed", "conclusion": "success"},
+                                      {"status": "completed", "conclusion": "skipped"}]}
+    assert u.ci_status("b") == "success"
+    answers["runs"] = {"check_runs": [{"status": "completed", "conclusion": "failure"}]}
+    assert u.ci_status("b") == "failure"
+    answers["runs"] = None
+    assert u.ci_status("b") is None
+
+
+def test_describe_tells_what_is_new():
+    assert _title("Merge pull request #75 from Almintas/feature/x\x1fKompiuteris: naujas video\n\nplačiau") == \
+        "Kompiuteris: naujas video"
+    assert _title("Pataisyta klaida\x1f") == "Pataisyta klaida"
+    text = describe(Pending("a", "b", 1, ["android/app/x.kt"], ["Televizorius: komandos"]))
+    assert text == ("Atsinaujinau: 1 naujas pakeitimas. Kas naujo: Televizorius: komandos. "
+                    "Telefono programėlė irgi atnaujinta.")
+
+
+@needs_git
+def test_remote_head_and_merged_pr_title(repos, tmp_path):
+    _, dev, laptop = repos
+    sh(dev, "checkout", "-q", "-b", "feature")
+    commit(dev, "app.py", "v2", "darbinis commit")
+    sh(dev, "checkout", "-q", "main")
+    sh(dev, "-c", "user.name=T", "-c", "user.email=t@t", "merge", "-q", "--no-ff", "feature",
+       "-m", "Merge pull request #9 from T/feature", "-m", "Naujas HUD")
+    sh(dev, "push", "-q", "origin", "main")
+    u = make_updater(laptop, tmp_path)
+    assert u.remote_head() == sh(dev, "rev-parse", "HEAD")
+    found = u.check()
+    assert isinstance(found, Pending) and found.commits == 1 and found.subjects == ["Naujas HUD"]
 
 
 def test_manual_request_checks_now(tmp_path):

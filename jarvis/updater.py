@@ -9,12 +9,16 @@ Ką daro `Updater.update()`:
    ir tos versijos daugiau nebebando (`data/update_state.json`, laukas `bad`).
 
 Perkrovimą ir patikrinimą, ar naujas serveris atsako, daro prižiūrėtojas (`python -m jarvis.run`).
+Jis kas minutę pažiūri `git ls-remote`, ar GitHub atsirado nauja versija, ir atsinaujina iškart, kai tos versijos
+GitHub patikros (CI) praeina (`Updater.ci_status`).
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import os
+import re
 import subprocess
 import sys
 import time
@@ -32,6 +36,10 @@ REQUEST_FILE = "update_request"
 SELF_FILES = ("jarvis/run.py", "jarvis/updater.py", "jarvis/config.py", "jarvis.bat")
 
 Runner = Callable[[list[str], float], "tuple[int, str]"]
+Fetch = Callable[[str], "dict | None"]
+
+# GitHub patikrų (check runs) baigtys, reiškiančios, kad versija bloga
+CI_BAD = {"failure", "timed_out", "cancelled", "action_required", "startup_failure", "stale"}
 
 
 def run_cmd(cmd: list[str], timeout: float = 300, cwd: Path = ROOT) -> tuple[int, str]:
@@ -72,7 +80,8 @@ class Result:
 class Updater:
     def __init__(self, data_dir: Path, root: Path = ROOT, branch: str = "main", remote: str = "origin",
                  python: str = sys.executable, voice: bool = True, run_tests: bool = True,
-                 runner: Runner | None = None, clock: Callable[[], float] = time.time):
+                 runner: Runner | None = None, clock: Callable[[], float] = time.time,
+                 fetch: Fetch | None = None):
         self.data_dir = Path(data_dir)
         self.root = root
         self.branch = branch
@@ -82,6 +91,7 @@ class Updater:
         self.run_tests = run_tests
         self.run = runner or (lambda cmd, timeout=300: run_cmd(cmd, timeout, root))
         self.clock = clock
+        self.fetch = fetch or github_get
 
     # ---- būsena (data/update_state.json) ----
     @property
@@ -112,6 +122,37 @@ class Updater:
         code, out = self._git("rev-parse", "HEAD")
         return out.strip() if code == 0 else ""
 
+    # ---- GitHub: nauja versija ir jos patikros (CI) ----
+    def remote_head(self) -> str:
+        """Naujausios GitHub versijos sha (`git ls-remote`: greita, be API limitų); "" – nepavyko."""
+        code, out = self._git("ls-remote", self.remote, f"refs/heads/{self.branch}", timeout=60)
+        sha = out.split()[0] if code == 0 and out.strip() else ""
+        return sha if re.fullmatch(r"[0-9a-f]{40}", sha) else ""
+
+    def github_repo(self) -> str:
+        """„savininkas/saugykla“ iš `origin` adreso; "" – ne GitHub."""
+        code, url = self._git("remote", "get-url", self.remote)
+        m = re.search(r"github\.com[:/]+([\w.-]+/[\w.-]+?)(?:\.git)?/?$", url.strip()) if code == 0 else None
+        return m.group(1) if m else ""
+
+    def ci_status(self, sha: str) -> str | None:
+        """GitHub patikrų būsena: success, pending, failure, none (patikrų nėra) arba None (nepavyko sužinoti)."""
+        repo = self.github_repo()
+        if not repo:
+            return None
+        runs = self.fetch(f"https://api.github.com/repos/{repo}/commits/{sha}/check-runs?per_page=100")
+        combined = self.fetch(f"https://api.github.com/repos/{repo}/commits/{sha}/status")
+        if runs is None or combined is None:
+            return None
+        checks = [r for r in runs.get("check_runs") or [] if isinstance(r, dict)]
+        statuses = [s for s in combined.get("statuses") or [] if isinstance(s, dict)]
+        if any(r.get("conclusion") in CI_BAD for r in checks) or \
+                any(s.get("state") in ("failure", "error") for s in statuses):
+            return "failure"
+        if any(r.get("status") != "completed" for r in checks) or any(s.get("state") == "pending" for s in statuses):
+            return "pending"
+        return "success" if checks or statuses else "none"
+
     # ---- tikrinimas ----
     def check(self) -> Pending | str:
         """Pending, jei yra ką atnaujinti; kitaip tekstas, kodėl ne (arba „naujausia“)."""
@@ -139,8 +180,9 @@ class Updater:
         if code != 0 or dirty.strip():
             return "Laptope pakeisti Jarvio failai (git status), todėl automatiškai neatnaujinu."
         _, files = self._git("diff", "--name-only", old, new)
-        _, subjects = self._git("log", "--format=%s", f"{old}..{new}")
-        subjects_list = [s for s in subjects.splitlines() if s.strip()]
+        # Tik pagrindinės šakos commit'ai: sulietas PR – vienas pakeitimas, pavadintas PR pavadinimu
+        _, log_out = self._git("log", "--first-parent", "--format=%s%x1f%b%x1e", f"{old}..{new}")
+        subjects_list = [t for t in (_title(e) for e in log_out.split("\x1e")) if t]
         return Pending(old, new, len(subjects_list), [f.strip() for f in files.splitlines() if f.strip()],
                        subjects_list)
 
@@ -200,11 +242,49 @@ class Updater:
 
 
 def describe(p: Pending) -> str:
+    """Ištariamas pranešimas po atnaujinimo: kiek pakeitimų ir kas naujo (iki 3 PR pavadinimų)."""
     from .lt import plural
 
     n = max(p.commits, 1)
     word = plural(n, "naujas pakeitimas", "nauji pakeitimai", "naujų pakeitimų")
-    return f"Atsinaujinau: {n} {word}."
+    text = f"Atsinaujinau: {n} {word}."
+    titles = [t.rstrip(".") for t in p.subjects[:3]]
+    if titles:
+        text += " Kas naujo: " + "; ".join(titles) + "."
+    if any(f.startswith("android/") for f in p.files):
+        text += " Telefono programėlė irgi atnaujinta."
+    return text[:480]
+
+
+def _title(entry: str) -> str:
+    """„Merge pull request #75 from …“ commit'ui – PR pavadinimas (pirma aprašymo eilutė), kitiems – antraštė."""
+    subject, _, body = entry.strip().partition("\x1f")
+    subject = subject.strip()
+    if subject.startswith("Merge pull request") or subject.startswith("Merge branch"):
+        first = next((line.strip() for line in body.splitlines() if line.strip()), "")
+        if first:
+            return first[:120]
+    return subject[:120]
+
+
+def github_get(url: str, timeout: float = 10) -> dict | None:
+    """GitHub API GET (vieša saugykla – be slaptažodžio; privačiai – JARVIS_GITHUB_TOKEN). None – nepavyko."""
+    headers = {"Accept": "application/vnd.github+json", "User-Agent": "jarvis-updater"}
+    token = os.environ.get("JARVIS_GITHUB_TOKEN", "").strip()
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    try:
+        import httpx
+
+        r = httpx.get(url, headers=headers, timeout=timeout, follow_redirects=True)
+        if r.status_code != 200:
+            log.info("GitHub API %s: %s", r.status_code, url)
+            return None
+        data = r.json()
+        return data if isinstance(data, dict) else None
+    except Exception as exc:
+        log.info("GitHub API nepasiekiamas: %s", exc)
+        return None
 
 
 def _tail(out: str, n: int = 300) -> str:

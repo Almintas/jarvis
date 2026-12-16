@@ -29,6 +29,7 @@ object PhoneAlerts {
         "pc_health" to "Kompiuteris",
         "security" to "Apsauga",
         "automation" to "Automatizacija",
+        "update" to "Jarvio atnaujinimas",
     )
 
     fun title(kind: String): String = TITLES[kind] ?: "Jarvis"
@@ -55,6 +56,8 @@ object PhoneAlerts {
         val kind = item.optString("kind")
         // „Rasti telefoną“ iš kompiuterio HUD: ne paprastas pranešimas, o garsus skambėjimas
         if (kind == "find_phone") return PhoneFinder.ring(context)
+        // Kompiuteris atsinaujino: gal ir programėlės nauja versija jau paskelbta – pasitikriname iškart
+        if (kind == "update") AppUpdater.checkAsync(context, force = true)
         val text = item.optString("text").ifBlank { return }
         ensureChannel(context)
         val open = PendingIntent.getActivity(
