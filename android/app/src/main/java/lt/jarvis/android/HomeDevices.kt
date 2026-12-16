@@ -43,7 +43,16 @@ class HomeDevices(private val prefs: Prefs) {
             (0 until a.length()).map { a.optString(it).trim() }.filter { it.isNotEmpty() }
         }.orEmpty()
 
-    fun parse(text: String): HomeCommand? = HomeCommands.parse(text, vacuumName, youtubeAccounts)
+    private fun tvList(key: String): List<String> =
+        config().optJSONObject("tv")?.optJSONArray(key)?.let { a ->
+            (0 until a.length()).map { a.optString(it).trim() }.filter { it.isNotEmpty() }
+        }.orEmpty()
+
+    /** Go3 profiliai (ekrano tvarka) ir kanalai (numerių tvarka): JARVIS_TV_GO3_PROFILES / _CHANNELS kompiuteryje. */
+    val go3Profiles: List<String> get() = tvList("go3_profiles")
+    val go3Channels: List<String> get() = tvList("go3_channels")
+
+    fun parse(text: String): HomeCommand? = HomeCommands.parse(text, vacuumName, youtubeAccounts, go3Profiles, go3Channels)
 
     val hasVacuum: Boolean get() = config().optJSONObject("vacuum") != null
     val hasTv: Boolean get() = config().optJSONObject("tv") != null
@@ -82,6 +91,9 @@ class HomeDevices(private val prefs: Prefs) {
             .put("client_key", keep?.optString("client_key").orEmpty())
             .put("netcast_key", "")
             .put("youtube_accounts", old?.optJSONArray("youtube_accounts") ?: JSONArray())
+            .put("go3_app", keep?.optString("go3_app").orEmpty())
+            .put("go3_profiles", old?.optJSONArray("go3_profiles") ?: JSONArray())
+            .put("go3_channels", old?.optJSONArray("go3_channels") ?: JSONArray())
         save("tv", t)
         val mac = session(ip, t).use { s ->
             val info = s.request("ssap://com.webos.service.connectionmanager/getinfo", null)
@@ -232,8 +244,97 @@ class HomeDevices(private val prefs: Prefs) {
         else "Renkuosi $index-ą YouTube paskyrą."
     }
 
+    // ---------------- Go3 televizoriuje (kaip jarvis/tv.py) ----------------
+
+    /** Go3 programėlės ID televizoriuje: iš kompiuterio arba surandamas tarp įdiegtų ir įsimenamas. */
+    private fun go3App(s: WebOsSession, t: JSONObject, required: Boolean = true): String {
+        t.optString("go3_app").takeIf { it.isNotBlank() }?.let { return it }
+        val apps = s.request("ssap://com.webos.applicationManager/listApps", null).optJSONArray("apps") ?: JSONArray()
+        val id = (0 until apps.length()).map { apps.getJSONObject(it) }
+            .filter { HomeCommands.plain(it.optString("title")).startsWith("go3") }
+            .minByOrNull { it.optString("title").length }?.optString("id").orEmpty()
+        if (id.isBlank()) {
+            if (required) throw HomeException("Televizoriuje neradau Go3 programėlės.")
+            return ""
+        }
+        t.put("go3_app", id)
+        val cfg = config()
+        cfg.optJSONObject("tv")?.put("go3_app", id)
+        prefs.homeDevices = cfg.toString()
+        return id
+    }
+
+    private fun foreground(s: WebOsSession) =
+        s.request("ssap://com.webos.applicationManager/getForegroundAppInfo", null).optString("appId")
+
+    /** Atidaro Go3 (restart – iš naujo, kad atsirastų profilių langas). @return true, jei teko paleisti. */
+    private fun go3Open(s: WebOsSession, t: JSONObject, restart: Boolean): Boolean {
+        val app = go3App(s, t)
+        val running = foreground(s) == app
+        if (running && !restart) return false
+        if (running) s.request("ssap://system.launcher/close", JSONObject().put("id", app))
+        s.request("ssap://system.launcher/launch", JSONObject().put("id", app))
+        return true
+    }
+
+    private fun go3Profile(ip: String, t: JSONObject, value: String): String {
+        val profiles = go3Profiles
+        val index = HomeCommands.accountIndex(value, profiles)
+            ?: return if (profiles.isNotEmpty()) "Neradau Go3 profilio „$value“. Yra: ${profiles.joinToString(", ")}."
+            else "Nežinau Go3 profilių vardų. Sakykite, kelintą profilį pasirinkti, pvz. „Go3 antras profilis“."
+        session(ip, t).use { s ->
+            go3Open(s, t, restart = true)
+            Thread.sleep(GO3_WAIT_MS)
+            s.buttons(List(5) { "LEFT" } + List(index - 1) { "RIGHT" } + "ENTER")
+        }
+        return if (index <= profiles.size) "Įjungiu Go3, profilis „${profiles[index - 1]}“." else "Įjungiu Go3, $index-as profilis."
+    }
+
+    private fun go3Channel(ip: String, t: JSONObject, value: String, amount: Int): String {
+        val channels = go3Channels
+        val number = amount.takeIf { it in 1..999 } ?: HomeCommands.go3ChannelNumber(value, channels)
+            ?: return if (channels.isNotEmpty()) "Neradau Go3 kanalo „$value“. Sakykite kanalo numerį arba vieną iš: " +
+                "${channels.take(10).joinToString(", ")}."
+            else "Sakykite kanalo numerį, pvz. „Go3 penktas kanalas“."
+        session(ip, t).use { s ->
+            if (go3Open(s, t, restart = false)) {
+                Thread.sleep(GO3_WAIT_MS)
+                if (go3Profiles.isNotEmpty()) {
+                    s.buttons(listOf("ENTER")) // profilių langas: pirmas (paryškintas) profilis
+                    Thread.sleep(GO3_HOME_WAIT_MS)
+                }
+            }
+            s.buttons(number.toString().map { it.toString() }, gapMs = 250)
+        }
+        val name = channels.getOrNull(number - 1)
+        return if (name != null) "Go3 perjungiu į $name." else "Go3 perjungiu į $number kanalą."
+    }
+
     private fun webos(ip: String, t: JSONObject, cmd: HomeCommand.Tv): String {
-        if (cmd.action == "youtube_account") return pickAccount(ip, t, cmd.value)
+        if (cmd.action == "youtube_account") {
+            // vardas yra tik tarp Go3 profilių – Go3 profilis
+            if (HomeCommands.accountIndex(cmd.value, youtubeAccounts) == null &&
+                HomeCommands.accountIndex(cmd.value, go3Profiles) != null && go3Profiles.isNotEmpty()
+            ) return go3Profile(ip, t, cmd.value)
+            return pickAccount(ip, t, cmd.value)
+        }
+        when (cmd.action) {
+            "go3" -> {
+                session(ip, t).use { s -> go3Open(s, t, restart = false) }
+                return "Atidarau Go3 televizoriuje."
+            }
+            "go3_profile" -> return go3Profile(ip, t, cmd.value)
+            "go3_channel" -> return go3Channel(ip, t, cmd.value, cmd.amount)
+            "channel_up", "channel_down" -> session(ip, t).use { s ->
+                val go3 = go3App(s, t, required = false)
+                if (go3.isNotBlank() && foreground(s) == go3) {
+                    // Go3 tiesioginėje TV kanalus perjungia pultelio CH+/CH- mygtukai
+                    val n = cmd.amount.coerceIn(1, 20)
+                    s.buttons(List(n) { if (cmd.action == "channel_up") "CHANNELUP" else "CHANNELDOWN" })
+                    return if (cmd.action == "channel_up") "Kitas Go3 kanalas." else "Ankstesnis Go3 kanalas."
+                }
+            }
+        }
         val step = cmd.amount.coerceIn(1, 20).takeIf { cmd.amount > 0 } ?: 3
         val (calls, reply) = when (cmd.action) {
             "off" -> listOf("ssap://system/turnOff" to null) to "Išjungiu televizorių."
@@ -325,6 +426,8 @@ class HomeDevices(private val prefs: Prefs) {
         const val TV_OFF = "Televizorius išjungtas arba nepasiekiamas. Ar telefonas namų Wi-Fi tinkle?"
         // Kiek laukti, kol atsidarys YouTube „Kas žiūri?“ langas
         private const val PICKER_WAIT_MS = 7_000L
+        private const val GO3_WAIT_MS = 10_000L // Go3 kraunasi lėčiau nei YouTube
+        private const val GO3_HOME_WAIT_MS = 6_000L
 
         /**
          * Kompiuterio nustatymai (GET /home/devices) sujungiami su telefone esamais: ko kompiuteris neturi
@@ -344,7 +447,7 @@ class HomeDevices(private val prefs: Prefs) {
                 val fresh = laptop.optJSONObject(key) ?: continue
                 val old = phone.optJSONObject(key)
                 if (key == "tv" && old != null && old.optString("ip") == fresh.optString("ip")) {
-                    for (k in listOf("client_key", "mac")) {
+                    for (k in listOf("client_key", "mac", "go3_app")) {
                         if (fresh.optString(k).isBlank() && old.optString(k).isNotBlank()) fresh.put(k, old.optString(k))
                     }
                 }

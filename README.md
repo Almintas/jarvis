@@ -154,8 +154,13 @@ Jarvis siurblį valdo tiesiai namų Wi-Fi tinkle (Xiaomi miio protokolu), be deb
 | „paleisk YouTube televizoriuje Imagine Dragons“, „atidaryk Netflix televizoriuje“ | Programos ir YouTube |
 | „perjunk televizorių į HDMI 2“, „pauzė televizoriuje“ | Įvestis, pauzė |
 | „pasirink Ingridos paskyrą“, „televizoriuje pasirink antrą paskyrą“ | YouTube paskyra „Kas žiūri?“ lange (vardai iš `JARVIS_TV_YOUTUBE_ACCOUNTS`, ta tvarka kaip ekrane) |
+| „įjunk Go3“, „Go3 Ingridos profilis“, „įjunk Go3 antrą profilį“ | Atidaro Go3 televizoriuje ir pasirenka profilį (vardai iš `JARVIS_TV_GO3_PROFILES`, ta tvarka kaip ekrane) |
+| „Go3 įjunk LNK“, „perjunk į TV3 kanalą“, „Go3 penktas kanalas“, „Go3 kitas kanalas“ | Go3 tiesioginės TV kanalai (pavadinimai iš `JARVIS_TV_GO3_CHANNELS`, numerių tvarka; numeriu veikia ir be to) |
+| „atidaryk Go3 telefone“ | Go3 programėlė pačiame telefone |
 
-Komandoje turi būti žodis „televizorius“, kitaip „garsiau“ ar „pauzė“ valdo kompiuterį. Kitus prašymus („parodyk televizoriuje, kad vakarienė paruošta“) supranta Claude per įrankį `lg_tv`.
+Komandoje turi būti žodis „televizorius“, kitaip „garsiau“ ar „pauzė“ valdo kompiuterį. Go3 komandoms užtenka žodžio „Go3“. Telefonas be kompiuterio moka tas pačias Go3 komandas (profilius ir kanalus pasiima iš kompiuterio).
+
+**Go3 pastabos:** Jarvis Go3 valdo pultelio mygtukais, kaip žmogus: profilio pasirinkimui Go3 paleidžiamas iš naujo ir profilis parenkamas iš kairės, kanalas perjungiamas skaičių mygtukais. Jei Go3 jūsų televizoriuje kraunasi ilgiau ar profiliai išdėstyti kitaip, pasakykite, ir laukimo laikas bus pataisytas. Kitus prašymus („parodyk televizoriuje, kad vakarienė paruošta“) supranta Claude per įrankį `lg_tv`.
 
 Valdoma tiesiai namų Wi-Fi tinkle, nemokamai. Jarvis pats nustato, koks televizorius:
 - **webOS** (LG nuo 2014 m.) – visos komandos aukščiau;

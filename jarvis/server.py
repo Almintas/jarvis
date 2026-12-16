@@ -253,7 +253,8 @@ def create_app(
     # LG televizorius: „įjunk televizorių“, „televizorius garsiau“, „YouTube televizoriuje …“
     tv = tv or LgTv(settings.tv_ip, settings.tv_mac, settings.tv_key,
                     settings.data_dir or settings.log_file.parent / "data", settings.tv_kind,
-                    accounts=settings.tv_youtube_accounts)
+                    accounts=settings.tv_youtube_accounts, go3_profiles=settings.tv_go3_profiles,
+                    go3_channels=settings.tv_go3_channels)
     data_dir = settings.data_dir or settings.log_file.parent / "data"
     # Kompiuterio būklė („kaip kompiuteris?“) ir įspėjimai fone (diskas, temperatūra, baterija, Defender)
     health = health or PcHealth(SystemProbe(settings.health_lhm_url), daily.announcer, log,

@@ -55,6 +55,37 @@ class HomeCommandsTest {
     }
 
     @Test
+    fun go3() {
+        val profiles = listOf("Almintas", "Ingrida", "Vaikai")
+        val channels = listOf("LRT", "LNK", "TV3", "BTV", "LRT Plius", "TV6")
+        fun g(text: String) = HomeCommands.parse(text, go3Profiles = profiles, go3Channels = channels)
+        assertEquals(HomeCommand.Tv("go3"), g("Jarvis, įjunk Go3"))
+        assertEquals(HomeCommand.Tv("go3"), g("atidaryk go 3 televizoriuje"))
+        assertEquals(HomeCommand.Tv("go3"), g("paleisk gou trys"))
+        assertEquals(HomeCommand.Tv("go3_profile", "Ingridos"), g("Go3 Ingridos profilis"))
+        assertEquals(HomeCommand.Tv("go3_profile", "antrą"), g("įjunk Go3 antrą profilį"))
+        assertEquals(HomeCommand.Tv("go3_profile", "Almintą"), g("Go3 pasirink Almintą"))
+        assertEquals(HomeCommand.Tv("go3_channel", "LNK"), g("Go3 įjunk LNK"))
+        assertEquals(HomeCommand.Tv("go3_channel", "LRT Plius"), g("go3 LRT plius"))
+        assertEquals(HomeCommand.Tv("go3_channel", "TV3"), g("Go3 TV trys"))
+        assertEquals(HomeCommand.Tv("go3_channel", "penktas"), g("Go3 penktas kanalas"))
+        assertEquals(HomeCommand.Tv("go3_channel", "12"), g("Go3 kanalas 12"))
+        assertEquals(HomeCommand.Tv("channel_up"), g("Go3 kitas kanalas"))
+        assertEquals(HomeCommand.Tv("channel_down"), g("Go3 ankstesnis kanalas"))
+        assertEquals(HomeCommand.Tv("go3_channel", "TV3"), g("perjunk į TV3 kanalą"))
+        assertEquals(HomeCommand.Tv("go3_channel", "LRT"), g("įjunk LRT kanalą"))
+        assertEquals(HomeCommand.Tv("go3_profile", "Ingridos"), g("pasirink Ingridos paskyrą"))
+        // telefono programėlė, ne televizorius
+        assertNull(g("atidaryk Go3 telefone"))
+        assertNull(g("įjunk LRT"))
+        assertEquals(HomeCommand.Tv("channel_up"), g("kitas kanalas televizoriuje"))
+        assertEquals(5, HomeCommands.go3ChannelNumber("penktas", channels))
+        assertEquals(5, HomeCommands.go3ChannelNumber("LRT Plius", channels))
+        assertEquals(23, HomeCommands.go3ChannelNumber("dvidešimt trys", channels))
+        assertEquals(3, HomeCommands.go3ChannelNumber("TV trys", channels))
+    }
+
+    @Test
     fun notHome() {
         assertNull(HomeCommands.parse("garsiau"))
         assertNull(HomeCommands.parse("paskambink mamai"))
