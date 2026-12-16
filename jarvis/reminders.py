@@ -441,6 +441,7 @@ class Scheduler:
         self.reminders = reminders
         self.morning = morning
         self.interval = interval
+        self.extra: list[Callable[[], None]] = []  # kiti kasdieniai darbai (pvz. vakaro komandų peržiūra)
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
 
@@ -448,6 +449,8 @@ class Scheduler:
         self.reminders.fire_due()
         if self.morning:
             self.morning()
+        for job in self.extra:
+            job()
 
     def start(self) -> None:
         if self._thread is None:

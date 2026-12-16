@@ -348,6 +348,13 @@ def create_app(
     for t in (backup.tool(), updates.tool()):
         toolbox.extra.setdefault(t.name, t)
     router.early += [updates, backup]
+    if settings.review_at.lower() not in ("off", "0", "ne", "no"):
+        from .review import CommandReview, parse_at
+
+        # Kas vakarą: nepavykusios dienos komandos -> data/command_review/ ir santrauka telefonui
+        review = CommandReview(settings.log_file, data_dir / "command_review", daily.announcer,
+                               parse_at(settings.review_at), daily.now)
+        daily.scheduler.extra.append(review.tick)
     daily.scheduler.start()
     vacuum_watch.start()
     jobs.start()
