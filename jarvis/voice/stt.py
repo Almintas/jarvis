@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -27,6 +28,15 @@ HOTWORDS = ("paleisk įjunk uždaryk išjunk atidaryk sustabdyk Raid Siurbikas s
 # lietuviškai „kaip girdisi“ ir paieška tada nieko neranda
 NAMES = "Samoška Žalgiris Go3 Hapoel Makabi Armstrong Chrome Spotify Netflix Discord Steam Gmail"
 MAX_HOTWORDS = 60  # užuomina dalijasi Whisper „atmintimi“ (~220 žodžių dalių) – per ilga trukdytų
+
+
+# Raidės, kurių nėra nei lietuvių, nei anglų kalboje (ð, þ, æ, ø, å, ö, ä, ü, á, é, í, ó, ú, ý, ñ, ß…)
+FOREIGN = re.compile(r"[ðþæøåöäüáéíóúýñßàèìòùâêîôûçœ]", re.IGNORECASE)
+RETRY_PROMPT = "Šnekamoji lietuvių kalba. Klausimai apie kompiuterį, programas ir ekraną."
+
+
+def foreign_letters(text: str) -> int:
+    return len(FOREIGN.findall(text))
 
 
 def hotwords(extra=()) -> str:
@@ -97,13 +107,24 @@ class WhisperSTT:
         self._model = self._loader(self._name, "cpu", self._compute)
 
     def _run(self, samples: np.ndarray) -> str:
+        text = self._decode(samples, PROMPT, self.hotwords)
+        if foreign_letters(text):
+            # Logai: „Kokia sem atögi er að kompjútoru að práva.“ – Whisper nuklydo į islandų rašybą.
+            # Bandome dar kartą su lietuviška užuomina be angliškų vardų ir imame lietuviškesnį variantą.
+            retry = self._decode(samples, RETRY_PROMPT, None)
+            if foreign_letters(retry) < foreign_letters(text):
+                log.info("Whisper nuklydo į kitą kalbą („%s“), pataisyta: %s", text, retry)
+                text = retry
+        return text
+
+    def _decode(self, samples: np.ndarray, prompt: str, hotwords: str | None) -> str:
         segments, _ = self._model.transcribe(
             samples,
             language="lt",
             beam_size=self.beam_size,
             vad_filter=True,
-            initial_prompt=PROMPT,
-            hotwords=self.hotwords,
+            initial_prompt=prompt,
+            hotwords=hotwords,
             condition_on_previous_text=False,
         )
         return " ".join(s.text for s in segments if s.no_speech_prob < 0.6)
