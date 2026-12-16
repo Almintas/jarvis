@@ -51,6 +51,11 @@ THINKING_AFTER_S = 1.5
 THINKING = "Galvoju."  # kai serveris dar nepranešė, ką daro
 STILL_THINKING_AFTER_S = 9.0
 STILL_THINKING = "Vis dar galvoju."
+# Garsumo suvienodinimas: Gemini trumpas frazes („Galvoju.“) dažnai įgarsina daug garsiau nei ilgus sakinius.
+# Kiekvienas įrašas suvedamas į tą patį vidutinį garsumą (RMS), o „galvoju“ / „ieškau“ – dar tyliau, fone.
+TARGET_RMS = 0.08  # ~-22 dBFS: įprastas kalbos garsumas
+THINKING_GAIN = 0.6  # „Galvoju.“, „Ieškau internete.“ – tyliau už atsakymą
+MAX_BOOST = 2.0  # tylaus įrašo per daug nestipriname (kad neiškiltų triukšmas)
 ACTIVITY_POLL_S = 0.7  # kaip dažnai klausti serverio, ką jis daro
 ACTIVITY_GAP_S = 2.5  # ne dažniau nei tiek sekundžių sakyti naują veiksmą
 # Sakinys nebaigtas, jei baigiasi jungtuku ar „ee“: lėtai kalbant tarp žodžių būna ilgesnė pauzė
@@ -453,9 +458,10 @@ class VoiceAssistant:
             return None
         return ep.audio()
 
-    def _voice(self, text: str, lang: str | None):
+    def _voice(self, text: str, lang: str | None, gain: float = 1.0):
         mp3 = self.tts.synthesize(text, lang) if lang and lang != "lt" else self.tts.synthesize(text)
-        return self.decode(mp3)
+        samples, rate = self.decode(mp3)
+        return level(samples, gain), rate
 
     def say(self, text: str, state: str = "speaking", lang: str | None = None) -> None:
         """Įgarsina ir pasako. „Kalbu“ HUD'e rodoma tik tada, kai garsas tikrai prasideda.
@@ -463,8 +469,9 @@ class VoiceAssistant:
         (po du), todėl tarp sakinių nebelieka pauzių. Kiekvienas sakinys įsimenamas atskirai."""
         started = time.monotonic()
         parts = split_sentences(text)
+        gain = THINKING_GAIN if state == "thinking" else 1.0
         try:
-            samples, rate = self._voice(parts[0], lang)
+            samples, rate = self._voice(parts[0], lang, gain)
         except Exception as exc:  # be interneto balsas neveikia – tekstas lieka ekrane
             log.warning("Nepavyko įgarsinti: %s", exc)
             self.api.state(state, text)
@@ -473,7 +480,7 @@ class VoiceAssistant:
         futures = []
         if len(parts) > 1:
             pool = ThreadPoolExecutor(max_workers=PARALLEL_TTS, thread_name_prefix="jarvis-tts")
-            futures = [pool.submit(self._voice, part, lang) for part in parts[1:]]
+            futures = [pool.submit(self._voice, part, lang, gain) for part in parts[1:]]
         log.info("Įgarsinta per %.1f s (%d simb.)", time.monotonic() - started, len(parts[0]))
         try:
             self.api.state(state, text, int(len(samples) * 1000 / rate) if rate else None)
@@ -489,6 +496,22 @@ class VoiceAssistant:
         finally:
             if pool is not None:
                 pool.shutdown(wait=False)
+
+
+def level(samples: np.ndarray, gain: float = 1.0) -> np.ndarray:
+    """Suvienodina garsumą: kalbos dalies RMS -> TARGET_RMS × gain, be perkrovos (smailės ≤ 0,95)."""
+    if samples.size == 0 or samples.dtype != np.int16:
+        return samples
+    x = samples.astype(np.float32) / 32768.0
+    loud = np.abs(x) > 0.01  # tylos pradžioje ir pabaigoje neskaičiuojame
+    if not loud.any():
+        return samples
+    rms = float(np.sqrt(np.mean(x[loud] ** 2)))
+    factor = min(MAX_BOOST, TARGET_RMS * gain / rms) if rms > 0 else 1.0
+    peak = float(np.max(np.abs(x))) * factor
+    if peak > 0.95:
+        factor *= 0.95 / peak
+    return np.clip(x * factor * 32768.0, -32768, 32767).astype(np.int16)
 
 
 def split_sentences(text: str) -> list[str]:
