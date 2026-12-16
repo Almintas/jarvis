@@ -74,6 +74,24 @@ class Memory:
             self._save()
         return "Gerai, pamiršau."
 
+    def all_facts(self) -> list[str]:
+        with self._lock:
+            return list(self.facts)
+
+    def sync(self, add: list[str], forget: list[str]) -> list[str]:
+        """Telefono be kompiuterio padaryti pakeitimai: įsiminti faktai ir tiksliai įvardinti pamiršti."""
+        for fact in add:
+            if str(fact).strip():
+                self.remember(str(fact))
+        gone = {plain(str(f)) for f in forget if str(f).strip()}
+        if gone:
+            with self._lock:
+                left = [f for f in self.facts if plain(f) not in gone]
+                if len(left) != len(self.facts):
+                    self.facts = left
+                    self._save()
+        return self.all_facts()
+
     def _matching(self, query: str) -> list[str]:
         """Faktai, kuriuose yra bent pusė užklausos žodžių (ir kreivai atpažintų)."""
         words = {plain(w) for w in query.split() if len(plain(w)) > 2}

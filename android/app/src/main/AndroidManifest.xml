@@ -20,6 +20,11 @@
     <uses-permission android:name="android.permission.CALL_PHONE" />
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- Telefono kalendorius („kas šiandien kalendoriuje“, „labas rytas“) – tik skaitymas -->
+    <uses-permission android:name="android.permission.READ_CALENDAR" />
+    <!-- Priminimai ir laikmačiai suskamba laiku ir išjungus klausymą, taip pat po telefono perkrovimo -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <uses-feature android:name="android.hardware.telephony" android:required="false" />
     <uses-feature android:name="android.hardware.camera.flash" android:required="false" />
@@ -40,6 +45,25 @@
         <intent>
             <action android:name="android.intent.action.SET_ALARM" />
         </intent>
+        <!-- Muzika („paleisk Believer per Spotify“) ir navigacija („nuvesk į Kauną“) -->
+        <intent>
+            <action android:name="android.media.action.MEDIA_PLAY_FROM_SEARCH" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.SEARCH" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="geo" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="google.navigation" />
+        </intent>
+        <package android:name="com.spotify.music" />
+        <package android:name="com.google.android.youtube" />
+        <package android:name="com.google.android.apps.youtube.music" />
+        <package android:name="com.google.android.apps.maps" />
     </queries>
 
     <application
@@ -95,6 +119,16 @@
         <receiver
             android:name=".OfferReceiver"
             android:exported="false" />
+
+        <!-- Priminimai ir laikmačiai (AlarmManager); po perkrovimo ar atnaujinimo suplanuojami iš naujo -->
+        <receiver
+            android:name=".ReminderReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
 
         <!-- „Rasti telefoną“: mygtukas „Radau“ nutildo skambėjimą -->
         <receiver

@@ -129,6 +129,21 @@ class Prefs(context: Context) {
         get() = sp.getLong("panel_cache_time", 0L)
         set(v) = sp.edit().putLong("panel_cache_time", v).apply()
 
+    /** Ką Jarvis įsiminė apie vartotoją (JSON masyvas, kopija iš kompiuterio ir telefono pakeitimai). */
+    var memoryFacts: String
+        get() = sp.getString("memory_facts", "[]") ?: "[]"
+        set(v) = sp.edit().putString("memory_facts", v).apply()
+
+    /** Telefone įsiminti faktai, dar nenusiųsti kompiuteriui. */
+    var memoryAdd: String
+        get() = sp.getString("memory_add", "[]") ?: "[]"
+        set(v) = sp.edit().putString("memory_add", v).apply()
+
+    /** Telefone pamiršti faktai, dar nenusiųsti kompiuteriui. */
+    var memoryForget: String
+        get() = sp.getString("memory_forget", "[]") ?: "[]"
+        set(v) = sp.edit().putString("memory_forget", v).apply()
+
     /**
      * Jarvis gali veikti ir be kompiuterio, ir be jokio rakto: tada telefonas atlieka
      * paprastas komandas (laikas, orai, laikmačiai).

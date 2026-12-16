@@ -52,6 +52,22 @@ class JarvisApi(private val baseUrl: String, private val token: String) {
     /** Užrašai ir sąrašai. */
     fun notes(): JSONObject = JSONObject(String(request("GET", "/notes", readTimeoutMs = 15_000)))
 
+    /**
+     * Ką Jarvis įsiminė apie vartotoją. [add] – telefone be kompiuterio įsiminti faktai, [forget] – pamiršti.
+     * Grąžina visų faktų sąrašą.
+     */
+    fun memory(add: org.json.JSONArray = org.json.JSONArray(), forget: org.json.JSONArray = org.json.JSONArray()): org.json.JSONArray {
+        val raw = if (add.length() == 0 && forget.length() == 0) {
+            request("GET", "/memory", readTimeoutMs = 15_000)
+        } else {
+            request(
+                "POST", "/memory", JSONObject().put("add", add).put("forget", forget).toString().toByteArray(),
+                "application/json", readTimeoutMs = 15_000,
+            )
+        }
+        return JSONObject(String(raw)).optJSONArray("facts") ?: org.json.JSONArray()
+    }
+
     /** Telefono pakeitimai užrašuose; grąžina naują būseną. */
     fun notesOps(ops: org.json.JSONArray): JSONObject = JSONObject(
         String(request("POST", "/notes/ops", JSONObject().put("ops", ops).toString().toByteArray(), "application/json",

@@ -120,6 +120,16 @@ class SettingsActivity : AppCompatActivity() {
         findViewById<Button>(R.id.notificationAccess).setOnClickListener {
             startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
         }
+        findViewById<Button>(R.id.exactAlarms).setOnClickListener {
+            // Android 12+: „Signalai ir priminimai“ – kad priminimai suskambėtų minutės tikslumu
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                runCatching {
+                    startActivity(
+                        Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, android.net.Uri.parse("package:$packageName")),
+                    )
+                }
+            }
+        }
         findViewById<Button>(R.id.overlayAccess).setOnClickListener {
             startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
         }
@@ -151,15 +161,18 @@ class SettingsActivity : AppCompatActivity() {
 
     private fun showPhoneStatus() {
         fun mark(ok: Boolean) = if (ok) "✓" else "✗"
-        val calls = PhoneControl.PERMISSIONS.all {
-            ContextCompat.checkSelfPermission(this, it) == PackageManager.PERMISSION_GRANTED
-        }
+        fun has(p: String) = ContextCompat.checkSelfPermission(this, p) == PackageManager.PERMISSION_GRANTED
+        val calls = has(android.Manifest.permission.READ_CONTACTS) && has(android.Manifest.permission.CALL_PHONE)
+        val calendar = has(android.Manifest.permission.READ_CALENDAR)
+        val exact = Reminders.canBeExact(this)
         val messages = MessageNotifications.isEnabled(this)
         val overlay = Settings.canDrawOverlays(this)
         phoneStatus.text = buildString {
             append("${mark(calls)} skambučiai, kontaktai, SMS (per Žinutes)\n")
             append("${mark(messages)} žinučių skaitymas\n")
-            append("${mark(overlay)} programų ir žadintuvo atidarymas")
+            append("${mark(calendar)} kalendorius\n")
+            append("${mark(exact)} tikslūs priminimai ir laikmačiai\n")
+            append("${mark(overlay)} programų, muzikos, navigacijos ir žadintuvo atidarymas")
             if (!messages || !overlay) {
                 append(
                     "\n\nJei Android rašo „Ribojamas nustatymas“: Nustatymai → Programos → Jarvis → ⋮ (viršuje dešinėje) → " +

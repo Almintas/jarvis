@@ -72,6 +72,7 @@ class JarvisService : Service() {
     private lateinit var phoneBrain: PhoneBrain
     private lateinit var phoneRecognizer: PhoneRecognizer
     private lateinit var phoneControl: PhoneControl
+    private lateinit var extras: PhoneExtras
     private lateinit var home: HomeDevices
     @Volatile private var homeSyncedAt = 0L
     private var phoneSpeech: PhoneSpeech? = null
@@ -98,9 +99,11 @@ class JarvisService : Service() {
         super.onCreate()
         prefs = Prefs(this)
         replyCache = ReplyCache(this)
-        phoneBrain = PhoneBrain(prefs) { seconds, label -> scheduleTimer(seconds, label) }
-        phoneRecognizer = PhoneRecognizer(this)
         phoneControl = PhoneControl(this)
+        extras = PhoneExtras(this, prefs, phoneControl)
+        // Laikmačiai ir priminimai – per AlarmManager: suskamba ir išjungus klausymą
+        phoneBrain = PhoneBrain(prefs, { seconds, label -> extras.timer(seconds, label) }, extras)
+        phoneRecognizer = PhoneRecognizer(this)
         home = HomeDevices(prefs)
         createChannel()
     }
@@ -222,6 +225,7 @@ class JarvisService : Service() {
                 Log.w(TAG, "alerts", e)
             }
         }
+        if (prefs.memoryAdd != "[]" || prefs.memoryForget != "[]") syncMemory()
         if (PhoneNotes.pendingCount(prefs) > 0 || System.currentTimeMillis() - notesSyncedAt > NOTES_SYNC_MS) {
             try {
                 PhoneNotes.sync(prefs, api)
@@ -259,6 +263,7 @@ class JarvisService : Service() {
     /** Pasiima balso, siurblio ir televizoriaus nustatymus iš kompiuterio, kad jie veiktų ir be jo. */
     private fun syncHome() {
         syncVoice()
+        syncMemory()
         try {
             HomeDevices.syncFrom(prefs, JarvisApi(prefs.serverUrl, prefs.token))
             homeSyncedAt = System.currentTimeMillis()
@@ -266,6 +271,15 @@ class JarvisService : Service() {
             // Senas serveris be /home/devices ar laikina klaida: bandysime kitą kartą
             Log.w(TAG, "home sync", e)
             homeSyncedAt = System.currentTimeMillis() - HOME_SYNC_MS + 5 * 60_000L
+        }
+    }
+
+    /** Ką Jarvis įsiminė apie vartotoją: kopija telefono AI ir telefone įsiminti faktai kompiuteriui. */
+    private fun syncMemory() {
+        try {
+            PhoneMemory.sync(prefs, JarvisApi(prefs.serverUrl, prefs.token))
+        } catch (e: Exception) {
+            Log.w(TAG, "memory sync", e) // senas serveris be /memory – bandysime kitą kartą
         }
     }
 
@@ -409,7 +423,7 @@ class JarvisService : Service() {
                     segmenter.reset()
                     continue
                 }
-                if (announcements.isNotEmpty() && !busy.get()) {
+                if ((announcements.isNotEmpty() || dueReminders.isNotEmpty()) && !busy.get()) {
                     busy.set(true)
                     try {
                         announceMessages()
@@ -629,7 +643,9 @@ class JarvisService : Service() {
      */
     private fun handleOnPhone(command: String, api: JarvisApi?): Boolean {
         val r = try {
-            phoneControl.answerPending(command) ?: phoneControl.handle(command, laptopOnline)
+            phoneControl.answerPending(command)
+                ?: extras.handle(command, laptopOnline)
+                ?: phoneControl.handle(command, laptopOnline)
         } catch (e: Exception) {
             Log.e(TAG, "phone control", e)
             PhoneControl.Result("Nepavyko: ${e.message ?: "nežinoma klaida"}.")
@@ -672,6 +688,12 @@ class JarvisService : Service() {
     /** Ką tik atėjusios žinutės perskaitomos balsu (jei tai įjungta nustatymuose). */
     private fun announceMessages() {
         val api = if (laptopOnline) JarvisApi(prefs.serverUrl, prefs.token) else null
+        while (running.get()) {
+            val text = dueReminders.poll() ?: break
+            WakeLog.add(this, "Priminimas: $text")
+            JarvisStatus.update { it.copy(heard = "", reply = text) }
+            say(text, api)
+        }
         while (running.get()) {
             val m = announcements.poll() ?: break
             MessageStore.markRead(m)
@@ -735,35 +757,6 @@ class JarvisService : Service() {
             speakOnPhone(reply)
         }
         return prefs.followUp
-    }
-
-    /**
-     * Telefono laikmatis ar priminimas. Skaičiuoja ši paslauga (ji ir taip veikia fone su wake lock),
-     * todėl išjungus klausymą laikmačiai dingsta.
-     */
-    private fun scheduleTimer(seconds: Long, label: String) {
-        monitor.schedule({
-            if (!running.get()) return@schedule
-            val text = if (label.isBlank()) "Laikmatis baigėsi." else "Primenu: $label."
-            Log.i(TAG, text)
-            runCatching {
-                ToneGenerator(AudioManager.STREAM_ALARM, 90).apply {
-                    startTone(ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD, 1200)
-                    Thread.sleep(1300)
-                    release()
-                }
-            }
-            getSystemService(NotificationManager::class.java).notify(
-                TIMER_NOTIFICATION_ID + (System.currentTimeMillis() % 1000).toInt(),
-                NotificationCompat.Builder(this, CHANNEL_ID)
-                    .setSmallIcon(R.drawable.ic_notification)
-                    .setContentTitle("Jarvis")
-                    .setContentText(text)
-                    .setAutoCancel(true)
-                    .build(),
-            )
-            if (prefs.speakReplies) speakOnPhone(text)
-        }, seconds, TimeUnit.SECONDS)
     }
 
     @Synchronized
@@ -1040,7 +1033,6 @@ class JarvisService : Service() {
         private const val TAG = "Jarvis"
         private const val CHANNEL_ID = "jarvis_listening"
         private const val NOTIFICATION_ID = 1
-        private const val TIMER_NOTIFICATION_ID = 1000
         private const val HOME_SYNC_MS = 30 * 60_000L
         // Dažnos frazės be kompiuterio: įgarsinamos Gemini iš anksto, kol kompiuteris dar pasiekiamas
         private val OFFLINE_PHRASES: List<String>
@@ -1070,6 +1062,13 @@ class JarvisService : Service() {
         }
 
         private val announcements = ConcurrentLinkedQueue<Message>()
+        private val dueReminders = ConcurrentLinkedQueue<String>()
+
+        /** Priminimas ar laikmatis suskambo (Reminders): pasakomas balsu, jei Jarvis klausosi. */
+        fun remind(text: String) {
+            if (JarvisStatus.state.value.phase == Phase.OFF) return
+            if (dueReminders.size < MAX_ANNOUNCEMENTS) dueReminders.add(text)
+        }
 
         /** Nauja žinutė perskaitoma, kai Jarvis laisvas (tik jei klausymas įjungtas). */
         fun announce(m: Message) {

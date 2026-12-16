@@ -630,6 +630,8 @@ Visos užklausos privalo turėti antraštę `Authorization: Bearer <JARVIS_TOKEN
 | `POST` | `/notify` | `{"text": "Build baigtas."}` → Jarvis pasako ir parodo telefone (`kind` nebūtina, numatyta `job`) |
 | `GET` | `/notes` | Užrašai ir sąrašai: `{"version": 3, "notes": [...], "lists": [{"name": "pirkinių", "items": [{"text": "pienas", "done": false}]}]}` |
 | `POST` | `/notes/ops` | Telefono pakeitimai: `{"ops": [{"op": "list_check", "list": "pirkinių", "text": "pienas", "done": true}]}` → nauja būsena |
+| `GET` | `/memory` | Ką Jarvis įsiminė apie vartotoją: `{"facts": ["Mėgsta Imagine Dragons"]}` (telefono AI juos žino ir be kompiuterio) |
+| `POST` | `/memory` | Telefone be kompiuterio įsiminti ir pamiršti faktai: `{"add": [...], "forget": [...]}` → `{"facts": [...]}` |
 | `GET` | `/pc/health?what=all` | Kompiuterio būklė tekstu (`all`, `disk`, `temperature`, `battery`, `updates`) |
 | `POST` | `/home/vacuum`, `/home/tv` | Siurblys ar televizorius iš bet kur: `{"action": "start"}` (siurblys: `start`, `stop`, `pause`, `dock`, `status`; televizorius: `on`, `off`, `volume_up` ir kt., `value`, `amount`) → `{"ok": true, "text": "..."}` |
 | `POST` | `/presence` | Telefonas praneša, ar jis namų Wi-Fi: `{"home": false}` → `{"home": true, "leaving": true}` |

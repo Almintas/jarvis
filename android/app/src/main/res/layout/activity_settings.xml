@@ -187,7 +187,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
             android:backgroundTint="#123A57"
-            android:text="Leisti skambinti, siųsti SMS ir matyti kontaktus"
+            android:text="Leisti skambinti, matyti kontaktus ir kalendorių"
             android:textColor="#FFFFFF" />
 
         <Button
@@ -197,6 +197,15 @@
             android:layout_marginTop="8dp"
             android:backgroundTint="#123A57"
             android:text="Leisti skaityti žinutes (Messenger, Discord...)"
+            android:textColor="#FFFFFF" />
+
+        <Button
+            android:id="@+id/exactAlarms"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:backgroundTint="#123A57"
+            android:text="Leisti tikslius priminimus ir laikmačius"
             android:textColor="#FFFFFF" />
 
         <Button
