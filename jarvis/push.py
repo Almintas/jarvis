@@ -28,9 +28,11 @@ TITLES = {
     "pc_health": "Kompiuteris",
     "security": "Apsauga",
     "find_phone": "Telefono paieška",
+    "update": "Jarvio atnaujinimas",
 }
 TAGS = {"reminder": "alarm_clock", "calendar": "calendar", "mail": "email", "vacuum": "broom",
-        "job": "white_check_mark", "morning": "sunrise", "pc_health": "computer", "security": "rotating_light", "find_phone": "mag"}
+        "job": "white_check_mark", "morning": "sunrise", "pc_health": "computer", "security": "rotating_light", "find_phone": "mag",
+        "update": "arrows_counterclockwise"}
 HIGH = {"security", "reminder", "pc_health", "find_phone"}
 
 

@@ -355,13 +355,15 @@ tests/                 Testai (pytest)
 
 Paleiskite Jarvį per **`jarvis.bat`** (dukart spustelėkite arba `.\jarvis.bat`). Vienas langas „JARVIS - neuzdaryti“ paleidžia ir serverį, ir balso klientą (atskirai `python -m jarvis.server` / `jarvis.voice` leisti nebereikia), o jei kuris nulūžta, paleidžia iš naujo.
 
-Kas valandą (`JARVIS_UPDATE_CHECK`) Jarvis patikrina GitHub, kaip ir telefono programėlė. Radęs naują versiją:
+Kas minutę (`JARVIS_UPDATE_POLL`) Jarvis pažiūri, ar GitHub `main` šakoje yra nauja versija (pvz. ką tik sulietas PR). Radęs ją, laukia, kol tos versijos GitHub patikros (CI) praeis. Jei CI nepraeina, tos versijos nediegia ir praneša. Kai CI praeina (arba commit'ui patikrų nėra):
 
-1. palaukia, kol bent 2 min. (`JARVIS_UPDATE_IDLE`) nieko nedaro: nekalba, negalvoja, niekas su juo nebendrauja, todėl pokalbio niekada nenutraukia;
+1. palaukia, kol baigs kalbėti (~10 s tylos), todėl sakinio ir pokalbio nenutraukia;
 2. pasiima kodą (`git pull`, tik `main` šakoje), o jei pasikeitė `requirements*.txt`, įdiegia paketus;
 3. paleidžia testus (jei įdiegtas `pytest`: `pip install -r requirements-dev.txt`);
 4. perkrauna serverį ir balso klientą ir patikrina, ar naujas serveris atsako;
-5. praneša balsu ir telefone: „Atsinaujinau: 3 nauji pakeitimai.“
+5. praneša balsu ir telefone, kas naujo: „Atsinaujinau: 1 naujas pakeitimas. Kas naujo: Kompiuteris: naujausias kanalo video.“ Jei pasikeitė ir telefono programėlė, telefonas iškart parodo pranešimą apie naują jos versiją.
+
+Seną būdą (kas valandą, kai 2 min. nieko nedaro) grąžina `JARVIS_UPDATE_POLL=0`.
 
 Jei testai nepraeina, paketai neįsidiegia ar naujas serveris nepasileidžia, Jarvis **grąžina ankstesnę versiją**, praneša apie tai ir tos versijos daugiau nebebando (bandys tik dar naujesnę). Jei laptope ranka pakeisti Jarvio failai ar esate kitoje šakoje, Jarvis nieko neliečia.
 

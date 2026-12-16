@@ -2,9 +2,11 @@
 
 Vienu langu paleidžia serverį ir balso klientą, juos prižiūri ir pats atsinaujina:
 - jei serveris ar balso klientas nulūžta, paleidžia iš naujo (vis rečiau, jei lūžta nuolat);
-- kas JARVIS_UPDATE_CHECK minučių (numatyta 60) patikrina GitHub. Radęs naują versiją, palaukia, kol Jarvis
-  nieko nedaro bent JARVIS_UPDATE_IDLE sekundžių (pokalbio nepertraukia), atnaujina kodą, prireikus paketus,
-  paleidžia testus ir perkrauna. Jei testai nepraeina ar naujas serveris neatsako – grąžina seną versiją;
+- kas JARVIS_UPDATE_POLL sekundžių (numatyta 60) pažiūri, ar GitHub `main` šakoje yra nauja versija. Kai jos
+  GitHub patikros (CI) praeina, palaukia, kol Jarvis baigs kalbėti (pokalbio nepertraukia, ~10 s tylos), atnaujina
+  kodą, prireikus paketus, paleidžia testus, perkrauna ir pasako, kas naujo (balsu ir telefone). Jei CI nepraėjo –
+  tos versijos nediegia ir praneša. Jei testai nepraeina ar naujas serveris neatsako – grąžina seną versiją;
+- JARVIS_UPDATE_POLL=0 – senas būdas: kas JARVIS_UPDATE_CHECK minučių, kai nieko nedaro JARVIS_UPDATE_IDLE s;
 - „Jarvis, atsinaujink“ – patikrina iškart.
 
 Išeinant kodu 3 prašoma paleisti prižiūrėtoją iš naujo (pasikeitė jo paties kodas); `jarvis.bat` tai daro.
@@ -30,6 +32,9 @@ log = logging.getLogger("jarvis.run")
 
 RESTART_SELF = 3
 TICK_S = 2.0
+QUICK_IDLE_S = 10  # tiek tylos reikia atnaujinti iškart (po CI ar paprašius): tik kad nepertrauktų sakinio
+CI_NONE_GRACE_S = 120  # jei commit'ui patikrų nėra, tiek palaukiame – gal CI dar neprasidėjo
+CI_UNKNOWN_MAX_S = 1800  # GitHub API nepasiekiamas – po pusvalandžio pasikliaujame vietiniais testais
 
 
 def _env_int(name: str, default: int) -> int:
@@ -98,7 +103,7 @@ class Child:
 
 class Supervisor:
     def __init__(self, updater: Updater, children: list[Child], base_url: str, token: str, data_dir: Path,
-                 check_min: int = 60, idle_s: int = 120, http=None,
+                 check_min: int = 60, idle_s: int = 120, ci_poll_s: int = 60, http=None,
                  open_hud: Callable[[], None] | None = None,
                  clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep):
         self.updater = updater
@@ -113,6 +118,11 @@ class Supervisor:
         self.clock = clock
         self.sleep = sleep
         self.next_check = clock() + 120  # pirmas patikrinimas po 2 min., kai viskas jau pasileido
+        self.ci_poll_s = ci_poll_s
+        self.next_poll = clock() + 30
+        self.ci_sha = ""  # GitHub versija, kurios CI laukiame
+        self.ci_since = 0.0
+        self.ci_done = ""  # versija, dėl kurios jau nuspręsta (nebeklausiame GitHub API kas minutę)
         self.pending: Pending | None = None
         self.pending_manual = False
         self.exit_code: int | None = None
@@ -143,6 +153,7 @@ class Supervisor:
         return not act.get("busy") and float(act.get("idle_s", 0)) >= idle_s
 
     def notify(self, text: str) -> None:
+        """Jarvis tai pasako balsu ir parodo telefone (rūšis „update“: telefonas dar pasitikrina programėlės versiją)."""
         log.info("%s", text)
         try:
             self._client().post(self.base_url + "/notify", headers=self.headers,
@@ -205,11 +216,47 @@ class Supervisor:
             return True
         return False
 
+    def poll_ci(self, now: float) -> None:
+        """Ar GitHub yra nauja versija ir ar jos CI jau praėjo. Praėjus – atnaujiname iškart (kai Jarvis tyli)."""
+        sha = self.updater.remote_head()
+        if not sha or sha == self.ci_done or sha == self.updater.head():
+            return
+        state = self.updater.state()
+        if sha in (state.get("bad"), state.get("ci_failed")):
+            return
+        if sha != self.ci_sha:
+            self.ci_sha, self.ci_since = sha, now
+            log.info("GitHub atsirado nauja versija %s, laukiu CI", sha[:7])
+        status = self.updater.ci_status(sha)
+        waited = now - self.ci_since
+        if status == "pending" or (status == "none" and waited < CI_NONE_GRACE_S) or \
+                (status is None and waited < CI_UNKNOWN_MAX_S):
+            return
+        self.ci_done = sha
+        if status == "failure":
+            self.updater.save_state(ci_failed=sha)
+            self.notify(f"Nauja Jarvio versija {sha[:7]} nepraėjo GitHub patikrų, todėl jos nediegiu.")
+            return
+        found = self.updater.check()
+        if isinstance(found, str):
+            if found != "naujausia":
+                log.info("Atnaujinimas praleistas: %s", found)
+            return
+        if found.new != sha:
+            self.ci_done = ""  # kol laukėme, atsirado dar naujesnė – palauksime jos CI
+            return
+        log.info("CI praėjo, atnaujinu į %s (%d pakeitimai), kai Jarvis baigs kalbėti", sha[:7], found.commits)
+        self.pending, self.pending_manual = found, True
+
     def tick(self) -> None:
         self.watch_children()
         manual = self.take_request()
         now = self.clock()
-        if self.pending is None and (manual or (self.check_s and now >= self.next_check)):
+        if self.pending is None and not manual and self.ci_poll_s and now >= self.next_poll:
+            self.next_poll = now + self.ci_poll_s
+            self.poll_ci(now)
+        hourly = not self.ci_poll_s and self.check_s and now >= self.next_check
+        if self.pending is None and (manual or hourly):
             self.next_check = now + (self.check_s or 3600)
             found = self.updater.check()
             if isinstance(found, str):
@@ -222,7 +269,7 @@ class Supervisor:
             log.info("Rasta nauja versija %s (%d pakeitimai), laukiu ramios minutės", found.new[:7], found.commits)
             if manual:
                 self.notify("Radau naują versiją. Atsinaujinsiu, kai baigsime kalbėti.")
-        if self.pending is not None and self.quiet(10 if self.pending_manual else self.idle_s):
+        if self.pending is not None and self.quiet(QUICK_IDLE_S if self.pending_manual else self.idle_s):
             pending, self.pending = self.pending, None
             self.install(pending)
 
@@ -354,12 +401,14 @@ def main(argv: list[str] | None = None) -> int:
     hud = not args.no_hud and os.environ.get("JARVIS_RUN_HUD", "1").strip().lower() not in ("0", "ne", "false")
     sup = Supervisor(updater, children, base_url, settings.token, data_dir,
                      open_hud=hud_opener(base_url, settings.token) if hud else None,
-                     check_min=_env_int("JARVIS_UPDATE_CHECK", 60), idle_s=_env_int("JARVIS_UPDATE_IDLE", 120))
+                     check_min=_env_int("JARVIS_UPDATE_CHECK", 60), idle_s=_env_int("JARVIS_UPDATE_IDLE", 120),
+                     ci_poll_s=_env_int("JARVIS_UPDATE_POLL", 60))
     if sup.healthy():
         print("Jarvio serveris jau veikia. Uždarykite seną serverio langą ir paleiskite iš naujo.", file=sys.stderr)
         return 1
-    log.info("Jarvis paleistas (%s). Atnaujinimų tikrinimas: %s", updater.version(),
-             f"kas {sup.check_s // 60} min." if sup.check_s else "tik paprašius")
+    mode = (f"iškart po GitHub CI (tikrinu kas {sup.ci_poll_s} s)" if sup.ci_poll_s
+            else f"kas {sup.check_s // 60} min." if sup.check_s else "tik paprašius")
+    log.info("Jarvis paleistas (%s). Atnaujinimai: %s", updater.version(), mode)
     return sup.run()
 
 
