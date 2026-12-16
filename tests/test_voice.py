@@ -745,3 +745,21 @@ def test_voice_client_command_does_not_show_speaking_early(vclient):
     assert vclient.get("/state", headers=AUTH).json()["state"] != "speaking"
     vclient.post("/command", json={"text": "uždaryk raid"}, headers=AUTH)
     assert vclient.get("/state", headers=AUTH).json()["state"] == "speaking"
+
+
+def test_loud_short_phrase_is_levelled_and_thinking_is_quieter():
+    """„Galvoju.“ Gemini kartais įgarsina beveik dvigubai garsiau – įrašai suvienodinami."""
+    from jarvis.voice.assistant import TARGET_RMS, THINKING_GAIN, level
+
+    t = np.arange(24000) / 24000
+    loud = (0.7 * np.sin(2 * np.pi * 200 * t) * 32767).astype(np.int16)
+    quiet = (0.1 * np.sin(2 * np.pi * 200 * t) * 32767).astype(np.int16)
+
+    def rms(a):
+        x = a.astype(np.float32) / 32768
+        return float(np.sqrt(np.mean(x ** 2)))
+
+    assert abs(rms(level(loud)) - TARGET_RMS) < 0.01 and abs(rms(level(quiet)) - TARGET_RMS) < 0.01
+    assert abs(rms(level(loud, THINKING_GAIN)) - TARGET_RMS * THINKING_GAIN) < 0.01
+    assert np.abs(level(loud).astype(np.int32)).max() < 0.95 * 32768
+    assert level(np.zeros(100, dtype=np.int16)).max() == 0
