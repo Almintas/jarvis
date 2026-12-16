@@ -188,7 +188,9 @@ def test_youtube_newest_takes_channels_latest_upload():
 
     search = ('"channelRenderer":{"channelId":"UCjC_7hcKPAWHnGOLjjvgzIg"} ... '
               '"videoRenderer":{"videoId":"OLDOLDOLD01","title":{"runs":[{"text":"Senas"}]}}')
-    feed = "<feed><yt:videoId>NEWNEWNEW01</yt:videoId><yt:videoId>OLDOLDOLD01</yt:videoId></feed>"
+    feed = ("<feed><title>Paulius Samoška</title>"
+            "<entry><yt:videoId>NEWNEWNEW01</yt:videoId><title>GOLFAS NEBENORI KELIAUTI</title></entry>"
+            "<entry><yt:videoId>OLDOLDOLD01</yt:videoId><title>Senas</title></entry></feed>")
     urls = []
 
     def fetch(url):
