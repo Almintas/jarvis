@@ -23,10 +23,23 @@ HOTWORDS = ("paleisk įjunk uždaryk išjunk atidaryk sustabdyk Raid Siurbikas s
             "vaizdo įrašą televizorių garsiau tyliau pauzė")
 
 
-def hotwords() -> str:
-    """Savi žodžiai (pvz. vardai ar žaidimai) iš .env: JARVIS_STT_HOTWORDS=Plarium Samoška"""
-    extra = os.environ.get("JARVIS_STT_HOTWORDS", "").strip()
-    return f"{HOTWORDS} {extra}" if extra else HOTWORDS
+# Vardai, kuriuos Jarvis dažnai girdi (kanalai, komandos, paslaugos): be užuominos Whisper juos rašo
+# lietuviškai „kaip girdisi“ ir paieška tada nieko neranda
+NAMES = "Samoška Žalgiris Go3 Hapoel Makabi Armstrong Chrome Spotify Netflix Discord Steam Gmail"
+MAX_HOTWORDS = 60  # užuomina dalijasi Whisper „atmintimi“ (~220 žodžių dalių) – per ilga trukdytų
+
+
+def hotwords(extra=()) -> str:
+    """Dažni žodžiai + vardai + programų pavadinimai (`extra`) + savi žodžiai iš .env:
+    JARVIS_STT_HOTWORDS=Plarium Samoška"""
+    words = [*HOTWORDS.split(), *NAMES.split()]
+    for item in [*extra, os.environ.get("JARVIS_STT_HOTWORDS", "")]:
+        words += str(item).split()
+    seen: dict[str, str] = {}
+    for word in words:
+        if word.lower() != "jarvis":  # kitaip triukšme kiltų netikri pažadinimai
+            seen.setdefault(word.lower(), word)
+    return " ".join(list(seen.values())[:MAX_HOTWORDS])
 
 
 def _add_cuda_dll_dirs() -> None:
@@ -58,8 +71,9 @@ class WhisperSTT:
     CUDA bibliotekų (pvz. cublas64_12.dll), automatiškai pereinama prie procesoriaus."""
 
     def __init__(self, model: str = "large-v3-turbo", device: str = "auto", compute_type: str = "int8",
-                 beam_size: int = 5, loader=_load_whisper):
+                 beam_size: int = 5, loader=_load_whisper, extra_words=()):
         self._name, self._compute, self._loader = model, compute_type, loader
+        self.hotwords = hotwords(extra_words)
         self.beam_size = beam_size
         self.device = device
         self._model = loader(model, device, compute_type)
@@ -89,7 +103,7 @@ class WhisperSTT:
             beam_size=self.beam_size,
             vad_filter=True,
             initial_prompt=PROMPT,
-            hotwords=hotwords(),
+            hotwords=self.hotwords,
             condition_on_previous_text=False,
         )
         return " ".join(s.text for s in segments if s.no_speech_prob < 0.6)

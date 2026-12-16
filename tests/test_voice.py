@@ -639,8 +639,12 @@ def test_hotwords_include_extra_words_from_env(monkeypatch):
     from jarvis.voice.stt import hotwords
 
     monkeypatch.setenv("JARVIS_STT_HOTWORDS", "Plarium Samoška")
-    assert "Siurbikas" in hotwords() and hotwords().endswith("Plarium Samoška")
+    assert "Siurbikas" in hotwords() and "Plarium" in hotwords().split()
     assert "Jarvis" not in hotwords()  # kitaip triukšme kiltų netikri pažadinimai
+    words = hotwords(["Raid: Shadow Legends", "Jarvis", "Samoška"]).split()
+    assert {"Samoška", "Žalgiris", "Go3", "Raid:", "Shadow"} <= set(words)
+    assert "Jarvis" not in words and words.count("Samoška") == 1  # be pasikartojimų
+    assert len(hotwords(["žodis%d" % n for n in range(200)]).split()) == 60
 
 
 class SlowAPI(FakeAPI):

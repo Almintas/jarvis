@@ -108,7 +108,8 @@ def main(argv: list[str] | None = None) -> int:
     _warm_tts(tts, settings, log)
 
     log.info("Kraunamas Whisper modelis „%s“ (pirmą kartą atsisiunčiamas, gali užtrukti)…", vs.whisper_model)
-    stt = WhisperSTT(vs.whisper_model, vs.whisper_device, vs.whisper_compute, beam_size=vs.whisper_beam)
+    stt = WhisperSTT(vs.whisper_model, vs.whisper_device, vs.whisper_compute, beam_size=vs.whisper_beam,
+                     extra_words=_app_names(settings, log))
 
     # „name“ – Whisper nuolat klausosi žodžio „Jarvis“; tam reikia greito atpažinimo (vaizdo plokštės).
     mode = vs.wake_mode
@@ -259,6 +260,17 @@ def _warm_tts(tts, settings, log) -> None:
             log.info("Iš anksto įgarsinau %d dažnų frazių", made)
 
     threading.Thread(target=run, daemon=True).start()
+
+
+def _app_names(settings, log) -> list[str]:
+    """Programų pavadinimai (Raid, Discord…) – kad Whisper juos užrašytų teisingai."""
+    from ..tools.launch_app import load_allowlist
+
+    try:
+        return [app.name for app in load_allowlist(settings.apps_file).values()]
+    except Exception as exc:
+        log.warning("Nepavyko perskaityti programų sąrašo: %s", exc)
+        return []
 
 
 class _NoWake:
