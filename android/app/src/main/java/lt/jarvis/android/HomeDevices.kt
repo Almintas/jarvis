@@ -205,15 +205,54 @@ class HomeDevices(private val prefs: Prefs) {
         if (cmd.action == "on") {
             val mac = t.optString("mac")
             if (mac.isBlank()) return "Nežinau televizoriaus MAC adreso, todėl įjungti negaliu."
-            wakeOnLan(mac)
+            wakeOnLan(mac, ip)
             return "Įjungiu televizorių."
         }
+        val mac = t.optString("mac")
+        val canWake = cmd.action !in NO_AUTO_WAKE && mac.isNotBlank()
+        // „Įjunk televizorių ir YouTube“: televizorius dar išjungtas – pirma pažadiname, tada vykdome
+        val woke = canWake && !reachable(ip, t.optString("kind")) && run { wakeAndWait(ip, mac, t.optString("kind")); true }
+        val reply = try {
+            dispatch(ip, t, cmd)
+        } catch (e: HomeException) {
+            if (e.message != TV_OFF || !canWake || woke) throw e
+            wakeAndWait(ip, mac, t.optString("kind"))
+            dispatch(ip, t, cmd)
+        }
+        return reply
+    }
+
+    private fun dispatch(ip: String, t: JSONObject, cmd: HomeCommand.Tv): String {
         val netcast = when (t.optString("kind")) {
             "netcast" -> true
             "webos" -> false
             else -> !portOpen(ip, 3001) && !portOpen(ip, 3000) && portOpen(ip, 8080)
         }
         return if (netcast) netcast(ip, t.optString("netcast_key"), cmd) else webos(ip, t, cmd)
+    }
+
+    private fun reachable(ip: String, kind: String): Boolean = when (kind) {
+        "netcast" -> listOf(8080)
+        "webos" -> listOf(3001, 3000)
+        else -> listOf(3001, 3000, 8080)
+    }.any { portOpen(ip, it) }
+
+    /** Wake-on-LAN (kartojamas kas 5 s) ir laukimas, kol televizorius priims komandas. */
+    private fun wakeAndWait(ip: String, mac: String, kind: String) {
+        val deadline = System.currentTimeMillis() + BOOT_WAIT_MS
+        var nextWake = 0L
+        while (System.currentTimeMillis() < deadline) {
+            if (System.currentTimeMillis() >= nextWake) {
+                wakeOnLan(mac, ip)
+                nextWake = System.currentTimeMillis() + 5_000
+            }
+            if (reachable(ip, kind)) {
+                Thread.sleep(BOOT_SETTLE_MS)
+                return
+            }
+            Thread.sleep(1_000)
+        }
+        throw HomeException(WAKE_FAILED)
     }
 
     private fun session(ip: String, t: JSONObject) = WebOsSession(ip, t.optString("client_key")) { newKey ->
@@ -425,6 +464,11 @@ class HomeDevices(private val prefs: Prefs) {
         private const val TAG = "JarvisHome"
         const val TV_OFF = "Televizorius išjungtas arba nepasiekiamas. Ar telefonas namų Wi-Fi tinkle?"
         // Kiek laukti, kol atsidarys YouTube „Kas žiūri?“ langas
+        private const val BOOT_WAIT_MS = 35_000L // kiek laukti, kol televizorius po Wake-on-LAN atsibus
+        private const val BOOT_SETTLE_MS = 4_000L // atsibudus webOS dar krauna programėlių paleidiklį
+        private val NO_AUTO_WAKE = setOf("on", "off", "pair", "status")
+        const val WAKE_FAILED = "Siunčiau įjungimo signalą, bet televizorius neatsibudo. Televizoriaus nustatymuose " +
+            "įjunkite „Įjungti per Wi-Fi“ (Bendrieji → Įrenginiai → TV valdymas; senesniuose – „Mobile TV On“)."
         private const val PICKER_WAIT_MS = 7_000L
         private const val GO3_WAIT_MS = 10_000L // Go3 kraunasi lėčiau nei YouTube
         private const val GO3_HOME_WAIT_MS = 6_000L
@@ -476,15 +520,23 @@ class HomeDevices(private val prefs: Prefs) {
             return STATUS.firstOrNull { it.first in d }?.second ?: description
         }
 
-        fun wakeOnLan(mac: String) {
+        /** Su ip – ir į namų tinklo transliacijos adresą (pvz. 192.168.1.255), ne tik 255.255.255.255. */
+        fun wakeOnLan(mac: String, ip: String = "") {
             val raw = mac.filter { it.isLetterOrDigit() }
             if (raw.length != 12) throw HomeException("Neteisingas televizoriaus MAC adresas.")
             val macBytes = Miio.hex(raw.lowercase())
             val packet = ByteArray(6) { 0xff.toByte() } + (1..16).flatMap { macBytes.toList() }.toByteArray()
+            val targets = listOf("255.255.255.255") +
+                listOfNotNull(ip.trim().takeIf { Regex("""\d+\.\d+\.\d+\.\d+""").matches(it) }
+                    ?.substringBeforeLast('.')?.plus(".255"))
             DatagramSocket().use { s ->
                 s.broadcast = true
-                for (port in listOf(9, 7)) {
-                    s.send(DatagramPacket(packet, packet.size, InetAddress.getByName("255.255.255.255"), port))
+                for (target in targets) for (port in listOf(9, 7)) {
+                    try {
+                        s.send(DatagramPacket(packet, packet.size, InetAddress.getByName(target), port))
+                    } catch (e: IOException) {
+                        Log.w(TAG, "Wake-on-LAN į $target nepavyko", e)
+                    }
                 }
             }
         }

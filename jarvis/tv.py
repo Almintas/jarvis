@@ -259,15 +259,24 @@ class NetCast:
 
 # ---------------- Wake-on-LAN ----------------
 
-def wake_on_lan(mac: str, broadcast: str = "255.255.255.255") -> None:
+def wake_on_lan(mac: str, broadcast: str = "255.255.255.255", ip: str = "") -> None:
+    """Siunčia „magišką paketą“. Su ip – ir į to tinklo transliacijos adresą (pvz. 192.168.1.255): Windows su
+    keliais tinklo adapteriais (Tailscale, VPN) bendrą 255.255.255.255 dažnai išsiunčia ne į namų Wi-Fi."""
     raw = re.sub(r"[^0-9a-fA-F]", "", mac)
     if len(raw) != 12:
         raise ToolError("JARVIS_TV_MAC turi būti MAC adresas, pvz. A8:23:FE:12:34:56.")
     packet = b"\xff" * 6 + bytes.fromhex(raw) * 16
+    targets = [broadcast]
+    if re.fullmatch(r"\d+\.\d+\.\d+\.\d+", ip.strip()):
+        targets.append(ip.strip().rsplit(".", 1)[0] + ".255")
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
         s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-        for port in (9, 7):
-            s.sendto(packet, (broadcast, port))
+        for target in targets:
+            for port in (9, 7):
+                try:
+                    s.sendto(packet, (target, port))
+                except OSError as exc:
+                    log.warning("Wake-on-LAN į %s nepavyko: %s", target, exc)
 
 
 def mac_from_arp(ip: str) -> str:
@@ -294,6 +303,12 @@ BUTTONS = {
     "back": "BACK", "atgal": "BACK", "home": "HOME", "pradzia": "HOME", "namai": "HOME", "exit": "EXIT",
 }
 ORDINALS = {"pirm": 1, "antr": 2, "trec": 3, "ketvirt": 4, "penkt": 5}
+BOOT_WAIT = 35.0  # kiek sekundžių laukti, kol televizorius po Wake-on-LAN atsibus ir priims komandas
+BOOT_SETTLE = 4.0  # atsibudus webOS dar kelias sekundes krauna programėlių paleidiklį
+NO_AUTO_WAKE = {"on", "off", "pair", "status"}  # komandos, dėl kurių išjungto televizoriaus nežadiname
+WAKE_FAILED = ("Siunčiau įjungimo signalą, bet televizorius neatsibudo. Televizoriaus nustatymuose įjunkite "
+               "„Įjungti per Wi-Fi“ (Bendrieji → Įrenginiai → TV valdymas; senesniuose – „Mobile TV On“) "
+               "ir pabandykite dar kartą.")
 PICKER_WAIT = 7.0  # kiek sekundžių laukti, kol atsidarys YouTube „Kas žiūri?“ langas
 GO3_WAIT = 10.0  # Go3 kraunasi lėčiau: kiek laukti, kol atsiras profilių langas
 GO3_HOME_WAIT = 6.0  # po profilio pasirinkimo, kol Go3 pradės rodyti tiesioginę TV
@@ -328,7 +343,8 @@ class LgTv:
                  kind: str = "auto", webos: WebOS | None = None, netcast: NetCast | None = None,
                  wake: Callable[[str], None] | None = None, find_video: Callable[[str], str | None] | None = None,
                  arp: Callable[[str], str] | None = None, accounts: str | list[str] = "",
-                 go3_profiles: str | list[str] = "", go3_channels: str | list[str] = ""):
+                 go3_profiles: str | list[str] = "", go3_channels: str | list[str] = "",
+                 port_open: Callable[[str, int], bool] | None = None, clock: Callable[[], float] | None = None):
         self.ip = ip.strip()
         self.accounts = _split_names(accounts)
         self.go3_profiles = _split_names(go3_profiles)  # Go3 profilių vardai ta tvarka, kaip ekrane (iš kairės)
@@ -338,7 +354,9 @@ class LgTv:
         self.data_dir = Path(data_dir) if data_dir else None
         self.webos = webos or WebOS(self.ip, self.data_dir / "lg_tv.json" if self.data_dir else None)
         self.netcast = netcast or NetCast(self.ip, key)
-        self.wake = wake or wake_on_lan
+        self.wake = wake or (lambda mac: wake_on_lan(mac, ip=self.ip))
+        self.port_open = port_open or _port_open
+        self.clock = clock or time.monotonic
         self.find_video = find_video or _youtube_first
         self.arp = arp or mac_from_arp
 
@@ -350,10 +368,10 @@ class LgTv:
         if self.kind in ("webos", "netcast"):
             return self.kind == "netcast"
         # auto: jei 3000/3001 prievadai uždaryti, o 8080 atviras – senas NetCast
-        if _port_open(self.ip, 3001) or _port_open(self.ip, 3000):
+        if self.port_open(self.ip, 3001) or self.port_open(self.ip, 3000):
             self.kind = "webos"
             return False
-        if _port_open(self.ip, 8080):
+        if self.port_open(self.ip, 8080):
             self.kind = "netcast"
             return True
         return False
@@ -372,9 +390,45 @@ class LgTv:
             raise ToolError(SETUP)
         if action == "on":
             return self.power_on()
+        can_wake = action not in NO_AUTO_WAKE and bool(self._known_mac())
+        if can_wake and not self._reachable():
+            # greitas patikrinimas (~2 s) vietoj ilgo WebSocket laukimo, kai televizorius akivaizdžiai išjungtas
+            log.info("Televizorius išjungtas, žadinu Wake-on-LAN prieš „%s“.", action)
+            self.wake_and_wait()
+            return self._dispatch(action, value, amount)
+        try:
+            return self._dispatch(action, value, amount)
+        except ToolError as exc:
+            # „Įjunk televizorių ir YouTube“: televizorius dar išjungtas – pažadiname ir kartojame
+            if str(exc) != OFF or not can_wake:
+                raise
+            log.info("Televizorius nepasiekiamas, žadinu Wake-on-LAN ir kartoju „%s“.", action)
+        self.wake_and_wait()
+        return self._dispatch(action, value, amount)
+
+    def _dispatch(self, action: str, value: str, amount: int) -> str:
         if self._is_netcast():
             return self._run_netcast(action, amount)
         return self._run_webos(action, value, amount)
+
+    def _reachable(self) -> bool:
+        ports = {"netcast": (8080,), "webos": (3001, 3000)}.get(self.kind, (3001, 3000, 8080))
+        return any(self.port_open(self.ip, p) for p in ports)
+
+    def wake_and_wait(self) -> None:
+        """Žadina televizorių ir laukia, kol jis priims komandas (Wake-on-LAN kartojamas, paketas gali dingti)."""
+        mac = self._known_mac()
+        deadline = self.clock() + BOOT_WAIT
+        sent = 0.0
+        while self.clock() < deadline:
+            if self.clock() >= sent:
+                self.wake(mac)
+                sent = self.clock() + 5
+            if self._reachable():
+                self.webos.sleep(BOOT_SETTLE)
+                return
+            self.webos.sleep(1.0)
+        raise ToolError(WAKE_FAILED)
 
     def power_on(self) -> str:
         mac = self._known_mac()

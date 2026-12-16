@@ -83,9 +83,15 @@ class FakeTv:
 def make_tv(tmp_path, fake=None, **kw):
     fake = fake or FakeTv()
     woken = []
+    now = [0.0]
+
+    def sleep(seconds):
+        now[0] += seconds
+
     tv = LgTv("192.168.1.60", data_dir=tmp_path, kind="webos",
-              webos=WebOS("192.168.1.60", tmp_path / "lg_tv.json", link=fake, sleep=lambda s: None),
-              wake=woken.append, find_video=lambda q: "dQw4w9WgXcQ", arp=lambda ip: "A8:23:FE:12:34:56", **kw)
+              webos=WebOS("192.168.1.60", tmp_path / "lg_tv.json", link=fake, sleep=sleep),
+              wake=woken.append, find_video=lambda q: "dQw4w9WgXcQ", arp=lambda ip: "A8:23:FE:12:34:56",
+              port_open=lambda ip, port: fake.online, clock=lambda: now[0], **kw)
     return tv, fake, woken
 
 
@@ -135,6 +141,36 @@ def test_tv_off_and_rejected(tmp_path):
     tv2, _, _ = make_tv(tmp_path, FakeTv(reject=True))
     with pytest.raises(ToolError, match="atmetė"):
         tv2.run("mute")
+
+
+def test_command_wakes_tv_that_is_off(tmp_path):
+    """„Įjunk televizorių ir YouTube“: televizorius išjungtas – Jarvis jį pažadina ir tik tada paleidžia YouTube."""
+    fake = FakeTv(online=False)
+    tv, _, woken = make_tv(tmp_path, fake, mac="A8:23:FE:12:34:56")
+
+    def wake(mac):
+        woken.append(mac)
+        fake.online = True  # televizorius atsibunda
+
+    tv.wake = wake
+    assert tv.run("youtube", "Believer") == "Paleidžiu YouTube televizoriuje: Believer."
+    assert woken == ["A8:23:FE:12:34:56"]
+    assert fake.sent[-1]["payload"]["id"] == "youtube.leanback.v4"
+
+
+def test_wake_gives_up_with_settings_hint(tmp_path):
+    tv, _, woken = make_tv(tmp_path, FakeTv(online=False), mac="A8:23:FE:12:34:56")
+    with pytest.raises(ToolError, match="Wi-Fi"):
+        tv.run("go3")
+    assert len(woken) >= 2  # paketas kartojamas
+
+
+def test_off_and_status_do_not_wake(tmp_path):
+    tv, _, woken = make_tv(tmp_path, FakeTv(online=False), mac="A8:23:FE:12:34:56")
+    for action in ("off", "status"):
+        with pytest.raises(ToolError, match="išjungtas"):
+            tv.run(action)
+    assert woken == []
 
 
 def test_not_configured():
