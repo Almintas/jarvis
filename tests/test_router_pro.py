@@ -206,3 +206,81 @@ def test_pro_brain_reports_web_search_to_hud(apps, log, monkeypatch):
     brain.status = seen.append
     assert brain.handle("koks rytoj oras").text == "Rytoj snigs."
     assert seen == ["Ieškau internete…"]
+
+
+def test_persistent_session_reuses_one_claude(apps, log, monkeypatch):
+    """Claude Code paleidžiamas vieną kartą ir atsako komandą po komandos (be ~2,6 s paleidimo kaskart)."""
+    import claude_agent_sdk as sdk
+
+    from jarvis import brain_pro
+
+    monkeypatch.setattr(brain_pro, "SESSION_MAX_TURNS", 2)
+    made = []
+
+    class FakeClient:
+        def __init__(self, options):
+            self.options = options
+            self.prompts = []
+            made.append(self)
+
+        async def connect(self):
+            pass
+
+        async def query(self, prompt):
+            self.prompts.append(prompt)
+
+        async def receive_response(self):
+            if "Raid" in self.prompts[-1]:
+                server = self.options.mcp_servers["jarvis"]
+                assert server["type"] == "sdk"
+            yield sdk.ResultMessage(subtype="success", duration_ms=1, duration_api_ms=1, is_error=False,
+                                    num_turns=1, session_id="s", result=f"Atsakymas {len(self.prompts)}")
+
+        async def disconnect(self):
+            self.closed = True
+
+    async def no_wait(_s):
+        pass
+
+    monkeypatch.setattr(sdk, "ClaudeSDKClient", FakeClient)
+    monkeypatch.setattr(brain_pro.asyncio, "sleep", no_wait)
+    brain = ProBrain(Recorder().launcher(apps), log, persistent=True)
+    brain.context = lambda: "Atmintis: mėgsta Raid."
+    try:
+        assert brain.handle("labas").text == "Atsakymas 1"
+        assert brain.handle("kaip sekasi").text == "Atsakymas 2"
+        import time as _t
+        for _ in range(100):
+            if len(made) == 2:
+                break
+            _t.sleep(0.01)
+        assert len(made) == 2  # po 2 komandų – naujas pokalbis fone
+        first = made[0].prompts
+        assert first[0].endswith("Vartotojas sako: labas") and "Atmintis: mėgsta Raid." in first[0]
+        assert "[Dabar: " in first[1]
+    finally:
+        brain.close()
+
+
+def test_persistent_session_failure_falls_back_to_one_shot(apps, log, fake_sdk, monkeypatch):
+    import claude_agent_sdk as sdk
+
+    from jarvis import brain_pro
+
+    class BrokenClient:
+        def __init__(self, options):
+            pass
+
+        async def connect(self):
+            raise sdk.CLIConnectionError("nepasileido")
+
+        async def disconnect(self):
+            pass
+
+    monkeypatch.setattr(sdk, "ClaudeSDKClient", BrokenClient)
+    fake_sdk["make_query"]("raid")
+    brain = ProBrain(Recorder().launcher(apps), log, persistent=True)
+    try:
+        assert brain.handle("noriu pažaisti Raid").text == "Paleidžiu Raid."  # atskiru paleidimu, kaip anksčiau
+    finally:
+        brain.close()

@@ -11,12 +11,17 @@ Chrome, garsas, langai, terminalai) su tomis pačiomis schemomis ir saugikliais 
 from __future__ import annotations
 
 import asyncio
+import atexit
 import base64
+import logging
 import tempfile
+import threading
+import time
+from datetime import datetime
 from typing import Any, Callable
 
 from .action_log import ActionLog
-from .brain import MAX_TOOL_ROUNDS, Reply, run_tool, system_prompt
+from .brain import MAX_TOOL_ROUNDS, Reply, WEEKDAYS, run_tool, system_prompt
 from .tools.base import Toolbox
 from .tools.launch_app import AppLauncher
 
@@ -26,10 +31,19 @@ CLOSE_TOOL_NAME = MCP_PREFIX + "close_app"
 # Iš Claude Code įrankių leidžiama tik paieška internete (orai, naujienos): ji nieko nekeičia kompiuteryje
 BUILTIN_TOOLS = ["WebSearch"]
 
+log = logging.getLogger("jarvis.brain")
+
+# Nuolatinis Claude: paleisti Claude Code užtrunka ~2,6 s, o jau veikiančiam atsakyti – ~0,7 s.
+# Todėl laikome vieną paruoštą pokalbį ir naudojame jį komandai po komandos.
+SESSION_MAX_TURNS = 12      # po tiek komandų pokalbis pradedamas iš naujo (kad neaugtų istorija)
+SESSION_IDLE_S = 20 * 60    # po tiek laiko be komandų – naujas pokalbis (fone, žmogui nelaukiant)
+SESSION_TIMEOUT_S = 180
+
 
 class ProBrain:
     def __init__(
-        self, launcher: AppLauncher, log: ActionLog, model: str | None = None, toolbox: Toolbox | None = None
+        self, launcher: AppLauncher, log: ActionLog, model: str | None = None, toolbox: Toolbox | None = None,
+        persistent: bool = False,
     ):
         self.launcher = launcher
         self.log = log
@@ -41,9 +55,134 @@ class ProBrain:
         self.context: Callable[[], str] | None = None
         # Ką Jarvis daro dabar („Ieškau internete…“) – serveris rodo HUD ekrane
         self.status: Callable[[str], None] | None = None
+        self.persistent = persistent
+        self._session: _Session | None = None
+        self._session_lock = threading.Lock()
+        self._loop: asyncio.AbstractEventLoop | None = None
+        if persistent:
+            self._start_loop()
+            self._spawn_session()
 
     def handle(self, text: str) -> Reply:
+        if self.persistent and self._session_lock.acquire(blocking=False):
+            try:
+                return self._handle_in_session(text)
+            except ProBrainError:
+                raise
+            except _NotReady:
+                pass  # paruoštas Claude dar kraunasi – šįkart atskiras paleidimas
+            except Exception as exc:  # paruoštas Claude sutriko – šįkart paleidžiame atskirą, kaip anksčiau
+                log.warning("Nuolatinis Claude sutriko (%s) – naudoju atskirą paleidimą", exc)
+                self._replace_session()
+            finally:
+                self._session_lock.release()
         return asyncio.run(self._handle(text))
+
+    # ---- nuolatinis Claude ----
+    def _start_loop(self) -> None:
+        self._loop = asyncio.new_event_loop()
+        threading.Thread(target=self._loop.run_forever, name="jarvis-claude", daemon=True).start()
+        atexit.register(self.close)
+
+    def _run(self, coro, timeout: float | None = None):
+        return asyncio.run_coroutine_threadsafe(coro, self._loop).result(timeout)
+
+    def _spawn_session(self) -> None:
+        """Paleidžia naują pokalbį fone: kol jis ruošiasi, komandos vykdomos senu būdu."""
+        session = _Session(self)
+        self._session = session
+        asyncio.run_coroutine_threadsafe(session.start(), self._loop)
+
+    def _replace_session(self) -> None:
+        old, self._session = self._session, None
+        if old is not None:
+            asyncio.run_coroutine_threadsafe(old.close(), self._loop)
+        self._spawn_session()
+
+    def _handle_in_session(self, text: str) -> Reply:
+        session = self._session
+        if session is None or session.failed:
+            self._replace_session()
+            raise _NotReady()
+        if session.stale():
+            self._replace_session()
+            session = self._session
+        if not session.ready.wait(timeout=8) or session.failed:  # dar kraunasi (pvz. ką tik paleistas Jarvis)
+            raise _NotReady()
+        reply = self._run(session.ask(text), timeout=SESSION_TIMEOUT_S + 5)
+        if session.turns >= SESSION_MAX_TURNS:
+            self._replace_session()  # naujas pokalbis ruošiasi fone, kol žmogus klausosi atsakymo
+        return reply
+
+    def close(self) -> None:
+        if self._session is not None and self._loop is not None and self._loop.is_running():
+            try:
+                self._run(self._session.close(), timeout=3)
+            except Exception:
+                pass
+            self._session = None
+
+    def _turn_prompt(self, text: str) -> str:
+        """Kintantis kontekstas (laikas, atmintis) siunčiamas su kiekviena komanda, nes nuolatinio
+        pokalbio sistemos nurodymai nustatomi tik vieną kartą."""
+        now = datetime.now().astimezone()
+        ctx = self.context() if self.context else ""
+        head = f"[Dabar: {now:%Y-%m-%d}, {WEEKDAYS[now.weekday()]}, {now:%H:%M} (vietos laikas).]"
+        if ctx:
+            head += f"\n[Kontekstas – ne vartotojo žodžiai:\n{ctx}]"
+        return f"{head}\n\nVartotojas sako: {text}"
+
+    def _tools_and_guard(self, turn: dict):
+        """Jarvio įrankiai Claude'ui ir leidimų patikra. `turn` – dabartinės komandos būsena."""
+        from claude_agent_sdk import PermissionResultAllow, PermissionResultDeny, create_sdk_mcp_server, tool
+
+        def make_tool(definition: dict):
+            name = definition["name"]
+
+            @tool(name, definition["description"], definition["input_schema"])
+            async def run(args: dict[str, Any]) -> dict[str, Any]:
+                result, is_error, entry = await asyncio.to_thread(run_tool, self.toolbox, name, dict(args))
+                entry["via"] = "pro"
+                self.log.write("tool_call", request=turn.get("text", ""), **entry)
+                turn.setdefault("actions", []).append(entry)
+                out: dict[str, Any] = {"content": [{"type": "text", "text": str(result)}]}
+                image = getattr(result, "image", None)
+                if image:
+                    out["content"].append({"type": "image", "data": base64.b64encode(image).decode("ascii"),
+                                           "mimeType": result.media_type})
+                if is_error:
+                    out["is_error"] = True
+                return out
+
+            return run
+
+        definitions = self.toolbox.definitions()
+        allowed = {MCP_PREFIX + d["name"] for d in definitions} | set(BUILTIN_TOOLS)
+
+        async def only_jarvis_tools(name: str, _input: dict, _ctx: Any):
+            if name in allowed:
+                return PermissionResultAllow()
+            return PermissionResultDeny(message="Šis įrankis Jarviui neleidžiamas.")
+
+        server = create_sdk_mcp_server("jarvis", tools=[make_tool(d) for d in definitions])
+        return server, only_jarvis_tools
+
+    def _options(self, system: str, server, guard):
+        from claude_agent_sdk import ClaudeAgentOptions
+
+        return ClaudeAgentOptions(
+            system_prompt=system,
+            model=self.model,
+            tools=BUILTIN_TOOLS,
+            mcp_servers={"jarvis": server},
+            strict_mcp_config=True,
+            can_use_tool=guard,
+            setting_sources=[],
+            max_turns=MAX_TOOL_ROUNDS,
+            effort="low",
+            cwd=self._cwd,
+            env={"ANTHROPIC_API_KEY": ""},
+        )
 
     async def _handle(self, text: str) -> Reply:
         from claude_agent_sdk import (
@@ -135,3 +274,86 @@ class ProBrain:
 
 class ProBrainError(RuntimeError):
     pass
+
+
+class _NotReady(RuntimeError):
+    """Nuolatinis Claude dar neparuoštas – komanda vykdoma atskiru paleidimu."""
+
+
+class _Session:
+    """Vienas veikiantis Claude Code pokalbis (ClaudeSDKClient), naudojamas komandai po komandos."""
+
+    def __init__(self, brain: ProBrain):
+        self.brain = brain
+        self.turn: dict[str, Any] = {}
+        self.turns = 0
+        self.ready = threading.Event()
+        self.failed = False
+        self.client = None
+        self.started = time.monotonic()
+        self.last_used = self.started
+
+    def stale(self) -> bool:
+        return time.monotonic() - self.last_used > SESSION_IDLE_S
+
+    async def start(self) -> None:
+        from claude_agent_sdk import ClaudeSDKClient
+
+        try:
+            server, guard = self.brain._tools_and_guard(self.turn)
+            system = system_prompt(context="Tikslus laikas ir kontekstas pateikiami kiekvienos komandos pradžioje – "
+                                           "jie naujesni už čia nurodytą laiką.")
+            self.client = ClaudeSDKClient(self.brain._options(system, server, guard))
+            await self.client.connect()
+            await asyncio.sleep(3)  # leidžiame Claude Code baigti krautis, kad pirma komanda būtų greita
+            self.ready.set()
+        except Exception as exc:
+            log.warning("Nepavyko paruošti Claude: %s", exc)
+            self.failed = True
+            self.ready.set()
+
+    async def ask(self, text: str) -> Reply:
+        from claude_agent_sdk import AssistantMessage, ResultMessage, TextBlock, ToolUseBlock
+
+        if self.failed or self.client is None:
+            raise RuntimeError("Claude neparuoštas")
+        self.turns += 1
+        self.last_used = time.monotonic()
+        self.turn.clear()
+        self.turn.update(text=text, actions=[])
+        texts: list[str] = []
+        final: str | None = None
+
+        async def talk() -> None:
+            nonlocal final
+            await self.client.query(self.brain._turn_prompt(text))
+            async for message in self.client.receive_response():
+                if isinstance(message, AssistantMessage):
+                    texts.extend(b.text for b in message.content if isinstance(b, TextBlock))
+                    if self.brain.status and any(isinstance(b, ToolUseBlock) and b.name == "WebSearch"
+                                                 for b in message.content):
+                        self.brain.status("Ieškau internete…")
+                elif isinstance(message, ResultMessage):
+                    if message.is_error:
+                        raise ProBrainError(message.result or message.subtype)
+                    final = message.result
+
+        try:
+            await asyncio.wait_for(talk(), SESSION_TIMEOUT_S)
+        except ProBrainError:
+            self.failed = True  # pvz. išnaudotas limitas – kitam kartui naujas pokalbis
+            raise
+        except BaseException:
+            self.failed = True
+            raise
+        self.last_used = time.monotonic()
+        reply = (final or " ".join(texts)).strip()
+        return Reply(reply or "Gerai.", list(self.turn.get("actions", [])))
+
+    async def close(self) -> None:
+        if self.client is not None:
+            try:
+                await asyncio.wait_for(self.client.disconnect(), 5)
+            except BaseException:
+                pass
+            self.client = None

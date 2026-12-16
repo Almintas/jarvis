@@ -232,3 +232,24 @@ def test_phone_gets_same_gemini_voice_from_pc(tmp_path):
     edge = TestClient(create_app(make_settings(tmp_path / "e"),
                                  voice=VoiceService(None, EdgeTTS("lt-LT-LeonasNeural", "-5%", "-4Hz"))))
     assert edge.get("/voice/phone", headers={"Authorization": f"Bearer {TOKEN}"}).json() == {"engine": "edge"}
+
+
+def test_warm_skips_cached_and_paces_new_phrases(tmp_path):
+    made, pauses = [], []
+    edge = EdgeTTS(cache_dir=tmp_path, fetch=lambda t, v=None: made.append(t) or b"mp3", apply_fx=lambda d: d)
+    assert edge.warm(["Įjungiu televizorių.", "Įjungiu televizorių.", "Siurbikas grįžta į bazę."],
+                     pause_s=8, sleep=pauses.append) == 2
+    assert edge.warm(["Įjungiu televizorių."], pause_s=8, sleep=pauses.append) == 0  # jau įgarsinta
+    assert len(made) == 2 and pauses == [8, 8]
+
+
+def test_frequent_replies_from_action_log(tmp_path):
+    from jarvis.voice.tts import frequent_replies
+
+    log = tmp_path / "actions.jsonl"
+    rows = [{"event": "reply", "reply": "Įjungiu televizorių."}] * 3 + [{"event": "reply", "reply": "Vienkartinis."},
+            {"event": "command", "text": "x"}]
+    log.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\nsugadinta eilutė\n",
+                   encoding="utf-8")
+    assert frequent_replies(log) == ["Įjungiu televizorių."]
+    assert frequent_replies(tmp_path / "nera.jsonl") == []
