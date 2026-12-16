@@ -183,6 +183,23 @@ def test_youtube_search_newest_sorts_by_date(query, expected):
     assert youtube_search(query) == expected
 
 
+def test_youtube_newest_takes_channels_latest_upload():
+    from jarvis.tv import youtube_pick
+
+    search = ('"channelRenderer":{"channelId":"UCjC_7hcKPAWHnGOLjjvgzIg"} ... '
+              '"videoRenderer":{"videoId":"OLDOLDOLD01","title":{"runs":[{"text":"Senas"}]}}')
+    feed = "<feed><yt:videoId>NEWNEWNEW01</yt:videoId><yt:videoId>OLDOLDOLD01</yt:videoId></feed>"
+    urls = []
+
+    def fetch(url):
+        urls.append(url)
+        return feed if "feeds/videos.xml" in url else search
+
+    assert youtube_pick("naujausias Samoškos video", fetch) == "NEWNEWNEW01"
+    assert urls[1].endswith("channel_id=UCjC_7hcKPAWHnGOLjjvgzIg")
+    assert youtube_pick("Samoškos video", fetch) == "OLDOLDOLD01"  # be „naujausias“ – pirmas rezultatas
+
+
 def test_not_configured():
     with pytest.raises(ToolError, match="JARVIS_TV_IP"):
         LgTv().run("off")
@@ -229,6 +246,9 @@ def test_wake_on_lan_validates_mac():
     ("paleisk Paulių Samošką naujausią video per televizorių.", "youtube", "Paulių Samošką naujausią video", 0),
     ("surask televizoriuje naujausią Samoškos video", "youtube", "naujausią Samoškos video", 0),
     ("įjunk televizorių", "on", "", 0),
+    ("palęs naujausias moškas video apie YouTube televizorių.", "youtube", "naujausias moškas video", 0),
+    ("paleisk samoškos naujausią video apie televizorių.", "youtube", "samoškos naujausią video", 0),
+    ("paleisk Samoškos video per tevizoriu", "youtube", "Samoškos video", 0),
     ("atidaryk Netflix televizoriuje", "open_app", "netflix", 0),
     ("perjunk televizorių į HDMI 2", "input", "HDMI 2", 0),
     ("susiek televizorių", "pair", "", 0),

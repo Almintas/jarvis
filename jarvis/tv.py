@@ -690,13 +690,16 @@ class LgTv:
             "lg_tv",
             "LG televizorius tame pačiame tinkle. Veiksmai: on, off, volume_up/volume_down (amount – kiek žingsnių), "
             "set_volume (amount 0–100), mute, unmute, channel_up, channel_down, play, pause, "
-            "open_app (value: youtube, netflix, spotify, prime, disney, browser, tv), youtube (value – ką ieškoti), "
+            "open_app (value: youtube, netflix, spotify, prime, disney, browser, tv), youtube (value – ką ieškoti; su žodžiu "
+            "„naujausias“, pvz. „naujausias Samoškos video“, paleidžiamas naujausias to kanalo įrašas), "
             "youtube_account (value – paskyros vardas arba eilės numeris YouTube „Kas žiūri?“ lange), "
             "button (value: left, right, up, down, ok, back, home; amount – kiek kartų), "
             "input (value: HDMI 1, HDMI 2...), message (value – tekstas ekrane), pair, status, "
             "go3 (atidaryti Go3), go3_profile (value – Go3 profilio vardas arba eilės numeris), "
             "go3_channel (value – kanalo pavadinimas, pvz. LRT, TV3, arba amount – kanalo numeris Go3). "
-            "channel_up/channel_down, kai atidarytas Go3, perjungia Go3 kanalus.",
+            "channel_up/channel_down, kai atidarytas Go3, perjungia Go3 kanalus. "
+            "Jei prašyme minimas televizorius ar TV (ir kreivai išgirstas, pvz. „tebidizulio“), YouTube ir kitus "
+            "veiksmus atlik šiuo įrankiu televizoriuje, ne kompiuterio naršyklėje.",
             {"action": {"type": "string", "enum": ACTIONS},
              "value": {"type": "string", "description": "Programa, paieška, įvestis ar tekstas; kitaip tuščia"},
              "amount": {"type": "integer", "description": "Žingsniai ar garsumas; kitaip 0"}},
@@ -708,13 +711,16 @@ class LgTv:
         toks = [(w, plain(w)) for w in text.split()]
         toks = [(o, p) for o, p in toks if p and p not in FILLER]
         words = [p for _, p in toks]
-        if not words or len(words) > 9:
+        if not words or len(words) > 12:
             return None
         go3 = self._match_go3(words, toks)
         if go3:
             return go3
-        tv_idx = [i for i, w in enumerate(words) if (w.startswith(TV_WORDS) or w in ("tv", "lg"))
+        tv_idx = [i for i, w in enumerate(words) if (is_tv_word(w) or w in ("tv", "lg"))
                   and not (w == "tv" and i + 1 < len(words) and (words[i + 1][:1].isdigit() or words[i + 1] in DIGIT_WORDS))]
+        # „video apie televizorių“: Whisper dažnai „per“ išgirsta kaip „apie“
+        tv_idx += [i for i, w in enumerate(words) if w == "apie" and (i + 1 in tv_idx or (
+            i + 2 in tv_idx and words[i + 1].startswith("youtub")))]
         picked = self._match_account(words, toks, bool(tv_idx))
         if picked:
             return picked
@@ -868,27 +874,72 @@ def youtube_search(query: str) -> tuple[str, bool]:
     return (" ".join(kept) or query), True
 
 
-def _youtube_first(query: str) -> str | None:
-    from .tools.chrome import YOUTUBE_SEARCH, _default_fetch, first_video
+_CHANNEL = re.compile(r'"channelRenderer":\{"channelId":"(UC[\w-]{22})"')
+_OWNER = re.compile(r'"browseId":"(UC[\w-]{22})"')
+_FEED_VIDEO = re.compile(r"<yt:videoId>([\w-]{11})</yt:videoId>")
+
+
+def youtube_pick(query: str, fetch: Callable[[str], str]) -> str | None:
+    """Vaizdo įrašo ID paieškai. „naujausias Samoškos video“ – naujausias to kanalo įrašas: randamas kanalas
+    (pirmas kanalas paieškoje arba pirmo įrašo autorius) ir imamas pirmas jo RSS sraute (naujausi pirmiau).
+    Paieška pagal datą vien vardui dažnai grąžina svetimus įrašus, kuriuose tas vardas tik paminėtas."""
     from urllib.parse import quote_plus
 
+    from .tools.chrome import YOUTUBE_SEARCH, first_video
+
     text, newest = youtube_search(query)
-    url = YOUTUBE_SEARCH.format(q=quote_plus(text)) + (YOUTUBE_NEWEST if newest else "")
-    try:
-        found = first_video(_default_fetch(url))
-    except Exception as exc:  # be interneto – tiesiog atidarysime YouTube
-        log.warning("YouTube paieška: %s", exc)
-        return None
+    html = fetch(YOUTUBE_SEARCH.format(q=quote_plus(text)))
+    if newest:
+        video = _VIDEO_AT.search(html)
+        channel = _CHANNEL.search(html)
+        owner = _OWNER.search(html, video.end(), video.end() + 8000) if video else None
+        if channel and (not video or channel.start() < video.start()):
+            channel_id = channel.group(1)
+        else:
+            channel_id = owner.group(1) if owner else ""
+        if channel_id:
+            try:
+                found = _FEED_VIDEO.search(fetch(f"https://www.youtube.com/feeds/videos.xml?channel_id={channel_id}"))
+                if found:
+                    return found.group(1)
+            except Exception as exc:  # RSS nepavyko – imsime paiešką pagal datą
+                log.warning("YouTube kanalo srautas: %s", exc)
+        dated = first_video(fetch(YOUTUBE_SEARCH.format(q=quote_plus(text)) + YOUTUBE_NEWEST))
+        if dated:
+            return dated[0]
+    found = first_video(html)
     return found[0] if found else None
 
 
+_VIDEO_AT = re.compile(r'"videoRenderer":\{"videoId":"([\w-]{11})"')
+
+
+def _youtube_first(query: str) -> str | None:
+    from .tools.chrome import _default_fetch
+
+    try:
+        return youtube_pick(query, _default_fetch)
+    except Exception as exc:  # be interneto – tiesiog atidarysime YouTube
+        log.warning("YouTube paieška: %s", exc)
+        return None
+
+
 TV_WORDS = ("televizor", "teliki", "telika", "telikas", "televiz", "tely")
+
+
+def is_tv_word(word: str) -> bool:
+    """„televizorių“, „televizoriuje“ ir kreivai išgirsti „tevizoriu“, „tebeviziorius“."""
+    if word.startswith(TV_WORDS):
+        return True
+    return len(word) >= 8 and word.startswith("te") and any(
+        difflib.SequenceMatcher(None, word, t).ratio() >= 0.75 for t in ("televizoriu", "televizoriuje", "televizorius"))
 FILLER = {"jarvis", "jarvi", "prasau", "gal", "gali", "galetum", "nu", "ok", "o", "a", "tai", "man", "mano", "per",
           "i", "ant", "is", "in", "on"}
 STOP = {"per", "i", "in", "on", "ant"}
 ON_VERBS = {"ijunk", "paleisk", "uzdek", "ijungti", "startuok", "pazadink"}
 OFF_VERBS = {"isjunk", "isjungti", "uzgesink", "issijunk"}
-FIND_VERBS = {"surask", "rask", "ieskok", "parodyk", "rodyk", "pastatyk", "uzleisk", "leisk"}
+FIND_VERBS = {"surask", "rask", "ieskok", "parodyk", "rodyk", "pastatyk", "uzleisk", "leisk", "paleisti", "paleist",
+              "pales", "paleis", "ijungti"}
 # Žodžiai, rodantys, kad norima vaizdo įrašo („paleisk ... video per televizorių“)
 MEDIA_WORDS = ("video", "vaizdo", "klip", "dain", "filmuk", "irasa", "irasas")
 NEWEST_WORDS = ("naujaus", "paskutin", "naujas", "nauja", "nauju")
