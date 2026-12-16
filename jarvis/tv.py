@@ -731,11 +731,17 @@ class LgTv:
             return act("pair")
         if any(w.startswith("youtub") or w in ("jutub", "jutuba", "jutube") for w in rest):
             yt = next(i for i, w in enumerate(rest) if w.startswith("youtub") or w in ("jutub", "jutuba", "jutube"))
+            # paieška gali būti ir prieš „YouTube“: „Samoškos naujausią YouTube video per televizorių“
+            before = [o for o, p in zip(rest_orig[:yt], rest[:yt]) if p not in QUERY_SKIP]
             pairs = [(o, p) for o, p in zip(rest_orig[yt + 1:], rest[yt + 1:]) if p not in STOP]
             while pairs and pairs[0][1] in ("ir", "ta", "tą"):  # „įjunk YouTube ir naujausią Samoškos video“
                 pairs.pop(0)
-            query = " ".join(o for o, _ in pairs)
+            query = " ".join(before + [o for o, _ in pairs])
             return act("youtube", query.strip(" ,.?!"))
+        media = [o for o, p in zip(rest_orig, rest) if p not in QUERY_SKIP]
+        if first in ON_VERBS | FIND_VERBS and any(p.startswith(MEDIA_WORDS) for p in rest):
+            # „paleisk Samoškos naujausią video per televizorių“ – YouTube paieška, ne televizoriaus įjungimas
+            return act("youtube", " ".join(media).strip(" ,.?!"))
         for w in rest:
             for key in ("netflix", "spotify", "disney", "prime", "narsykl", "narsykle"):
                 if w.startswith(key[:6]):
@@ -852,12 +858,24 @@ def _port_open(ip: str, port: int, timeout: float = 1.0) -> bool:
         return False
 
 
+def youtube_search(query: str) -> tuple[str, bool]:
+    """(paieškos frazė, ar rikiuoti pagal datą): „naujausias Samoškos video“ -> („Samoškos“, True)."""
+    words = query.split()
+    newest = any(plain(w).startswith(NEWEST_WORDS) for w in words)
+    if not newest:
+        return query, False
+    kept = [w for w in words if not plain(w).startswith(NEWEST_WORDS + MEDIA_WORDS)]
+    return (" ".join(kept) or query), True
+
+
 def _youtube_first(query: str) -> str | None:
     from .tools.chrome import YOUTUBE_SEARCH, _default_fetch, first_video
     from urllib.parse import quote_plus
 
+    text, newest = youtube_search(query)
+    url = YOUTUBE_SEARCH.format(q=quote_plus(text)) + (YOUTUBE_NEWEST if newest else "")
     try:
-        found = first_video(_default_fetch(YOUTUBE_SEARCH.format(q=quote_plus(query))))
+        found = first_video(_default_fetch(url))
     except Exception as exc:  # be interneto – tiesiog atidarysime YouTube
         log.warning("YouTube paieška: %s", exc)
         return None
@@ -870,3 +888,10 @@ FILLER = {"jarvis", "jarvi", "prasau", "gal", "gali", "galetum", "nu", "ok", "o"
 STOP = {"per", "i", "in", "on", "ant"}
 ON_VERBS = {"ijunk", "paleisk", "uzdek", "ijungti", "startuok", "pazadink"}
 OFF_VERBS = {"isjunk", "isjungti", "uzgesink", "issijunk"}
+FIND_VERBS = {"surask", "rask", "ieskok", "parodyk", "rodyk", "pastatyk", "uzleisk", "leisk"}
+# Žodžiai, rodantys, kad norima vaizdo įrašo („paleisk ... video per televizorių“)
+MEDIA_WORDS = ("video", "vaizdo", "klip", "dain", "filmuk", "irasa", "irasas")
+NEWEST_WORDS = ("naujaus", "paskutin", "naujas", "nauja", "nauju")
+# Ne paieškos žodžiai prieš „YouTube“ ar be jo
+QUERY_SKIP = ON_VERBS | FIND_VERBS | STOP | {"ir", "ta", "dabar", "ten", "kokia", "koki", "kazkoki"}
+YOUTUBE_NEWEST = "&sp=CAI%3D"  # YouTube paieška, surikiuota pagal įkėlimo datą

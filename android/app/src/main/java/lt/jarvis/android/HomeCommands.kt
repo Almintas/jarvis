@@ -25,6 +25,18 @@ object HomeCommands {
     private val PAUSE = setOf("pristabdyk", "pauze", "palauk")
     private val TV_ON = setOf("ijunk", "paleisk", "uzdek", "ijungti", "startuok", "pazadink")
     private val TV_OFF = setOf("isjunk", "isjungti", "uzgesink", "issijunk")
+    private val FIND_VERBS = setOf("surask", "rask", "ieskok", "parodyk", "rodyk", "pastatyk", "uzleisk", "leisk")
+    private val MEDIA_WORDS = listOf("video", "vaizdo", "klip", "dain", "filmuk", "irasa", "irasas")
+    private val NEWEST_WORDS = listOf("naujaus", "paskutin", "naujas", "nauja", "nauju")
+    private val QUERY_SKIP = TV_ON + FIND_VERBS + setOf("ir", "ta", "dabar", "ten", "kokia", "koki", "kazkoki")
+
+    /** „naujausias Samoškos video“ -> („Samoškos“, true): ką ieškoti YouTube ir ar rikiuoti pagal datą. */
+    fun youtubeSearch(query: String): Pair<String, Boolean> {
+        val words = query.split(Regex("\\s+")).filter { it.isNotBlank() }
+        if (words.none { w -> NEWEST_WORDS.any { plain(w).startsWith(it) } }) return query to false
+        val kept = words.filter { w -> (NEWEST_WORDS + MEDIA_WORDS).none { plain(w).startsWith(it) } }
+        return (kept.joinToString(" ").ifBlank { query }) to true
+    }
 
     fun plain(word: String): String =
         Normalizer.normalize(word.lowercase(), Normalizer.Form.NFD)
@@ -217,8 +229,16 @@ object HomeCommands {
         if (any("susiek", "suporuok", "prijunk")) return HomeCommand.Tv("pair")
         val yt = rest.indexOfFirst { it.startsWith("youtub") || it in setOf("jutub", "jutuba", "jutube") }
         if (yt >= 0) {
-            val query = restToks.drop(yt + 1).joinToString(" ") { it.first }.trim()
+            // paieška gali būti ir prieš „YouTube“: „Samoškos naujausią YouTube video per televizorių“
+            val before = restToks.take(yt).filter { it.second !in QUERY_SKIP }
+            var after = restToks.drop(yt + 1)
+            while (after.firstOrNull()?.second.let { it == "ir" || it == "ta" }) after = after.drop(1)
+            val query = (before + after).joinToString(" ") { it.first }.trim()
             return HomeCommand.Tv("youtube", query)
+        }
+        if ((first in TV_ON || first in FIND_VERBS) && rest.any { w -> MEDIA_WORDS.any { w.startsWith(it) } }) {
+            // „paleisk Samoškos naujausią video per televizorių“ – YouTube paieška, ne televizoriaus įjungimas
+            return HomeCommand.Tv("youtube", restToks.filter { it.second !in QUERY_SKIP }.joinToString(" ") { it.first })
         }
         for ((prefix, app) in listOf("netfli" to "netflix", "spotif" to "spotify", "disney" to "disney",
             "prime" to "prime", "narsyk" to "browser")) {

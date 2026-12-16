@@ -173,6 +173,16 @@ def test_off_and_status_do_not_wake(tmp_path):
     assert woken == []
 
 
+@pytest.mark.parametrize("query,expected", [
+    ("naujausias Samoškos video", ("Samoškos", True)),
+    ("Amoška naujausias video", ("Amoška", True)),
+    ("Imagine Dragons Believer", ("Imagine Dragons Believer", False)),
+])
+def test_youtube_search_newest_sorts_by_date(query, expected):
+    from jarvis.tv import youtube_search
+    assert youtube_search(query) == expected
+
+
 def test_not_configured():
     with pytest.raises(ToolError, match="JARVIS_TV_IP"):
         LgTv().run("off")
@@ -215,6 +225,10 @@ def test_wake_on_lan_validates_mac():
     ("paleisk YouTube televizoriuje Imagine Dragons", "youtube", "Imagine Dragons", 0),
     ("įjunk YouTube per televizorių", "youtube", "", 0),
     ("Per televizorių įjunk Youtube ir naujausias samoškas video.", "youtube", "naujausias samoškas video", 0),
+    ("Pauliaus Samoškos naujausią YouTube video per televizorių.", "youtube", "Pauliaus Samoškos naujausią video", 0),
+    ("paleisk Paulių Samošką naujausią video per televizorių.", "youtube", "Paulių Samošką naujausią video", 0),
+    ("surask televizoriuje naujausią Samoškos video", "youtube", "naujausią Samoškos video", 0),
+    ("įjunk televizorių", "on", "", 0),
     ("atidaryk Netflix televizoriuje", "open_app", "netflix", 0),
     ("perjunk televizorių į HDMI 2", "input", "HDMI 2", 0),
     ("susiek televizorių", "pair", "", 0),
