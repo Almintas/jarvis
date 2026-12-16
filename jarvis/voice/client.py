@@ -59,6 +59,15 @@ class JarvisAPI:
             return None
         return Answer(data["reply"], data.get("lang"), data.get("interpret"))
 
+    def activity(self) -> tuple[int, str]:
+        """Ką serveris dabar daro (pvz. „Ieškau internete.“): (eilės numeris, tekstas)."""
+        try:
+            r = self._http.get("/activity", timeout=2)
+            data = r.json() if r.status_code == 200 else {}
+        except (httpx.HTTPError, ValueError):
+            return 0, ""
+        return int(data.get("seq", 0)), str(data.get("text", ""))
+
     def translate(self, text: str, to: str, source: str = "auto") -> str:
         """Vertimas (gyvo vertimo režimui)."""
         return str(self._post("/translate", {"text": text, "to": to, "source": source})["text"])

@@ -31,8 +31,8 @@ class Endpointer:
     kalba laikoma tai, kas bent `ratio` kartų garsiau už triukšmą.
     """
 
-    silence_ms: int = 900
-    max_s: float = 12.0
+    silence_ms: int = 1400
+    max_s: float = 15.0
     wait_s: float = 5.0  # kiek laukti, kol žmogus pradės kalbėti
     ratio: float = 3.0
     min_level: float = 300.0  # int16 RMS: tyliau už tai niekada nelaikoma kalba

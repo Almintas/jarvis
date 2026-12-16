@@ -21,6 +21,7 @@ from datetime import datetime
 from typing import Any, Callable
 
 from .action_log import ActionLog
+from .activity import phrase_for
 from .brain import MAX_TOOL_ROUNDS, Reply, WEEKDAYS, run_tool, system_prompt
 from .tools.base import Toolbox
 from .tools.launch_app import AppLauncher
@@ -55,6 +56,8 @@ class ProBrain:
         self.context: Callable[[], str] | None = None
         # Ką Jarvis daro dabar („Ieškau internete…“) – serveris rodo HUD ekrane
         self.status: Callable[[str], None] | None = None
+        # Ką Jarvis daro dabar (balso klientas tai pasako, kol laukia atsakymo); nustato serveris
+        self.activity: Callable[[str], None] | None = None
         self.persistent = persistent
         self._session: _Session | None = None
         self._session_lock = threading.Lock()
@@ -141,6 +144,8 @@ class ProBrain:
 
             @tool(name, definition["description"], definition["input_schema"])
             async def run(args: dict[str, Any]) -> dict[str, Any]:
+                if self.activity:
+                    self.activity(phrase_for(name))  # balsu: „Žiūriu į ekraną.“ ir pan.
                 result, is_error, entry = await asyncio.to_thread(run_tool, self.toolbox, name, dict(args))
                 entry["via"] = "pro"
                 self.log.write("tool_call", request=turn.get("text", ""), **entry)
@@ -256,9 +261,11 @@ class ProBrain:
             async for message in query(prompt=prompt(), options=options):
                 if isinstance(message, AssistantMessage):
                     texts.extend(b.text for b in message.content if isinstance(b, TextBlock))
-                    if self.status and any(isinstance(b, ToolUseBlock) and b.name == "WebSearch"
-                                           for b in message.content):
-                        self.status("Ieškau internete…")
+                    if any(isinstance(b, ToolUseBlock) and b.name == "WebSearch" for b in message.content):
+                        if self.status:
+                            self.status("Ieškau internete…")
+                        if self.activity:
+                            self.activity(phrase_for("WebSearch"))
                 elif isinstance(message, ResultMessage):
                     if message.is_error:
                         raise ProBrainError(message.result or message.subtype)
@@ -330,9 +337,11 @@ class _Session:
             async for message in self.client.receive_response():
                 if isinstance(message, AssistantMessage):
                     texts.extend(b.text for b in message.content if isinstance(b, TextBlock))
-                    if self.brain.status and any(isinstance(b, ToolUseBlock) and b.name == "WebSearch"
-                                                 for b in message.content):
-                        self.brain.status("Ieškau internete…")
+                    if any(isinstance(b, ToolUseBlock) and b.name == "WebSearch" for b in message.content):
+                        if self.brain.status:
+                            self.brain.status("Ieškau internete…")
+                        if self.brain.activity:
+                            self.brain.activity(phrase_for("WebSearch"))
                 elif isinstance(message, ResultMessage):
                     if message.is_error:
                         raise ProBrainError(message.result or message.subtype)
