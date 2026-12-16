@@ -53,7 +53,9 @@ EXPLORER = Window(24, "Dokumentai", 904, "explorer.exe")
 
 def computer(windows=None, size=(2560, 1600)):
     desktop = MouseDesktop(windows or [NOTEPAD])
-    return ComputerControl(desktop, grab=lambda: Image.new("RGB", size), sleep=lambda s: None), desktop
+    # monitors=[]: Windows kompiuteryje su keliais monitoriais testas kitaip imtų tikruosius ekranus
+    return ComputerControl(desktop, grab=lambda: Image.new("RGB", size), sleep=lambda s: None,
+                           monitors=lambda: [], active=lambda: None), desktop
 
 
 # ---------- pelė ir klaviatūra ----------
