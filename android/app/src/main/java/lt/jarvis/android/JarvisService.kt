@@ -256,8 +256,9 @@ class JarvisService : Service() {
         if (online && System.currentTimeMillis() - homeSyncedAt > HOME_SYNC_MS) syncHome()
     }
 
-    /** Pasiima siurblio ir televizoriaus nustatymus iš kompiuterio, kad juos valdytų ir be jo. */
+    /** Pasiima balso, siurblio ir televizoriaus nustatymus iš kompiuterio, kad jie veiktų ir be jo. */
     private fun syncHome() {
+        syncVoice()
         try {
             HomeDevices.syncFrom(prefs, JarvisApi(prefs.serverUrl, prefs.token))
             homeSyncedAt = System.currentTimeMillis()
@@ -265,6 +266,29 @@ class JarvisService : Service() {
             // Senas serveris be /home/devices ar laikina klaida: bandysime kitą kartą
             Log.w(TAG, "home sync", e)
             homeSyncedAt = System.currentTimeMillis() - HOME_SYNC_MS + 5 * 60_000L
+        }
+    }
+
+    /**
+     * Pasiima kompiuterio Gemini balso nustatymus (raktą, balsą, modelį, stilių), kad be kompiuterio telefonas
+     * kalbėtų lygiai tuo pačiu balsu, ir iš anksto įgarsina dažnas frazes – be kompiuterio jos skambės iškart.
+     */
+    private fun syncVoice() {
+        val json = try {
+            JarvisApi(prefs.serverUrl, prefs.token).phoneVoice()
+        } catch (e: Exception) {
+            Log.w(TAG, "voice sync", e) // senas serveris be /voice/phone – lieka telefono nustatymai
+            return
+        }
+        val before = prefs.voiceConfig?.cacheId
+        prefs.pcVoice = json
+        val cfg = prefs.voiceConfig
+        if (cfg?.cacheId != before) {
+            WakeLog.add(this, if (cfg != null) "Balsas be kompiuterio: Gemini ${cfg.voice}"
+                else "Kompiuteris kalba ne Gemini balsu: be jo kalbės telefono balsas")
+        }
+        if (cfg != null && prefs.speakReplies) {
+            runCatching { thinking.execute { speech().warm(OFFLINE_PHRASES) } }
         }
     }
 
@@ -1018,6 +1042,10 @@ class JarvisService : Service() {
         private const val NOTIFICATION_ID = 1
         private const val TIMER_NOTIFICATION_ID = 1000
         private const val HOME_SYNC_MS = 30 * 60_000L
+        // Dažnos frazės be kompiuterio: įgarsinamos Gemini iš anksto, kol kompiuteris dar pasiekiamas
+        private val OFFLINE_PHRASES: List<String>
+            get() = Thinking.ALL + listOf("Laikmatis baigėsi.", HomeRemote.AWAY,
+                "Gyvas vertimas veikia, kai kompiuteris įjungtas.")
         private const val NOTES_SYNC_MS = 2 * 60_000L
         private const val PRESENCE_CHECK_S = 60L
         private const val PRESENCE_REPORT_MS = 5 * 60_000L

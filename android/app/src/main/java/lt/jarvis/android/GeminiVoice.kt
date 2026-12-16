@@ -8,42 +8,95 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * Jarvio balsas telefone per Google Gemini TTS (kai kompiuteris nepasiekiamas, o Gemini raktas įvestas):
- * ramus, rafinuotas britų liokajaus stilius, moka lietuviškai. Tas pats, kaip kompiuteryje
- * (jarvis/voice/gemini_tts.py). Grąžina WAV (24 kHz mono 16 bit).
+ * Kuo kalba Gemini balsas telefone. Kompiuterio nustatymai (GET /voice/phone) turi pirmenybę, kad
+ * be kompiuterio Jarvis skambėtų lygiai taip pat: tas pats raktas, balsas, modelis, stilius ir efektas.
+ * [id] keičiasi kartu su bet kuriuo iš jų – pagal jį telefono talpykla išmeta senus įrašus.
+ */
+data class VoiceConfig(
+    val key: String,
+    val voice: String,
+    val model: String = GeminiVoice.MODEL,
+    val style: String = GeminiVoice.STYLE,
+    val fx: Boolean = true,
+    val id: String = "",
+) {
+    val cacheId: String
+        get() = id.ifBlank { "$model:$voice:${style.hashCode()}:fx=$fx" }
+
+    companion object {
+        /** Kompiuterio atsakymas iš /voice/phone; null – kompiuteris kalba ne Gemini balsu. */
+        fun fromPc(json: JSONObject): VoiceConfig? {
+            if (json.optString("engine") != "gemini") return null
+            val key = json.optString("key")
+            val voice = json.optString("voice")
+            if (key.length < 30 || voice.isBlank()) return null
+            return VoiceConfig(
+                key, voice,
+                json.optString("model").ifBlank { GeminiVoice.MODEL },
+                json.optString("style").ifBlank { GeminiVoice.STYLE },
+                json.optBoolean("fx", true),
+                json.optString("id"),
+            )
+        }
+    }
+}
+
+/**
+ * Jarvio balsas telefone per Google Gemini TTS (kai kompiuteris nepasiekiamas): ramus, rafinuotas britų
+ * liokajaus stilius, moka lietuviškai. Tas pats, kaip kompiuteryje (jarvis/voice/gemini_tts.py).
+ * Grąžina WAV (24 kHz mono 16 bit).
  */
 object GeminiVoice {
     const val MODEL = "gemini-3.8-flash-tts"
     const val DEFAULT_VOICE = "Charon"
     // Tas pats, kaip STYLE_LT kompiuteryje: gimtakalbio lietuvio tarimas, be angliško akcento
-    private const val STYLE = "Speak fluent, native Lithuanian (lt-LT) exactly like a born Lithuanian radio announcer " +
+    const val STYLE = "Speak fluent, native Lithuanian (lt-LT) exactly like a born Lithuanian radio announcer " +
         "from Vilnius: correct Lithuanian word stress and vowel length, clear soft and hard consonants, a lightly " +
         "rolled r, pure Lithuanian vowels (no English diphthongs, no aspirated p/t/k, no English r) and natural " +
         "Lithuanian sentence melody. Absolutely no English or other foreign accent. Read numbers, dates and units " +
         "the Lithuanian way. Mood: calm, composed and quietly confident; unhurried with precise, crisp diction and " +
         "a hint of dry, understated warmth, like a discreet butler briefing his employer"
 
-    fun requestBody(text: String, voice: String): JSONObject = JSONObject()
-        .put("model", MODEL)
+    fun requestBody(text: String, voice: String, model: String = MODEL, style: String = STYLE): JSONObject = JSONObject()
+        .put("model", model)
         .put("input", JSONArray().put(JSONObject().put("type", "user_input").put("content", JSONArray().put(
             JSONObject().put("type", "text").put("text", text).put("annotations", JSONArray().put(
-                JSONObject().put("type", "speech_metadata").put("style", STYLE),
+                JSONObject().put("type", "speech_metadata").put("style", style),
             )),
         ))))
         .put("response_format", JSONObject().put("type", "audio"))
         .put("generation_config", JSONObject().put("speech_config", JSONArray().put(JSONObject().put("voice", voice).put("language", "lt-LT"))))
 
-    fun synthesize(key: String, text: String, voice: String = DEFAULT_VOICE): Pcm? {
-        val conn = URL("https://generativelanguage.googleapis.com/v1beta/interactions").openConnection() as HttpURLConnection
+    /** 2.5 kartos modeliai (pvz. „pro“) interactions nepalaiko – jiems senasis generateContent, kaip kompiuteryje. */
+    fun legacy(model: String) = model.startsWith("gemini-2")
+
+    fun legacyBody(text: String, voice: String, style: String = STYLE): JSONObject = JSONObject()
+        .put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(
+            JSONObject().put("text", "$style\n\nSay exactly this text and nothing else:\n$text"),
+        ))))
+        .put("generationConfig", JSONObject()
+            .put("responseModalities", JSONArray().put("AUDIO"))
+            .put("speechConfig", JSONObject()
+                .put("voiceConfig", JSONObject().put("prebuiltVoiceConfig", JSONObject().put("voiceName", voice)))
+                .put("languageCode", "lt-LT")))
+
+    fun synthesize(key: String, text: String, voice: String = DEFAULT_VOICE): Pcm? =
+        synthesize(VoiceConfig(key, voice), text)
+
+    fun synthesize(cfg: VoiceConfig, text: String): Pcm? {
+        val old = legacy(cfg.model)
+        val path = if (old) "models/${cfg.model}:generateContent" else "interactions"
+        val conn = URL("https://generativelanguage.googleapis.com/v1beta/$path").openConnection() as HttpURLConnection
         try {
             conn.requestMethod = "POST"
             conn.connectTimeout = 10_000
-            // Gemini įgarsina kelias sekundes; ilgiau laukti neverta – tada kalba telefono balsas
-            conn.readTimeout = 15_000
-            conn.setRequestProperty("x-goog-api-key", key)
+            // Gemini įgarsina kelias sekundes (Pro – ilgiau); ilgiau laukti neverta – tada kalba telefono balsas
+            conn.readTimeout = if (old) 25_000 else 15_000
+            conn.setRequestProperty("x-goog-api-key", cfg.key)
             conn.setRequestProperty("Content-Type", "application/json")
             conn.doOutput = true
-            val bytes = requestBody(text, voice).toString().toByteArray()
+            val body = if (old) legacyBody(text, cfg.voice, cfg.style) else requestBody(text, cfg.voice, cfg.model, cfg.style)
+            val bytes = body.toString().toByteArray()
             conn.setFixedLengthStreamingMode(bytes.size)
             conn.outputStream.use { it.write(bytes) }
             if (conn.responseCode !in 200..299) throw GeminiVoiceException(conn.responseCode)

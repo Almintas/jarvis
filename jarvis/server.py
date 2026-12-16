@@ -521,6 +521,16 @@ def create_app(
         headers = {"X-Jarvis-Voice": voice_id.encode("ascii", "replace").decode()} if voice_id else None
         return Response(mp3, media_type="audio/mpeg", headers=headers)
 
+    @app.get("/voice/phone")
+    async def phone_voice() -> dict:
+        """Kompiuterio Gemini balso nustatymai telefonui (per Tailscale su slaptažodžiu, kaip /home/devices),
+        kad išjungus kompiuterį telefonas kalbėtų tuo pačiu balsu tiesiai per Gemini."""
+        try:
+            return await run_in_threadpool(voice.phone_voice)
+        except Exception as exc:  # balso nustatymų klaida (pvz. trūksta rakto) – telefonas lieka prie savo
+            log.write("tts_error", error=type(exc).__name__, message=str(exc))
+            return {"engine": "edge"}
+
     def translate_or_502(text: str, to: str, source: str = "auto") -> tuple[str, str]:
         try:
             return translator.translate(text, to, source)

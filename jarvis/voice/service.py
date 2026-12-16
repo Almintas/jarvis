@@ -90,6 +90,24 @@ class VoiceService:
         tts = self._voice()
         return tts.synthesize(text, lang) if lang else tts.synthesize(text)
 
+    def phone_voice(self) -> dict:
+        """Kompiuterio Gemini balso nustatymai telefonui: be kompiuterio jis kalba tuo pačiu balsu
+        (tas pats raktas, balsas, modelis, stilius ir efektas). Edge balsu kalbant – tik {"engine": "edge"}."""
+        tts = self._voice()
+        key = getattr(tts, "key", "")
+        voice = getattr(tts, "gemini_voice", "")
+        if not key or not voice:
+            return {"engine": "edge"}
+        return {
+            "engine": "gemini",
+            "key": key,
+            "voice": voice,
+            "model": getattr(tts, "model", ""),
+            "style": getattr(tts, "style", ""),
+            "fx": bool(getattr(tts, "fx", False)),
+            "id": str(getattr(tts, "voice_id", "")),
+        }
+
     def voice_id(self) -> str:
         """Kuo kalba Jarvis (balsas, tempas, efektas) – telefonas pagal tai atnaujina savo talpyklą."""
         return str(getattr(self._voice(), "voice_id", ""))
