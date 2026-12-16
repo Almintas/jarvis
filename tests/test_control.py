@@ -477,3 +477,43 @@ def test_youtube_play_newest_plays_channels_latest_upload(sites):
     assert c.youtube_play("naujausios samoskos video") == "Leidžiu GOLFAS NEBENORI KELIAUTI PO AFRIKĄ."
     assert "search_query=samoskos" in fetched[0]
     assert opened == ["https://www.youtube.com/watch?v=NEWNEWNEW01"]
+
+
+def test_router_asks_pc_or_tv_when_tv_is_on(apps, log, sites, tmp_path):
+    """„Paleisk YouTube Believer“, kai televizorius įjungtas: Jarvis pasitikslina, kur rodyti."""
+    from jarvis.clarify import ASK, Clarifier, place_of
+
+    from .test_tv import make_tv
+
+    tv, fake, _ = make_tv(tmp_path)
+    d = FakeDesktop([CHROME_OTHER])
+    rec = Recorder()
+    c, opened, _ = chrome(d, sites)
+    tb = Toolbox(rec.launcher(apps), c.tools() + [MediaControl(d).tool(), tv.tool()], sites)
+    router = CommandRouter(rec.launcher(apps), log, tb, QuickCommands(sites))
+    router.home = [tv]
+    tv_on = [True]
+    router.clarifier = Clarifier(tv, is_on=lambda: tv_on[0])
+
+    reply = router.handle("paleisk YouTube Believer")
+    assert reply.text == ASK and not opened
+    reply = router.handle("kompiuteryje")
+    assert reply.text == "Leidžiu Imagine Dragons - Believer." and reply.actions[0]["tool"] == "youtube_play"
+
+    assert router.handle("paleisk YouTube Believer").text == ASK
+    reply = router.handle("per televizorių")
+    assert reply.actions[0]["tool"] == "lg_tv"
+
+    # vieta jau pasakyta – neklausiama
+    reply = router.handle("paleisk YouTube Believer kompiuteryje")
+    assert reply.actions[0] == {"tool": "youtube_play", "query": "believer", "ok": True, "via": "router"}
+    # televizorius išjungtas – rodoma kompiuteryje, kaip anksčiau
+    tv_on[0] = False
+    assert router.handle("paleisk YouTube Believer").actions[0]["tool"] == "youtube_play"
+    # kita komanda vietoj atsakymo – klausimas pamirštamas
+    tv_on[0] = True
+    assert router.handle("paleisk YouTube Believer").text == ASK
+    assert router.handle("pauzė").text == "Sustabdžiau."
+    assert router.clarifier.pending is None
+
+    assert place_of("televizoriuje") == "tv" and place_of("per kompą") == "pc" and place_of("garsiau") is None

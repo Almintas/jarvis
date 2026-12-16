@@ -276,6 +276,10 @@ def create_app(
     for t in (vacuum.tool(), tv.tool(), health.tool(), guard.tool(), phone.tool()):
         toolbox.extra.setdefault(t.name, t)
     router.home = [vacuum, tv, guard, health]
+    if getattr(tv, "configured", False):
+        from .clarify import Clarifier
+
+        router.clarifier = Clarifier(tv)
     # Užrašai ir sąrašai (bendri su telefonu), failų paieška ir ilgų darbų stebėjimas
     notes = notes or Notes(data_dir / "notes.json")
     files = files or FileFinder(default_roots(settings.file_dirs))

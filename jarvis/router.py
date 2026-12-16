@@ -67,6 +67,7 @@ class CommandRouter:
         self.automations = None  # automatizacijos („kai išeinu iš namų, įjunk siurblį“); nustato serveris
         self.early: list = []  # tikrinama prieš atmintį („išmok mano veidą“ – ne faktas įsiminti); nustato serveris
         self.personality = None  # Jarvio charakteris: kartais šmaikšti frazė prie atsakymo; nustato serveris
+        self.clarifier = None  # „Kompiuteryje ar televizoriuje?“, kai neaišku, kur rodyti; nustato serveris
         self._last_verb = ""
         self.aliases: dict[str, str] = {}
         for app in launcher.apps.values():
@@ -94,7 +95,26 @@ class CommandRouter:
         found = self.match_action(text)
         return found[1] if found and found[0] == "launch_app" else None
 
+    def _clarified(self, text: str) -> tuple[str, tuple[str, dict]] | None:
+        """Atsakymas į „Kompiuteryje ar televizoriuje?“: (pradinė komanda, ką vykdyti)."""
+        answer = self.clarifier.answer(text) if self.clarifier is not None else None
+        if answer is None:
+            return None
+        place, original, found = answer
+        if place == "tv":
+            for device in self.home:
+                tv_found = device.match(f"{original} per televizorių")
+                if tv_found:
+                    return original, tv_found
+            return None
+        return original, found
+
     def handle_quick(self, text: str) -> Reply | None:
+        if self.toolbox is not None:
+            clarified = self._clarified(text)
+            if clarified is not None:
+                original, found = clarified
+                return self._run_found(original, found)
         found = None
         for matcher in self.early if self.toolbox is not None else []:
             found = found or matcher.match(text)
@@ -104,6 +124,15 @@ class CommandRouter:
             found = found or device.match(text)
         found = found or (self.quick.match(text) if self.quick else None)
         if found is None or found[0] not in self.toolbox.names:
+            return None
+        if self.clarifier is not None and self.clarifier.needs(text, found):
+            entry = {"tool": "clarify", "ok": True, "via": "router", "options": ["pc", "tv"]}
+            self.log.write("tool_call", request=text, **entry)
+            return Reply(self.clarifier.ask(text, found), [entry])
+        return self._run_found(text, found)
+
+    def _run_found(self, text: str, found: tuple[str, dict]) -> Reply | None:
+        if found[0] not in self.toolbox.names:
             return None
         name, args = found
         result, is_error, entry = run_tool(self.toolbox, name, args)
