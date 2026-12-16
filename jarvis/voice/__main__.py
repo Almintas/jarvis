@@ -22,6 +22,7 @@ from .settings import load_voice_settings
 
 
 SERVER_WAIT_TRIES = 30  # 30 × 2 s = 1 min
+WARM_LIMIT = 15  # Gemini: kiek naujų frazių iš anksto įgarsinti per vieną paleidimą
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -246,10 +247,14 @@ def _warm_tts(tts, settings, log) -> None:
 
     phrases += frequent_replies(getattr(settings, "log_file", None))
     # Gemini leidžia ~10 užklausų per minutę: ruošiame lėtai, kad liktų vietos tikriems atsakymams
-    pause = 8.0 if getattr(tts, "key", None) else 0.0
+    gemini = bool(getattr(tts, "key", None))
+    pause = 8.0 if gemini else 0.0
+    # Gemini: per paleidimą daugiausia WARM_LIMIT naujų frazių (likusios – kitą kartą), kad dienos limitas
+    # (Tier 1 – 100 užklausų modeliui) liktų tikriems atsakymams
+    limit = WARM_LIMIT if gemini else None
 
     def run() -> None:
-        made = tts.warm(phrases, pause_s=pause)
+        made = tts.warm(phrases, pause_s=pause, limit=limit)
         if made:
             log.info("Iš anksto įgarsinau %d dažnų frazių", made)
 
