@@ -5,8 +5,11 @@ kad skambėtų ramiau, kaip liokajus."""
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import re
+import time
+from collections import Counter
 from pathlib import Path
 
 from ..config import ROOT
@@ -93,14 +96,47 @@ class EdgeTTS:
             text = respell(text)
         return text
 
-    def warm(self, phrases) -> None:
-        """Iš anksto įgarsina dažnas frazes (klaidos nutylimos – pvz. nėra interneto)."""
-        for phrase in phrases:
+    def warm(self, phrases, pause_s: float = 0.0, sleep=time.sleep) -> int:
+        """Iš anksto įgarsina dažnas frazes (klaidos nutylimos – pvz. nėra interneto). Jau įgarsintos
+        praleidžiamos; po kiekvienos naujos – `pause_s` pertrauka (Gemini leidžia ~10 užklausų per minutę).
+        Grąžina, kiek frazių įgarsinta naujai."""
+        made = 0
+        for phrase in dict.fromkeys(phrases):
+            path = self._cache_path(speakable(phrase))
+            if path is not None and path.is_file():
+                continue
             try:
                 self.synthesize(phrase)
             except Exception as exc:
                 log.warning("Nepavyko iš anksto įgarsinti „%s“: %s", phrase, exc)
-                return
+                return made
+            made += 1
+            if pause_s:
+                sleep(pause_s)
+        return made
+
+
+def frequent_replies(log_file: Path | None, min_count: int = 2, limit: int = 60) -> list[str]:
+    """Atsakymai, kuriuos Jarvis jau sakė bent `min_count` kartus (iš logs/actions.jsonl): juos verta
+    įgarsinti iš anksto, kad kitą kartą skambėtų iškart, tuo pačiu balsu."""
+    if not log_file:
+        return []
+    counts: Counter[str] = Counter()
+    try:
+        with open(log_file, encoding="utf-8") as f:
+            for line in f:
+                if '"reply"' not in line:
+                    continue
+                try:
+                    entry = json.loads(line)
+                except ValueError:
+                    continue
+                text = str(entry.get("reply", "")).strip()
+                if entry.get("event") == "reply" and text and len(text) <= CACHE_MAX_CHARS:
+                    counts[text] += 1
+    except OSError:
+        return []
+    return [t for t, n in counts.most_common(limit) if n >= min_count]
 
 
 def speakable(text: str) -> str:

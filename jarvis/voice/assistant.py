@@ -22,6 +22,7 @@ import re
 import threading
 import time
 import unicodedata
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
@@ -53,6 +54,7 @@ STILL_THINKING_AFTER_S = 9.0
 STILL_THINKING = "Dar ieškau, minutėlę."
 # Ilgas atsakymas įgarsinamas dalimis: pirmas sakinys skamba, kol ruošiamas likusis tekstas
 SPLIT_MIN_CHARS = 90
+PARALLEL_TTS = 2  # kiek sakinių įgarsinti vienu metu (Gemini leidžia ~10 užklausų per minutę)
 
 
 def _plain(word: str) -> str:
@@ -381,48 +383,49 @@ class VoiceAssistant:
 
     def say(self, text: str, state: str = "speaking", lang: str | None = None) -> None:
         """Įgarsina ir pasako. „Kalbu“ HUD'e rodoma tik tada, kai garsas tikrai prasideda.
-        Ilgas tekstas dalijamas: pirmas sakinys groja, kol fone įgarsinamas likęs tekstas."""
+        Ilgas tekstas dalijamas sakiniais: pirmas groja iškart, o kiti tuo metu įgarsinami lygiagrečiai
+        (po du), todėl tarp sakinių nebelieka pauzių. Kiekvienas sakinys įsimenamas atskirai."""
         started = time.monotonic()
-        first, rest = split_first_sentence(text)
-        later: dict = {}
-        worker = None
+        parts = split_sentences(text)
         try:
-            samples, rate = self._voice(first, lang)
-        except Exception as exc:  # be interneto Edge balsas neveikia – tekstas lieka ekrane
+            samples, rate = self._voice(parts[0], lang)
+        except Exception as exc:  # be interneto balsas neveikia – tekstas lieka ekrane
             log.warning("Nepavyko įgarsinti: %s", exc)
             self.api.state(state, text)
             return
-        if rest:
-            def prepare() -> None:
+        pool = None
+        futures = []
+        if len(parts) > 1:
+            pool = ThreadPoolExecutor(max_workers=PARALLEL_TTS, thread_name_prefix="jarvis-tts")
+            futures = [pool.submit(self._voice, part, lang) for part in parts[1:]]
+        log.info("Įgarsinta per %.1f s (%d simb.)", time.monotonic() - started, len(parts[0]))
+        try:
+            self.api.state(state, text, int(len(samples) * 1000 / rate) if rate else None)
+            self.speaker.play_pcm(samples, rate)
+            for future in futures:
                 try:
-                    later["audio"] = self._voice(rest, lang)
+                    more, more_rate = future.result()
                 except Exception as exc:
-                    later["error"] = exc
-
-            worker = threading.Thread(target=prepare, daemon=True)
-            worker.start()
-        log.info("Įgarsinta per %.1f s (%d simb.)", time.monotonic() - started, len(first))
-        duration_ms = int(len(samples) * 1000 / rate) if rate else None
-        self.api.state(state, text, duration_ms)
-        self.speaker.play_pcm(samples, rate)
-        if worker is not None:
-            worker.join()
-            if "audio" in later:
-                more, more_rate = later["audio"]
+                    log.warning("Nepavyko įgarsinti sakinio: %s", exc)
+                    continue
                 self.api.state(state, text, int(len(more) * 1000 / more_rate) if more_rate else None)
                 self.speaker.play_pcm(more, more_rate)
-            else:
-                log.warning("Nepavyko įgarsinti antros dalies: %s", later.get("error"))
+        finally:
+            if pool is not None:
+                pool.shutdown(wait=False)
 
 
-def split_first_sentence(text: str) -> tuple[str, str]:
-    """(pirmas sakinys, likusi dalis) – tik ilgiems tekstams; trumpi lieka vientisi (ir talpykloje)."""
+def split_sentences(text: str) -> list[str]:
+    """Ilgas tekstas -> sakiniai (bent ~15 simbolių kiekvienas); trumpas lieka vientisas (ir talpykloje)."""
     if len(text) < SPLIT_MIN_CHARS:
-        return text, ""
-    m = re.search(r"[.!?…](?=\s+\S)", text)
-    if not m or m.end() < 15 or len(text) - m.end() < 15:
-        return text, ""
-    return text[:m.end()].strip(), text[m.end():].strip()
+        return [text]
+    parts: list[str] = []
+    for piece in re.split(r"(?<=[.!?…])\s+(?=\S)", text.strip()):
+        if parts and (len(parts[-1]) < 15 or len(piece) < 15):
+            parts[-1] = f"{parts[-1]} {piece}"
+        else:
+            parts.append(piece)
+    return parts or [text]
 
 
 def _decode_mp3(data: bytes) -> tuple[np.ndarray, int]:

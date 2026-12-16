@@ -10,3 +10,9 @@ def _no_real_programs(monkeypatch):
 
     monkeypatch.setattr(programs, "_default_programs", lambda: [])
     monkeypatch.setattr(programs, "_default_start", lambda p: None)
+
+
+@pytest.fixture(autouse=True)
+def _no_real_claude(monkeypatch):
+    """Testai niekada nepaleidžia tikro nuolatinio Claude Code proceso."""
+    monkeypatch.setenv("JARVIS_PRO_KEEP_ALIVE", "0")

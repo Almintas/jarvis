@@ -668,13 +668,16 @@ def test_fast_answer_has_no_filler():
 
 
 def test_long_answer_starts_speaking_after_first_sentence():
-    from jarvis.voice.assistant import split_first_sentence
+    from jarvis.voice.assistant import split_sentences
 
     text = ("Rytoj Vilniuje bus šalta ir snigs. Naktį iki minus šešių laipsnių, dieną apie minus du, "
             "vakare vėjas sustiprės.")
-    first, rest = split_first_sentence(text)
+    first, rest = split_sentences(text)
     assert first == "Rytoj Vilniuje bus šalta ir snigs." and rest.startswith("Naktį")
-    assert split_first_sentence("Paleidžiu Raid. Sėkmės.") == ("Paleidžiu Raid. Sėkmės.", "")
+    assert split_sentences("Paleidžiu Raid. Sėkmės.") == ["Paleidžiu Raid. Sėkmės."]
+    long = ("Žalgiris šį sezoną laimėjo aštuonerias rungtynes. Makabi žaidžia nepastoviai. "
+            "Vis dėlto aš statyčiau už Žalgirį, ypač namuose.")
+    assert len(split_sentences(long)) == 3
     a = make(api=FakeAPI(reply=text))
     a.ask("koks oras")
     assert a.tts.said == [first, rest] and len(a.speaker.played) == 2

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import difflib
+import os
 import re
 import secrets
 import threading
@@ -306,7 +307,9 @@ def create_app(
         if settings.brain == "api":
             brain = Brain(anthropic.Anthropic(), settings.model, launcher, log, toolbox)
         else:
-            brain = ProBrain(launcher, log, settings.model, toolbox)
+            # Claude laikomas paleistas tarp komandų (~2,5 s greičiau); JARVIS_PRO_KEEP_ALIVE=0 – kaip anksčiau
+            keep = os.environ.get("JARVIS_PRO_KEEP_ALIVE", "1").strip().lower() not in ("0", "ne", "false")
+            brain = ProBrain(launcher, log, settings.model, toolbox, persistent=keep)
     try:
         brain.context = lambda: personality.context() + "\n\n" + daily.context() + "\n\n" + notes.context()
         if hasattr(brain, "status"):

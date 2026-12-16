@@ -238,7 +238,20 @@ def _warm_tts(tts, settings, log) -> None:
                 phrases.append(f"Uždariau {app.name}.")
     except Exception as exc:  # programų sąrašo klaida neturi sustabdyti balso
         log.warning("Nepavyko perskaityti programų sąrašo: %s", exc)
-    threading.Thread(target=tts.warm, args=(phrases,), daemon=True).start()
+    # Ką Jarvis dažnai sako („Įjungiu televizorių.“, „Siurbikas grįžta į bazę.“) – įgarsinama iš anksto tuo pačiu
+    # balsu, kad kitą kartą nereikėtų laukti 4–6 s Gemini
+    from .tts import frequent_replies
+
+    phrases += frequent_replies(getattr(settings, "log_file", None))
+    # Gemini leidžia ~10 užklausų per minutę: ruošiame lėtai, kad liktų vietos tikriems atsakymams
+    pause = 8.0 if getattr(tts, "key", None) else 0.0
+
+    def run() -> None:
+        made = tts.warm(phrases, pause_s=pause)
+        if made:
+            log.info("Iš anksto įgarsinau %d dažnų frazių", made)
+
+    threading.Thread(target=run, daemon=True).start()
 
 
 class _NoWake:
