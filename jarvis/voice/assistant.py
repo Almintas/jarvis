@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import logging
 import queue
-import random
 import re
 import threading
 import time
@@ -49,9 +48,16 @@ GOODBYES = {
 INTERPRET_IDLE_S = 300  # gyvas vertimas baigiasi, jei 5 min. niekas nekalba
 # Kol Claude galvoja ar ieško internete, Jarvis trumpai praneša, kad girdėjo (įgarsinta iš anksto – skamba iškart)
 THINKING_AFTER_S = 1.5
-THINKING_PHRASES = ("Minutėlę.", "Žiūriu.", "Tuoj pažiūrėsiu.", "Sekundėlę.")
+THINKING = "Galvoju."  # kai serveris dar nepranešė, ką daro
 STILL_THINKING_AFTER_S = 9.0
-STILL_THINKING = "Dar ieškau, minutėlę."
+STILL_THINKING = "Vis dar galvoju."
+ACTIVITY_POLL_S = 0.7  # kaip dažnai klausti serverio, ką jis daro
+ACTIVITY_GAP_S = 2.5  # ne dažniau nei tiek sekundžių sakyti naują veiksmą
+# Sakinys nebaigtas, jei baigiasi jungtuku ar „ee“: lėtai kalbant tarp žodžių būna ilgesnė pauzė
+UNFINISHED_TAIL = {"ir", "kad", "o", "bet", "apie", "per", "su", "i", "is", "ar", "nes", "kai", "jeigu", "jei",
+                   "kuris", "kuri", "kur", "kaip", "tai", "tipo", "pavyzdziui", "ee", "eee", "em", "emm", "um", "umm",
+                   "mm", "mmm", "na", "nu", "the", "and", "to", "of"}
+CONTINUE_WAIT_S = 3.0  # kiek laukti tęsinio po nebaigto sakinio
 # Ilgas atsakymas įgarsinamas dalimis: pirmas sakinys skamba, kol ruošiamas likusis tekstas
 SPLIT_MIN_CHARS = 90
 PARALLEL_TTS = 2  # kiek sakinių įgarsinti vienu metu (Gemini leidžia ~10 užklausų per minutę)
@@ -78,6 +84,16 @@ def split_wake(text: str) -> str | None:
 
 def has_words(text: str) -> bool:
     return any(c.isalnum() for c in text)
+
+
+def unfinished(text: str) -> bool:
+    """„paleisk naujausią ir“, „atidaryk tą, kur…“ – žmogus dar nebaigė, tik padarė pauzę."""
+    stripped = text.rstrip()
+    if stripped.endswith(("...", "…", ",", "-", "–")):
+        return True
+    words = [_plain(w) for w in stripped.split()]
+    words = [w for w in words if w]
+    return bool(words) and words[-1] in UNFINISHED_TAIL
 
 
 def is_goodbye(text: str) -> bool:
@@ -178,7 +194,7 @@ class VoiceAssistant:
             return False
         log.info("Išgirdau per %.1f s: %s", time.monotonic() - started, text)
         if has_words(command):
-            self.handle_text(command)  # „Jarvis, paleisk Raid“ – iškart vykdome
+            self.handle_text(self.complete(command))  # „Jarvis, paleisk Raid“ – iškart vykdome
         else:
             self.turn()  # tik „Jarvis“ – signalas ir laukiame komandos
         return True
@@ -228,14 +244,38 @@ class VoiceAssistant:
         worker.start()
         worker.join(self.thinking_after_s)
         if worker.is_alive():
-            self.say(random.choice(THINKING_PHRASES), state="thinking")
-            worker.join(max(0.0, STILL_THINKING_AFTER_S - self.thinking_after_s))
-            if worker.is_alive():
-                self.say(STILL_THINKING, state="thinking")
+            self._say_activity(worker)
             worker.join()
         if "error" in result:
             raise result["error"]
         return result.get("answer")
+
+    def _say_activity(self, worker: threading.Thread) -> None:
+        """Kol laukiama atsakymo, sako, ką Jarvis daro: „Galvoju.“, „Ieškau internete.“, „Žiūriu į ekraną.“
+        Naują veiksmą pasako, kai serveris jį praneša; jei ilgai nieko naujo – „Vis dar galvoju.“"""
+        seq, said = self._activity()
+        self.say(said or THINKING, state="thinking")
+        last_said = time.monotonic()
+        still_said = False
+        while worker.is_alive():
+            worker.join(ACTIVITY_POLL_S)
+            if not worker.is_alive():
+                return
+            new_seq, text = self._activity()
+            if new_seq != seq and text and text != said and time.monotonic() - last_said >= ACTIVITY_GAP_S:
+                seq, said = new_seq, text
+                self.say(text, state="thinking")
+                last_said = time.monotonic()
+            elif not still_said and time.monotonic() - last_said >= STILL_THINKING_AFTER_S:
+                self.say(STILL_THINKING, state="thinking")
+                last_said = time.monotonic()
+                still_said = True
+
+    def _activity(self) -> tuple[int, str]:
+        try:
+            return self.api.activity()
+        except Exception:  # senas serveris ar klaida – tiesiog „Galvoju.“
+            return 0, ""
 
     def converse(self, text: str) -> None:
         """Atsako ir, kol žmogus tęsia, klausosi toliau be pažadinimo žodžio."""
@@ -283,7 +323,39 @@ class VoiceAssistant:
         if command is not None:
             text = command
         log.info("Tęsinys: %s", text)
+        text = self.complete(text)
         return text if has_words(text) else None
+
+    def complete(self, text: str) -> str:
+        """Jei sakinys nebaigtas („… ir“, „ee“), dar kelias sekundes klausosi ir prijungia tęsinį."""
+        if not unfinished(text):
+            return text
+        for _ in range(2):
+            if not unfinished(text):
+                break
+            self.api.state("listening")
+            ep = self.endpointer
+            wait_s = ep.wait_s
+            ep.reset()
+            ep.wait_s = CONTINUE_WAIT_S
+            try:
+                while not ep.feed(self.mic.read()):
+                    pass
+            finally:
+                ep.wait_s = wait_s
+            if not ep.heard_speech or not self._owner(ep.audio()):
+                break
+            try:
+                more = self.stt.transcribe(ep.audio())
+            except Exception:
+                log.exception("Nepavyko atpažinti tęsinio")
+                break
+            if not more or not has_words(more):
+                break
+            log.info("Sakinio pabaiga: %s", more)
+            text = f"{text.rstrip(' ,.…-–')} {more}"
+        self.api.state("thinking")
+        return text
 
     # ---- gyvas vertimas ----
     def interpret(self, lang: str) -> None:
@@ -361,6 +433,7 @@ class VoiceAssistant:
             if not text:
                 self.say(NOT_HEARD)
                 return None
+            text = self.complete(text)
             self.converse(text)
             return text
         finally:

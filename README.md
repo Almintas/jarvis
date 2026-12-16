@@ -506,7 +506,7 @@ Pirmą kartą atsisiunčiamas Whisper modelis (~1,6 GB) ir pažadinimo modelis (
   ```
   ir `.env` nustatykite `JARVIS_WHISPER_DEVICE=cuda` (Jarvis pats randa šias bibliotekas). Be vaizdo plokštės: `JARVIS_WHISPER_BEAM=1` (~2 kartus greičiau) arba `JARVIS_WHISPER_MODEL=medium` / `small` (greičiau, bet prasčiau supranta lietuviškai).
 - **Trumpi atsakymai** („Paleidžiu Raid, pone.“) įgarsinami iš anksto ir saugomi `cache/tts/`, todėl skamba iškart.
-- **Nutraukia nebaigus sakinio** – padidinkite `JARVIS_SILENCE_MS` (pvz. `1300`).
+- **Nutraukia nebaigus sakinio** – padidinkite `JARVIS_SILENCE_MS` (numatyta `1400`, pvz. `1800`). Jei sakinys baigiasi „ir“, „kad“, „ee“, Jarvis dar 3 s laukia tęsinio.
 - **Nėra interneto** – atpažinimas veikia, bet balso nebus: atsakymas tik parodomas HUD ekrane.
 
 Apie balsą: tikro filmo aktoriaus balso nekopijuojame (tai būtų svetimo žmogaus balso klonas). Vietoj to – savas balsas su ta pačia nuotaika: ramus, rafinuotas britų liokajus, ir „Jarvio“ stiliaus efektas (`JARVIS_VOICE_FX=jarvis`, `jarvis/voice/fx.py`): švarus, aiškus balsas, lengvas skaitmeninis dvigubinimas ir trumpas erdvus aidas. Efektas taikomas ir telefonui (`/speak`).

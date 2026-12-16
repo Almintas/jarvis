@@ -15,6 +15,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
+from .activity import Activity
 from .action_log import ActionLog
 from .automations import Automations
 from .backup import Backup
@@ -232,6 +233,7 @@ def create_app(
     phone: Phone | None = None,
 ) -> FastAPI:
     hub = hub or StateHub()
+    doing = Activity()  # ką Jarvis dabar daro (balsu sakoma, kol laukiama atsakymo)
     dup_guard = DuplicateGuard()
     voice = voice or VoiceService()
     log = log or ActionLog(settings.log_file)
@@ -314,6 +316,8 @@ def create_app(
         brain.context = lambda: personality.context() + "\n\n" + daily.context() + "\n\n" + notes.context()
         if hasattr(brain, "status"):
             brain.status = lambda text: hub.publish("thinking", text)
+        if hasattr(brain, "activity"):
+            brain.activity = doing.set  # balso klientas pasako: „Ieškau internete.“
     except AttributeError:
         pass
 
@@ -449,6 +453,7 @@ def create_app(
             return CommandOut(reply=out.reply if out else "", actions=[], duplicate=True,
                               lang=out.lang if out else None, interpret=out.interpret if out else None)
         out = None
+        doing.reset()
         try:
             out = run_command(text, b, announce=source != VOICE_SOURCE)
             return out
@@ -457,6 +462,11 @@ def create_app(
 
     def source_of(request: Request) -> str:
         return (request.headers.get("x-jarvis-source") or "pc").strip().lower()[:20]
+
+    @app.get("/activity")
+    def current_activity() -> dict:
+        """Ką Jarvis dabar daro: {"seq": n, "text": "Ieškau internete."} (tuščia – tik galvoja)."""
+        return doing.snapshot()
 
     @app.post("/command", response_model=CommandOut, response_model_exclude_none=True)
     def command(body: CommandIn, request: Request, b: Brain = Depends(get_brain)) -> CommandOut:

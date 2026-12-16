@@ -59,7 +59,8 @@ def load_voice_settings(env_file=None) -> VoiceSettings:
     threshold = _float("JARVIS_WAKE_THRESHOLD", "0.5")
     if not 0 < threshold < 1:
         raise ConfigError("JARVIS_WAKE_THRESHOLD turi būti tarp 0 ir 1 (pvz. 0.5).")
-    silence_ms = int(_float("JARVIS_SILENCE_MS", "900"))
+    # 1,4 s: lėtai kalbant su pauzėmis („ee…“) Jarvis nebenutraukia sakinio per anksti
+    silence_ms = int(_float("JARVIS_SILENCE_MS", "1400"))
     if silence_ms < 200:
         raise ConfigError("JARVIS_SILENCE_MS turi būti bent 200.")
 

@@ -653,15 +653,58 @@ class SlowAPI(FakeAPI):
         return super().command(text)
 
 
-def test_slow_answer_says_minute_first():
-    """Kol Claude galvoja, Jarvis pasako „Minutėlę.“ ar panašiai – žmogus žino, kad buvo išgirstas."""
-    from jarvis.voice.assistant import THINKING_PHRASES
+def test_slow_answer_says_thinking_first():
+    """Kol Claude galvoja, Jarvis pasako „Galvoju.“ – žmogus žino, kad buvo išgirstas."""
+    from jarvis.voice.assistant import THINKING
 
     a = make(api=SlowAPI(0.3))
     a.thinking_after_s = 0.05
     assert a.ask("koks rytoj oras") is True
-    assert a.tts.said[0] in THINKING_PHRASES and a.tts.said[-1] == "Paleidžiu Raid: Shadow Legends."
+    assert a.tts.said[0] == THINKING and a.tts.said[-1] == "Paleidžiu Raid: Shadow Legends."
     assert a.api.states[0][0] == "thinking"  # užpildas nerodomas kaip „kalbu“
+
+
+class BusyAPI(SlowAPI):
+    """Serveris praneša, ką daro: pirma ieško internete, tada žiūri į ekraną."""
+
+    def __init__(self, delay, steps, **kw):
+        super().__init__(delay, **kw)
+        self.steps = steps
+        self.started = 0.0
+
+    def command(self, text):
+        self.started = time.monotonic()
+        return super().command(text)
+
+    def activity(self):
+        elapsed = time.monotonic() - self.started if self.started else 0
+        seq, text = 0, ""
+        for i, (after, step) in enumerate(self.steps, 1):
+            if elapsed >= after:
+                seq, text = i, step
+        return seq, text
+
+
+def test_slow_answer_says_what_jarvis_is_doing(monkeypatch):
+    import jarvis.voice.assistant as va
+
+    monkeypatch.setattr(va, "ACTIVITY_POLL_S", 0.02)
+    monkeypatch.setattr(va, "ACTIVITY_GAP_S", 0.05)
+    a = make(api=BusyAPI(0.5, [(0.0, "Ieškau internete."), (0.2, "Žiūriu į ekraną.")]))
+    a.thinking_after_s = 0.05
+    a.ask("kas naujo")
+    assert a.tts.said[:2] == ["Ieškau internete.", "Žiūriu į ekraną."]
+    assert a.tts.said[-1] == "Paleidžiu Raid: Shadow Legends."
+
+
+def test_unfinished_sentence_waits_for_the_rest():
+    from jarvis.voice.assistant import unfinished
+
+    assert unfinished("paleisk naujausią Samoškos video ir")
+    assert unfinished("atidaryk tą, kur ee")
+    assert unfinished("surask man,")
+    assert not unfinished("paleisk Raid")
+    assert not unfinished("koks rytoj oras?")
 
 
 def test_fast_answer_has_no_filler():
