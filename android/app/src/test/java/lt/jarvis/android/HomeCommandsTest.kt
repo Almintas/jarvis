@@ -32,6 +32,14 @@ class HomeCommandsTest {
         assertEquals(HomeCommand.Tv("channel_down"), HomeCommands.parse("ankstesnis kanalas per televizorių"))
         assertEquals(HomeCommand.Tv("youtube", "Imagine Dragons"),
             HomeCommands.parse("paleisk YouTube televizoriuje Imagine Dragons"))
+        assertEquals(HomeCommand.Tv("youtube", "Pauliaus Samoškos naujausią video"),
+            HomeCommands.parse("Pauliaus Samoškos naujausią YouTube video per televizorių."))
+        assertEquals(HomeCommand.Tv("youtube", "Paulių Samošką naujausią video"),
+            HomeCommands.parse("paleisk Paulių Samošką naujausią video per televizorių."))
+        assertEquals(HomeCommand.Tv("youtube", "naujausią Samoškos video"),
+            HomeCommands.parse("įjunk televizorių ir įjunk YouTube ir naujausią Samoškos video"))
+        assertEquals("Samoškos" to true, HomeCommands.youtubeSearch("naujausias Samoškos video"))
+        assertEquals("Imagine Dragons" to false, HomeCommands.youtubeSearch("Imagine Dragons"))
         assertEquals(HomeCommand.Tv("open_app", "netflix"), HomeCommands.parse("atidaryk Netflix televizoriuje"))
         assertEquals(HomeCommand.Tv("input", "HDMI 2"), HomeCommands.parse("perjunk televizorių į HDMI 2"))
     }

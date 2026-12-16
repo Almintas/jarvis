@@ -448,7 +448,9 @@ class HomeDevices(private val prefs: Prefs) {
 
     /** Pirmas YouTube paieškos rezultatas (video ID); be interneto – null. */
     private fun firstVideo(query: String): String? = try {
-        val conn = URL("https://www.youtube.com/results?search_query=" + URLEncoder.encode(query, "UTF-8"))
+        val (text, newest) = HomeCommands.youtubeSearch(query)
+        val conn = URL("https://www.youtube.com/results?search_query=" + URLEncoder.encode(text, "UTF-8") +
+            if (newest) "&sp=CAI%3D" else "") // naujausi pirmiau
             .openConnection() as HttpURLConnection
         conn.connectTimeout = 5000
         conn.readTimeout = 6000
