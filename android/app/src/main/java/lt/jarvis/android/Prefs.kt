@@ -94,6 +94,11 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("follow_up", true)
         set(v) = sp.edit().putBoolean("follow_up", v).apply()
 
+    /** Kol Jarvis kalba, „Hey Jarvis“ / „Jarvis“ jį nutildo ir klausosi naujos komandos. */
+    var bargeIn: Boolean
+        get() = sp.getBoolean("barge_in", true)
+        set(v) = sp.edit().putBoolean("barge_in", v).apply()
+
     /** Naujas žinutes (Messenger, Discord ir kt.) perskaityti balsu iš karto, kai jos ateina. */
     var announceMessages: Boolean
         get() = sp.getBoolean("announce_messages", true)
