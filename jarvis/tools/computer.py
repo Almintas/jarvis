@@ -113,6 +113,9 @@ class ComputerControl:
         self.shot_size: tuple[int, int] = (SHOT_W, SHOT_H)
         self.screens: list[Rect] = []  # kai monitorių daugiau nei vienas
         self.region: Rect | None = None  # kurį monitorių rodo paskutinė nuotrauka (None – pagrindinis ekranas)
+        # Apmokėjimo puslapių saugiklis (errands.Orders.checkout_gate): grąžina klaidos tekstą, jei aktyviame
+        # lange atsiskaitymo puslapis, o vartotojas pirkimo dar nepatvirtino balsu; None – galima
+        self.checkout_gate: Callable[[Any], str | None] | None = None
 
     # ---------- ekranas ----------
 
@@ -219,10 +222,19 @@ class ComputerControl:
             self.desktop.mouse_button(button, False)
             self._sleep(0.05)
 
+    def _check_checkout(self) -> None:
+        if self.checkout_gate is None:
+            return
+        blocked = self.checkout_gate(self.desktop.foreground())
+        if blocked:
+            raise ToolError(blocked)
+
     def act(self, action: str, x: int = 0, y: int = 0, to_x: int = 0, to_y: int = 0, text: str = "",
             amount: int = 0, screen: int = 0) -> ToolText:
         if action == "screenshot":
             return self.screenshot(screen=screen)
+        if action in ("click", "double_click", "right_click", "middle_click", "drag", "type", "key"):
+            self._check_checkout()  # apmokėjimo puslapyje – tik po vartotojo „taip“
         if screen and action not in ("wait", "type", "key"):
             current = self.screens.index(self.region) + 1 if self.region in self.screens else 1
             if screen != current:

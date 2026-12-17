@@ -229,6 +229,10 @@ def _build_errands(settings: Settings, toolbox: Toolbox, daily: Daily, log: Acti
     writer = CalendarWriter(settings.calendar_script_url, settings.calendar_script_key, confirmations, open_url,
                             data_dir, calendar=calendar, mailer=mailer, now=daily.now, log_actions=log)
     orders = Orders(open_url, confirmations, settings.city, log_actions=log)
+    computer = getattr(toolbox, "computer", None)
+    if computer is not None:
+        # Galutinis „Užsakyti“ ar „Apmokėti“ paspaudimas užblokuotas kode, kol vartotojas nepasakė „taip“
+        computer.checkout_gate = orders.checkout_gate
     return Errands(mailer, writer, orders)
 
 

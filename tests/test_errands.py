@@ -274,3 +274,62 @@ def test_server_registers_tools_and_context(tmp_path):
                     headers={"Authorization": f"Bearer {TOKEN}"})
     assert r.status_code == 200
     assert "send_email" in captured["context"] and "request_purchase" in captured["context"]
+
+
+# ---------------- apmokėjimo puslapių saugiklis ----------------
+
+def test_checkout_click_blocked_until_spoken_yes():
+    from jarvis.tools.computer import ComputerControl
+    from jarvis.tools.desktop import Window
+
+    class Desk:
+        def __init__(self):
+            self.win = Window(1, "Wolt – Pica Margarita - Google Chrome", 1, "chrome.exe", False)
+            self.clicks = 0
+
+        def foreground(self):
+            return self.win
+
+        def mouse_button(self, button, down):
+            self.clicks += down
+
+    clock = Clock()
+    conf = Confirmations(clock=clock)
+    orders = Orders(lambda u: None, conf, clock_s=clock)
+    desk = Desk()
+    pc = ComputerControl.__new__(ComputerControl)
+    pc.desktop = desk
+    pc.checkout_gate = orders.checkout_gate
+    pc._check_checkout()  # restorano puslapis – galima dėti į krepšelį
+
+    for title in ("Atsiskaitymas | Wolt - Google Chrome", "Checkout - Bolt Food - Google Chrome",
+                  "Paysera - Google Chrome", "Swedbank – 3D Secure - Google Chrome", "Kasa – Barbora - Google Chrome"):
+        desk.win = Window(1, title, 1, "chrome.exe", False)
+        with pytest.raises(ToolError, match="request_purchase"):
+            pc.act("click", 10, 10)
+        with pytest.raises(ToolError):
+            pc.act("key", text="enter")
+    assert desk.clicks == 0
+
+    # Ne naršyklė arba „kasa“ žodžio dalis – nesaugoma
+    assert orders.checkout_gate(Window(1, "Checkout.py - VS Code", 1, "code.exe", False)) is None
+    assert orders.checkout_gate(Window(1, "Kasačių pirkimas - Google Chrome", 1, "chrome.exe", False)) is None
+
+    orders.request("2 picos", 24.5, "wolt")
+    with pytest.raises(ToolError):
+        conf.confirm()  # Claude pats patvirtinti negali
+    assert orders.checkout_gate(desk.win) is not None
+    say(conf, "taip")
+    assert orders.checkout_gate(desk.win) is None
+    clock.t += 200  # patvirtinimas galioja ribotą laiką
+    assert orders.checkout_gate(desk.win) is not None
+
+
+def test_server_wires_checkout_gate(tmp_path):
+    from jarvis.tools import build_toolbox
+    from jarvis.tools.launch_app import AppLauncher, load_allowlist
+
+    settings = make_settings(tmp_path)
+    toolbox = build_toolbox(AppLauncher(load_allowlist(settings.apps_file)), settings.sites_file)
+    create_app(settings, brain=object(), toolbox=toolbox)
+    assert toolbox.computer.checkout_gate is not None
