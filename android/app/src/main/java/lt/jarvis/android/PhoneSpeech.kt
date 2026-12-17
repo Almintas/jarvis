@@ -39,6 +39,7 @@ class PhoneSpeech(context: Context) {
 
     /** Pasako tekstą ir laukia, kol baigs. Grąžina false, jei balsas neveikia. */
     fun speakBlocking(text: String, locale: Locale = Locale("lt", "LT")): Boolean {
+        if (ReplyPlayer.hushed) return true // pertraukta kalbant – nebekalbame
         val spoken = if (locale.language == "lt") Pronunciation.apply(text) else text
         if (locale.language == "lt") {
             // Kompiuterio balsu jau pasakyta frazė (pvz. „Minutėlę.“) – iš jo talpyklos, be laukimo
@@ -88,9 +89,15 @@ class PhoneSpeech(context: Context) {
         ) return true
         val id = UUID.randomUUID().toString()
         val done = listen(id)
+        if (ReplyPlayer.hushed) return true
         if (tts.speak(text, TextToSpeech.QUEUE_FLUSH, Bundle(), id) != TextToSpeech.SUCCESS) return false
         done.await(2, TimeUnit.MINUTES)
         return true
+    }
+
+    /** Jarvis pertrauktas kalbant: Android balsas nutyla iškart. */
+    fun hush() {
+        runCatching { tts.stop() }
     }
 
     private fun speakWithGemini(cfg: VoiceConfig, text: String, locale: Locale): Boolean {
@@ -161,6 +168,7 @@ class PhoneSpeech(context: Context) {
         tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String?) {}
             override fun onDone(utteranceId: String?) { if (utteranceId == id) done.countDown() }
+            override fun onStop(utteranceId: String?, interrupted: Boolean) { if (utteranceId == id) done.countDown() }
             @Deprecated("Deprecated in Java")
             override fun onError(utteranceId: String?) { if (utteranceId == id) fail(id, done) }
             override fun onError(utteranceId: String?, errorCode: Int) { if (utteranceId == id) fail(id, done) }

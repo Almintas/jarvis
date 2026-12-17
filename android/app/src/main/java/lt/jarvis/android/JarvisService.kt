@@ -67,6 +67,11 @@ class JarvisService : Service() {
     // Komanda vykdoma čia, kol garso gija prireikus sako „Minutėlę.“; čia ir įgarsinama atsakymo tąsa
     private val thinking = Executors.newCachedThreadPool()
     @Volatile private var fillersWarm = false
+    // Pertraukimas kalbant: kol Jarvis kalba, „Hey Jarvis“ (ar „Jarvis“) jį nutildo ir klausomasi naujos komandos
+    private val barged = AtomicBoolean(false)
+    private var bargeDetector: WakeWordDetector? = null
+    private val bargeGate = WakeGate()
+    @Volatile private var bargeBroken = false
     private lateinit var prefs: Prefs
     private lateinit var replyCache: ReplyCache
     private lateinit var phoneBrain: PhoneBrain
@@ -78,6 +83,8 @@ class JarvisService : Service() {
     private var phoneSpeech: PhoneSpeech? = null
     // Ar kompiuterio serveris pasiekiamas (tikrinama paleidžiant ir kas 30 s)
     @Volatile private var laptopOnline = false
+    // Kompiuteris išjungtas, bet pasiekiamas Jarvio serveris debesyje (Prefs.cloudUrl): atsako jis
+    @Volatile private var cloudOnline = false
     private val monitor: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor()
     private var monitorTask: ScheduledFuture<*>? = null
     // Kompiuterio pranešimai telefone ir užrašų sinchronizavimas (kas 15 s, kai kompiuteris pasiekiamas)
@@ -215,17 +222,19 @@ class JarvisService : Service() {
     /** Parodo naujus kompiuterio pranešimus ir sinchronizuoja užrašus bei sąrašus. */
     private fun syncPhone() {
         AppUpdater.checkAsync(this)  // naujos programėlės versijos (kas 6 val., per GitHub)
-        if (!laptopOnline || !prefs.isConfigured) return
-        val api = JarvisApi(prefs.serverUrl, prefs.token)
-        reportStatus(api)
+        val cloud = !laptopOnline && cloudOnline
+        if (!(laptopOnline && prefs.isConfigured) && !cloud) return
+        // Be kompiuterio užrašai, atmintis ir priminimai sinchronizuojami su debesimi (o jis – su kompiuteriu)
+        val api = if (cloud) cloudApi() else JarvisApi(prefs.serverUrl, prefs.token)
+        if (!cloud) reportStatus(api)
         if (prefs.phoneAlerts) {
             try {
-                PhoneAlerts.poll(this, prefs, api)
+                PhoneAlerts.poll(this, prefs, api, cloud)
             } catch (e: Exception) {
                 Log.w(TAG, "alerts", e)
             }
         }
-        if (prefs.memoryAdd != "[]" || prefs.memoryForget != "[]") syncMemory()
+        if (prefs.memoryAdd != "[]" || prefs.memoryForget != "[]") syncMemory(api)
         if (PhoneNotes.pendingCount(prefs) > 0 || System.currentTimeMillis() - notesSyncedAt > NOTES_SYNC_MS) {
             try {
                 PhoneNotes.sync(prefs, api)
@@ -257,6 +266,7 @@ class JarvisService : Service() {
     private fun checkLaptop() {
         val online = prefs.isConfigured && runCatching { JarvisApi(prefs.serverUrl, prefs.token).health() }.isSuccess
         setLaptop(online)
+        checkCloud(online)
         if (online && System.currentTimeMillis() - homeSyncedAt > HOME_SYNC_MS) syncHome()
     }
 
@@ -274,10 +284,23 @@ class JarvisService : Service() {
         }
     }
 
+    private fun cloudApi() = JarvisApi(prefs.cloudUrl, prefs.token)
+
+    /** Kompiuteris išjungtas: ar pasiekiamas Jarvio serveris debesyje (tada į klausimus atsako jis). */
+    private fun checkCloud(laptop: Boolean) {
+        val online = !laptop && prefs.hasCloud && runCatching { cloudApi().health() }.isSuccess
+        if (online == cloudOnline) return
+        cloudOnline = online
+        if (online || !laptop) {
+            WakeLog.add(this, if (online) "Kompiuteris išjungtas: atsako Jarvis debesyje" else "Debesies serveris nepasiekiamas")
+        }
+        if (online) syncMemory(cloudApi())
+    }
+
     /** Ką Jarvis įsiminė apie vartotoją: kopija telefono AI ir telefone įsiminti faktai kompiuteriui. */
-    private fun syncMemory() {
+    private fun syncMemory(api: JarvisApi = JarvisApi(prefs.serverUrl, prefs.token)) {
         try {
-            PhoneMemory.sync(prefs, JarvisApi(prefs.serverUrl, prefs.token))
+            PhoneMemory.sync(prefs, api)
         } catch (e: Exception) {
             Log.w(TAG, "memory sync", e) // senas serveris be /memory – bandysime kitą kartą
         }
@@ -426,10 +449,11 @@ class JarvisService : Service() {
                 if ((announcements.isNotEmpty() || dueReminders.isNotEmpty()) && !busy.get()) {
                     busy.set(true)
                     try {
-                        announceMessages()
+                        watchWhileSpeaking(recorder) { announceMessages() }
                     } finally {
                         busy.set(false)
                     }
+                    if (takeBarge()) afterBarge(tones)
                     // Išmetamas garsas, susikaupęs kol kalbėjome (kad Jarvis neišgirstų savęs)
                     repeat(4) { readChunk(recorder, chunk) }
                     detector?.reset()
@@ -442,6 +466,7 @@ class JarvisService : Service() {
                     // Režimas „Jarvis“
                     if (busy.get()) {
                         segmenter.reset()
+                        bargeFeed(chunk) // atsakymas groja kitoje gijoje – čia klausomės pertraukimo
                         continue
                     }
                     val phrase = segmenter.feed(chunk) ?: continue
@@ -471,6 +496,8 @@ class JarvisService : Service() {
             recorder.release()
             tones.release()
             detector?.close()
+            bargeDetector?.close()
+            bargeDetector = null
         }
     }
 
@@ -531,7 +558,7 @@ class JarvisService : Service() {
                 } finally {
                     if (running.get()) setPhase(Phase.WAITING)
                     busy.set(false)
-                    if (more) listenForFollowUp()
+                    if (takeBarge()) afterBarge(tones) else if (more) listenForFollowUp()
                 }
             } finally {
                 pendingPhrases.decrementAndGet()
@@ -689,12 +716,14 @@ class JarvisService : Service() {
     private fun announceMessages() {
         val api = if (laptopOnline) JarvisApi(prefs.serverUrl, prefs.token) else null
         while (running.get()) {
+            if (barged.get()) break
             val text = dueReminders.poll() ?: break
             WakeLog.add(this, "Priminimas: $text")
             JarvisStatus.update { it.copy(heard = "", reply = text) }
             say(text, api)
         }
         while (running.get()) {
+            if (barged.get()) break
             val m = announcements.poll() ?: break
             MessageStore.markRead(m)
             WakeLog.add(this, "Skaitoma žinutė: ${m.sender} per ${m.app}")
@@ -750,13 +779,28 @@ class JarvisService : Service() {
             say(reply, null)
             return prefs.followUp
         }
-        val reply = withFiller(null) { phoneBrain.answer(command) }
+        val reply = withFiller(null) { askCloud(command) ?: phoneBrain.answer(command) }
         JarvisStatus.update { it.copy(reply = reply, error = "") }
         if (prefs.speakReplies && reply.isNotBlank()) {
             setPhase(Phase.SPEAKING)
             speakOnPhone(reply)
         }
         return prefs.followUp
+    }
+
+    /**
+     * Kompiuteris išjungtas, bet veikia Jarvis debesyje: jis atsako su Claude, atmintimi, užrašais ir priminimais.
+     * null – debesies nėra ar jis neatsakė (tada atsako pats telefonas).
+     */
+    private fun askCloud(command: String): String? {
+        if (!cloudOnline) return null
+        return try {
+            cloudApi().command(command).reply.takeIf { it.isNotBlank() }
+        } catch (e: Exception) {
+            Log.w(TAG, "cloud", e)
+            if (isUnreachable(e)) cloudOnline = false
+            null
+        }
     }
 
     @Synchronized
@@ -861,7 +905,7 @@ class JarvisService : Service() {
                     JarvisStatus.update { it.copy(reply = "Nieko neišgirdau") }
                     false
                 } else {
-                    respondOnPhone(command)
+                    watchWhileSpeaking(recorder) { respondOnPhone(command) }
                 }
             }
             PhoneRecognizer.Result.NothingHeard -> {
@@ -895,7 +939,7 @@ class JarvisService : Service() {
             more = handlePhoneCommand(recorder, tones, followUp)
             repeat(4) { readChunk(recorder, chunk) }
             setPhase(Phase.WAITING)
-            if (more) listenForFollowUp()
+            if (takeBarge()) afterBarge(tones) else if (more) listenForFollowUp()
             return
         }
         val api = JarvisApi(prefs.serverUrl, prefs.token)
@@ -923,7 +967,7 @@ class JarvisService : Service() {
         }
 
         setPhase(Phase.THINKING)
-        try {
+        watchWhileSpeaking(recorder) { try {
             // Kompiuteris tik atpažįsta tekstą; telefono komandas (skambučiai, SMS...) vykdo telefonas,
             // kitas – kompiuteris
             val heard = api.hear(command.wav(), followUp)
@@ -957,11 +1001,81 @@ class JarvisService : Service() {
                 JarvisStatus.update { it.copy(error = e.message ?: e.toString()) }
                 background.execute { api.setState("idle") }
             }
-        }
+        } }
         // Išmetamas garsas, susikaupęs kol laukėme serverio ar kalbėjome
         repeat(4) { readChunk(recorder, chunk) }
         setPhase(Phase.WAITING)
-        if (more) listenForFollowUp()
+        if (takeBarge()) afterBarge(tones) else if (more) listenForFollowUp()
+    }
+
+    /**
+     * Vykdo [block] (atsakymą), o tuo metu atskira gija skaito mikrofoną ir klausosi „Hey Jarvis“:
+     * garso gija tuo metu užimta, todėl mikrofonas kitaip nebūtų skaitomas. Išgirdus – Jarvis nutyla.
+     */
+    private fun <T> watchWhileSpeaking(recorder: AudioRecord, block: () -> T): T {
+        if (!prefs.bargeIn || bargeBroken || !prefs.speakReplies) return block()
+        val stop = AtomicBoolean(false)
+        val watcher = Thread({
+            val buf = ShortArray(WakeWordDetector.CHUNK)
+            while (!stop.get() && running.get()) {
+                var off = 0
+                while (off < buf.size && !stop.get()) {
+                    val n = recorder.read(buf, off, buf.size - off)
+                    if (n <= 0) return@Thread
+                    off += n
+                }
+                if (!stop.get()) bargeFeed(buf)
+            }
+        }, "jarvis-barge-in")
+        watcher.start()
+        try {
+            return block()
+        } finally {
+            stop.set(true)
+            watcher.join(1000)
+        }
+    }
+
+    /** Vienas mikrofono gabalas, kol Jarvis kalba: ar tai „Hey Jarvis“ (pertraukimas)? */
+    private fun bargeFeed(chunk: ShortArray) {
+        if (!prefs.bargeIn || bargeBroken || barged.get()) return
+        if (JarvisStatus.state.value.phase != Phase.SPEAKING) {
+            bargeGate.reset()
+            return
+        }
+        val det = bargeDetector ?: try {
+            WakeWordDetector(this).also { bargeDetector = it }
+        } catch (e: Exception) {
+            Log.e(TAG, "barge detector", e)
+            bargeBroken = true
+            return
+        }
+        val score = det.process(chunk)
+        // Jarvio balsas garsiakalbyje kelia triukšmo lygį: pertraukia tik aiškiai garsesnis „Hey Jarvis“
+        if (bargeGate.feed(score, CommandRecorder.rms(chunk), max(prefs.threshold, BARGE_MIN_SCORE))) {
+            Log.i(TAG, "Pertraukta kalbant ($score)")
+            WakeLog.add(this, "Pertraukta kalbant: „Hey Jarvis“ %.2f".format(score))
+            barged.set(true)
+            ReplyPlayer.hush()
+            phoneSpeech?.hush()
+        }
+    }
+
+    /** Ar atsakymas buvo pertrauktas; kartu vėl leidžia groti garsą. */
+    private fun takeBarge(): Boolean {
+        val was = barged.getAndSet(false)
+        ReplyPlayer.unhush()
+        bargeGate.reset()
+        bargeDetector?.reset()
+        return was
+    }
+
+    /** Po pertraukimo: pyptelėjimas ir klausomės komandos be „Jarvis“ (tyla ar „užteks“ – pabaiga). */
+    private fun afterBarge(tones: ToneGenerator) {
+        if (!running.get()) return
+        tones.startTone(ToneGenerator.TONE_PROP_ACK, 80)
+        followUpNext.set(true)
+        listenNow.set(true)
     }
 
     private fun readChunk(recorder: AudioRecord, chunk: ShortArray): Boolean {
@@ -1034,6 +1148,8 @@ class JarvisService : Service() {
         private const val CHANNEL_ID = "jarvis_listening"
         private const val NOTIFICATION_ID = 1
         private const val HOME_SYNC_MS = 30 * 60_000L
+        // Pertraukimas kalbant: „Hey Jarvis“ tikimybė bent tokia (net jei pažadinimo slenkstis žemesnis)
+        private const val BARGE_MIN_SCORE = 0.6f
         // Dažnos frazės be kompiuterio: įgarsinamos Gemini iš anksto, kol kompiuteris dar pasiekiamas
         private val OFFLINE_PHRASES: List<String>
             get() = Thinking.ALL + listOf("Laikmatis baigėsi.", HomeRemote.AWAY,

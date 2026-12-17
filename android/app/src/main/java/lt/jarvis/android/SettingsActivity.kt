@@ -30,6 +30,7 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var prefs: Prefs
     private lateinit var serverUrl: EditText
     private lateinit var token: EditText
+    private lateinit var cloudUrl: EditText
     private lateinit var anthropicKey: EditText
     private lateinit var geminiKey: EditText
     private lateinit var geminiVoice: EditText
@@ -56,6 +57,7 @@ class SettingsActivity : AppCompatActivity() {
 
         serverUrl = findViewById(R.id.serverUrl)
         token = findViewById(R.id.token)
+        cloudUrl = findViewById(R.id.cloudUrl)
         anthropicKey = findViewById(R.id.anthropicKey)
         geminiKey = findViewById(R.id.geminiKey)
         geminiVoice = findViewById(R.id.geminiVoice)
@@ -71,6 +73,7 @@ class SettingsActivity : AppCompatActivity() {
 
         serverUrl.setText(prefs.serverUrl)
         token.setText(prefs.token)
+        cloudUrl.setText(prefs.cloudUrl)
         anthropicKey.setText(prefs.anthropicKey)
         geminiKey.setText(prefs.geminiKey)
         geminiVoice.setText(prefs.geminiVoice)
@@ -80,6 +83,9 @@ class SettingsActivity : AppCompatActivity() {
         val followUp = findViewById<Switch>(R.id.followUp)
         followUp.isChecked = prefs.followUp
         followUp.setOnCheckedChangeListener { _, on -> prefs.followUp = on }
+        val bargeIn = findViewById<Switch>(R.id.bargeIn)
+        bargeIn.isChecked = prefs.bargeIn
+        bargeIn.setOnCheckedChangeListener { _, on -> prefs.bargeIn = on }
 
         wakeMode.check(if (prefs.wakeMode == Prefs.WAKE_HEY) R.id.wakeHey else R.id.wakeName)
         heyOptions.visibility = if (prefs.wakeMode == Prefs.WAKE_HEY) View.VISIBLE else View.GONE
@@ -190,6 +196,8 @@ class SettingsActivity : AppCompatActivity() {
             prefs.serverUrl = url
             prefs.token = tok
         }
+        val cloud = cloudUrl.text.toString().trim()
+        if (cloud.isEmpty() || cloud.startsWith("https://")) prefs.cloudUrl = cloud
         val key = anthropicKey.text.toString().trim()
         if (key.isEmpty() || key.startsWith("sk-ant-")) prefs.anthropicKey = key
         prefs.geminiKey = geminiKey.text.toString()
@@ -206,6 +214,11 @@ class SettingsActivity : AppCompatActivity() {
     private fun saveAndTest() {
         prefs.serverUrl = serverUrl.text.toString()
         prefs.token = token.text.toString()
+        prefs.cloudUrl = cloudUrl.text.toString()
+        if (prefs.cloudUrl.isNotEmpty() && !prefs.cloudUrl.startsWith("https://")) {
+            saveResult.text = "Debesies adresas turi prasidėti https://"
+            return
+        }
         if (!prefs.isConfigured) {
             saveResult.text = "Adresas turi prasidėti http:// arba https://, o slaptažodis būti bent 24 simbolių."
             return
@@ -213,11 +226,21 @@ class SettingsActivity : AppCompatActivity() {
         saveResult.text = "Tikrinama..."
         lifecycleScope.launch {
             val message = withContext(Dispatchers.IO) {
-                try {
+                val pc = try {
                     JarvisApi(prefs.serverUrl, prefs.token).health()
                     "✓ Serveris pasiekiamas, slaptažodis tinka."
                 } catch (e: Exception) {
                     "✗ ${e.message}"
+                }
+                if (!prefs.hasCloud) {
+                    pc
+                } else {
+                    pc + "\n" + try {
+                        JarvisApi(prefs.cloudUrl, prefs.token).health()
+                        "✓ Jarvis debesyje pasiekiamas."
+                    } catch (e: Exception) {
+                        "✗ Debesis: ${e.message}"
+                    }
                 }
             }
             saveResult.text = message

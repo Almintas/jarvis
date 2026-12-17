@@ -14,6 +14,22 @@ class Prefs(context: Context) {
         get() = sp.getString("token", "") ?: ""
         set(v) = sp.edit().putString("token", v.trim()).apply()
 
+    /**
+     * Jarvio serveris debesyje (JARVIS_ROLE=cloud), pvz. https://jarvis.up.railway.app. Kai kompiuteris išjungtas,
+     * telefonas klausia jo (Claude, atmintis, užrašai, priminimai). Slaptažodis tas pats JARVIS_TOKEN.
+     */
+    var cloudUrl: String
+        get() = sp.getString("cloud_url", "") ?: ""
+        set(v) = sp.edit().putString("cloud_url", v.trim().trimEnd('/')).apply()
+
+    val hasCloud: Boolean
+        get() = cloudUrl.startsWith("https://") && token.length >= 24
+
+    /** Paskutinis debesies serverio pranešimas, jau parodytas telefone (numeracija kita nei kompiuterio). */
+    var lastCloudAlertId: Long
+        get() = sp.getLong("last_cloud_alert_id", -1L)
+        set(v) = sp.edit().putLong("last_cloud_alert_id", v).apply()
+
     /** Siurblio ir televizoriaus nustatymai iš kompiuterio (GET /home/devices), kad veiktų ir be jo. */
     var homeDevices: String
         get() = sp.getString("home_devices", "{}") ?: "{}"
@@ -93,6 +109,11 @@ class Prefs(context: Context) {
     var followUp: Boolean
         get() = sp.getBoolean("follow_up", true)
         set(v) = sp.edit().putBoolean("follow_up", v).apply()
+
+    /** Kol Jarvis kalba, „Hey Jarvis“ / „Jarvis“ jį nutildo ir klausosi naujos komandos. */
+    var bargeIn: Boolean
+        get() = sp.getBoolean("barge_in", true)
+        set(v) = sp.edit().putBoolean("barge_in", v).apply()
 
     /** Naujas žinutes (Messenger, Discord ir kt.) perskaityti balsu iš karto, kai jos ateina. */
     var announceMessages: Boolean

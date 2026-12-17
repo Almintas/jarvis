@@ -96,6 +96,11 @@ class Settings:
     backup_password: str = ""
     backup_dir: str = ""
     backup_hours: int = 24
+    # „pc“ – kompiuteris (numatyta); „cloud“ – serveris debesyje, veikiantis ir išjungus kompiuterį
+    role: str = "pc"
+    # Kompiuteryje: debesies serverio adresas ir slaptažodis atminties, užrašų ir priminimų sinchronizacijai
+    cloud_url: str = ""
+    cloud_token: str = ""
 
 
 def _path(value: str) -> Path:
@@ -119,12 +124,26 @@ def load_settings(env_file: Path | None = None) -> Settings:
     if brain == "api" and not os.environ.get("ANTHROPIC_API_KEY"):
         raise ConfigError("JARVIS_BRAIN=api, bet .env faile nėra ANTHROPIC_API_KEY.")
 
+    role = os.environ.get("JARVIS_ROLE", "pc").strip().lower() or "pc"
+    if role not in ("pc", "cloud"):
+        raise ConfigError("JARVIS_ROLE turi būti 'pc' (kompiuteris) arba 'cloud' (serveris debesyje).")
+    cloud = role == "cloud"
+    # Debesyje (Railway, Fly.io) prievadą nurodo pati platforma per PORT, o klausytis reikia visų adresų
+    default_host = "0.0.0.0" if cloud else "127.0.0.1"
+    default_port = os.environ.get("PORT", "8765") if cloud else "8765"
+    cloud_url = os.environ.get("JARVIS_CLOUD_URL", "").strip().rstrip("/")
+    if cloud_url and not cloud_url.startswith("https://"):
+        raise ConfigError("JARVIS_CLOUD_URL turi prasidėti https:// (slaptažodis nesiunčiamas nešifruotai).")
+
     return Settings(
+        role=role,
+        cloud_url=cloud_url,
+        cloud_token=os.environ.get("JARVIS_CLOUD_TOKEN", "").strip() or token,
         token=token,
         brain=brain,
         model=os.environ.get("JARVIS_MODEL", "claude-opus-5-5"),
-        host=os.environ.get("JARVIS_HOST", "127.0.0.1"),
-        port=int(os.environ.get("JARVIS_PORT", "8765")),
+        host=os.environ.get("JARVIS_HOST", default_host),
+        port=int(os.environ.get("JARVIS_PORT", default_port)),
         apps_file=_path(os.environ.get("JARVIS_APPS_FILE", "config/apps.json")),
         log_file=_path(os.environ.get("JARVIS_LOG_FILE", "logs/actions.jsonl")),
         sites_file=_path(os.environ.get("JARVIS_SITES_FILE", "config/sites.json")),

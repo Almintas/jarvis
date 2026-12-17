@@ -408,6 +408,7 @@ jarvis/
   faces.py             Savininko veido atpažinimas ir pasisveikinimas prisėdus
   personality.py       Charakteris: humoras pagal nuotaiką, pasisveikinimai
   config.py            Nustatymai iš .env
+  cloud.py             Serveris debesyje (JARVIS_ROLE=cloud) ir sinchronizacija su kompiuteriu
   run.py               Prižiūrėtojas: serveris + balsas viename lange, perleidimas nulūžus, savaiminis atnaujinimas
   updater.py           Atnaujinimas iš GitHub: git pull, paketai, testai, grąžinimas nepavykus
   backup.py            Užšifruotos atsarginės kopijos (GitHub ar OneDrive) ir atkūrimas
@@ -418,6 +419,7 @@ jarvis.bat             Paleidžia viską (python -m jarvis.run)
   tools/routines.py    Rutinos („darbo režimas“, config/routines.json)
 config/apps.json       Leidžiamų programų sąrašas
 tests/                 Testai (pytest)
+Dockerfile             Serveris debesyje (Railway, Fly.io ar kitur)
 ```
 
 ## Paleidimas (Windows)
@@ -654,6 +656,9 @@ Kol Jarvis kalba, jį galima pertraukti, nelaukiant, kol baigs:
 - „Jarvis“ režime (vaizdo plokštė) kalbant Whisper kas ~0,8 s atpažįsta paskutines 3 s garso; „Hey Jarvis“
   režime (procesorius) klausosi „Hey Jarvis“ modelis.
 - Išjungti: `JARVIS_BARGE_IN=0` `.env` faile.
+- **Telefone**: kol Jarvis kalba, sakykite **„Hey Jarvis“** – jis nutyla, pyptelėja ir klausosi komandos be vardo
+  (tyla ar „užteks“ – pabaiga). Klausosi telefono „Hey Jarvis“ modelis, abiem pažadinimo režimais ir be kompiuterio.
+  Išjungti: ⚙ → **Pertraukti kalbant**.
 
 ### Reaguoja tik į jūsų balsą
 
@@ -730,6 +735,40 @@ Siurblį ir televizorių galima valdyti ir ne namie: telefonas siunčia komandą
 
 Kompiuteris turi būti įjungtas (ne užmigęs). Jei jis išjungtas, telefonas namie siurblį ir televizorių valdo pats, o ne namie pasako, kad be kompiuterio negali, užuot ilgai bandęs prisijungti. Kad kompiuteris neužmigtų, kol esate išvykę: *Parametrai → Sistema → Maitinimas → Ekranas ir miego režimas → Užmigdyti: niekada* (kai įjungtas į elektros tinklą).
 
+## Serveris debesyje (veikia išjungus kompiuterį)
+
+Jarvio branduolį galima paleisti ir serveryje internete. Tada išjungus kompiuterį telefonas vis tiek kalbasi su tikru Jarviu: Claude, ta pati atmintis, užrašai ir pirkinių sąrašai, priminimai, orai, kalendorius ir paštas. Kompiuterio valdyti (programų, langų, ekrano) debesis negali, o siurblį ir televizorių namie valdo pats telefonas, kaip ir anksčiau.
+
+| Kas | Kompiuteris įjungtas | Kompiuteris išjungtas, debesis veikia |
+|---|---|---|
+| Klausimai, paieška internete | kompiuteris | debesis (Claude) |
+| Atmintis, užrašai, sąrašai | kompiuteris | debesis; vėliau automatiškai persikelia į kompiuterį |
+| Priminimai | sako kompiuteris | debesis atsiunčia į telefoną |
+| Programos, langai, ekranas | kompiuteris | negalima („kompiuteris išjungtas“) |
+| Siurblys, televizorius | kompiuteris | telefonas namų Wi-Fi |
+| Home Assistant | kompiuteris | debesis, jei HA pasiekiamas iš interneto (pvz. Nabu Casa) |
+| Automatizacijos | kompiuteris | neveikia |
+
+**Kaip veikia sinchronizacija.** Kompiuteris kas minutę pasiima iš debesies, kas ten pasikeitė (pvz. telefonas be kompiuterio įsiminė faktą ar papildė pirkinių sąrašą), pritaiko sau ir nusiunčia debesiui savo atmintį, užrašus ir priminimus. Kol kompiuteris įjungtas, priminimus sako jis, o debesis tyli, todėl niekas nepasakoma du kartus. Kompiuteriui išsijungus (3 min. be ryšio), priminimus į telefoną siunčia debesis.
+
+### Paleidimas
+
+Repozitorijoje yra `Dockerfile` ir `railway.json`, todėl tinka bet kuri Docker platforma (Railway, Fly.io, savas serveris). Reikia nuolatinio disko, prijungto prie `/data` (ten atmintis, užrašai, priminimai ir žurnalas).
+
+1. Sukurkite paslaugą iš šios GitHub repozitorijos ir prijunkite diską (volume) prie `/data`.
+2. Nustatykite kintamuosius:
+   - `JARVIS_TOKEN` – tas pats slaptažodis kaip kompiuterio `.env` faile;
+   - Claude: `CLAUDE_CODE_OAUTH_TOKEN` (jūsų Claude Pro/Max planas, nemokamai: kompiuteryje paleiskite `claude setup-token` ir nukopijuokite raktą) **arba** `JARVIS_BRAIN=api` ir `ANTHROPIC_API_KEY`;
+   - nebūtina: `JARVIS_HA_URL` ir `JARVIS_HA_TOKEN` (tik jei Home Assistant pasiekiamas iš interneto), `JARVIS_CITY`, `JARVIS_CALENDAR_ICS`, `JARVIS_GMAIL_ADDRESS`, `JARVIS_GMAIL_APP_PASSWORD`, `JARVIS_NTFY_TOPIC` – kaip kompiuteryje.
+   `JARVIS_ROLE=cloud`, laiko juosta (Vilnius) ir prievadas jau nustatyti `Dockerfile`.
+3. Įjunkite viešą HTTPS adresą (Railway: *Settings → Networking → Generate Domain*), pvz. `https://jarvis.up.railway.app`. Kiekviena užklausa vis tiek reikalauja slaptažodžio.
+4. Kompiuterio `.env` faile įrašykite `JARVIS_CLOUD_URL=https://jarvis.up.railway.app` ir perkraukite Jarvį: prasidės sinchronizacija.
+5. Telefone: ⚙ → **Jarvis debesyje** → tas pats adresas → **Išsaugoti ir patikrinti**.
+
+Kaina: Railway Hobby planas apie 5 $ per mėnesį (jame jau įskaičiuota 5 $ naudojimo; Jarvis serveris telpa į tai). Claude per Pro planą papildomai nekainuoja.
+
+Saugumas: debesies serveryje nėra jokių kompiuterio valdymo įrankių, jis neturi prieigos prie jūsų kompiuterio ar namų tinklo. Slaptažodis lyginamas kaip ir kompiuteryje, `/docs` išjungtas, adresas tik HTTPS (`JARVIS_CLOUD_URL` su `http://` atmetamas).
+
 ## Telefonas (Android)
 
 Samsung S25 programėlė fone klausosi „Hey Jarvis“ ir siunčia komandas šiam serveriui per Tailscale. Diegimas ir nustatymai: [android/README.md](android/README.md).
@@ -766,6 +805,8 @@ Visos užklausos privalo turėti antraštę `Authorization: Bearer <JARVIS_TOKEN
 | `POST` | `/security/arm`, `/security/disarm` | Įjungti / išjungti apsaugą |
 | `GET` | `/security/photos/<vardas>.jpg` | Apsaugos nuotrauka (JPEG) |
 | `GET` | `/health` | Patikrina, ar serveris veikia |
+| `GET` | `/sync/pull` | Tik debesyje: kas pasikeitė nuo paskutinės kompiuterio būsenos (`{"hash", "changes"}`) |
+| `POST` | `/sync/push` | Tik debesyje: kompiuterio būsena `{"state", "if_hash"}`; 409 – debesyje yra naujų pakeitimų |
 | `GET` | `/activity` | Ar Jarvis dabar užsiėmęs: `{"busy": false, "idle_s": 312.5}` (prižiūrėtojas neperkrauna vidury pokalbio) |
 | `GET` | `/log?n=50` | Paskutiniai žurnalo įrašai |
 | `GET` | `/hud` | Ekrano puslapis (vienintelis be slaptažodžio, slaptažodį klausia pats) |

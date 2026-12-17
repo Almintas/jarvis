@@ -31,4 +31,11 @@ class PhoneTranslatorTest {
         assertTrue(Conversation.isGoodbye("gerai, ačiū"))
         assertFalse(Conversation.isGoodbye("ačiū, o rytoj?"))
     }
+
+    @Test
+    fun stopAfterInterrupt() {
+        assertTrue(Conversation.isGoodbye("Užteks."))
+        assertTrue(Conversation.isGoodbye("Jarvis, gana"))
+        assertFalse(Conversation.isGoodbye("užteks lietaus, o rytoj?"))
+    }
 }
