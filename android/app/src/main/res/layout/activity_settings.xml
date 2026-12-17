@@ -323,6 +323,13 @@
             android:layout_marginTop="8dp"
             android:text="Pokalbis be pažadinimo: po atsakymo dar kelias sekundes klausytis" />
 
+        <Switch
+            android:id="@+id/bargeIn"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="Pertraukti kalbant: „Hey Jarvis“ nutildo atsakymą ir klausosi naujos komandos" />
+
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"

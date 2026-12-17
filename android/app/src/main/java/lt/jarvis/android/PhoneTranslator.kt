@@ -113,6 +113,8 @@ object Conversation {
         "aciu", "aciu labai", "labai aciu", "dekui", "dekoju", "viskas", "viskas aciu", "aciu viskas", "tiek", "tiek to",
         "nieko", "nieko nereikia", "nebereikia", "gerai", "gerai aciu", "ok", "okei", "puiku", "puiku aciu",
         "ne", "ne aciu", "ne nereikia", "gali eiti", "nesvarbu",
+        // Pertraukus kalbant: „užteks“, „gana“ – tiesiog nutilti
+        "uzteks", "uzteks aciu", "gana", "gana aciu", "tylek", "nutilk", "stop", "sustok", "pakaks",
     )
 
     fun isGoodbye(text: String): Boolean =

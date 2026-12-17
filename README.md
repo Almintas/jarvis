@@ -562,6 +562,9 @@ Kol Jarvis kalba, jį galima pertraukti, nelaukiant, kol baigs:
 - „Jarvis“ režime (vaizdo plokštė) kalbant Whisper kas ~0,8 s atpažįsta paskutines 3 s garso; „Hey Jarvis“
   režime (procesorius) klausosi „Hey Jarvis“ modelis.
 - Išjungti: `JARVIS_BARGE_IN=0` `.env` faile.
+- **Telefone**: kol Jarvis kalba, sakykite **„Hey Jarvis“** – jis nutyla, pyptelėja ir klausosi komandos be vardo
+  (tyla ar „užteks“ – pabaiga). Klausosi telefono „Hey Jarvis“ modelis, abiem pažadinimo režimais ir be kompiuterio.
+  Išjungti: ⚙ → **Pertraukti kalbant**.
 
 ### Reaguoja tik į jūsų balsą
 
