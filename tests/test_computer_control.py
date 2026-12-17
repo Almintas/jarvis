@@ -150,11 +150,15 @@ def test_command_with_full_path_is_blocked():
     assert desktop.typed == ["Rytoj bash kursas, cmd ir sc santrumpos"]
 
 
-def test_no_typing_into_task_manager():
-    c, desktop = computer([Window(30, "Create new task", 905, "Taskmgr.exe")])
-    with pytest.raises(ToolError):
-        c.act("type", text="notepad")
-    assert desktop.typed == []
+def test_task_manager_typing_allowed_but_not_run_new_task():
+    c, desktop = computer([Window(30, "Task Manager", 905, "Taskmgr.exe")])
+    c.act("type", text="chrome")
+    assert desktop.typed == ["chrome"]
+    for title in ("Create new task", "Kurti naują užduotį"):
+        c, desktop = computer([Window(31, title, 905, "Taskmgr.exe")])
+        with pytest.raises(ToolError, match="naują užduotį"):
+            c.act("type", text="notepad")
+        assert desktop.typed == []
 
 
 def test_plus_key_alone():

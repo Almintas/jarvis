@@ -26,6 +26,7 @@ from typing import Any, Callable
 
 from .base import Tool, ToolError, ToolText, tool
 from .desktop import VK, Desktop
+from .windows import normalize
 from .screen import Rect, _default_grab, active_monitor, monitors, order_monitors, to_jpeg
 
 # Anthropic rekomenduoja ~1280×800: pakanka smulkiam tekstui, o koordinatės tikslesnės nei didelėje nuotraukoje
@@ -40,9 +41,9 @@ NO_INPUT = {
     "windowsterminal.exe", "regedit.exe", "mmc.exe", "powershell_ise.exe", "wt.exe", "mintty.exe",
     # Start meniu paieška paleidžia ir komandas su argumentais; programoms atidaryti yra open_program
     "searchhost.exe", "searchapp.exe", "startmenuexperiencehost.exe",
-    # Užduočių tvarkyklės „Vykdyti naują užduotį“ paleidžia bet kokią komandą
-    "taskmgr.exe",
 }
+# Užduočių tvarkyklėje rašyti galima (paieška), bet ne „Vykdyti naują užduotį“ lange: jis paleidžia bet kokią komandą
+NO_INPUT_TITLES = {"taskmgr.exe": ("new task", "nauja uzduoti", "nauja uzduotis")}
 # Tekstas, panašus į komandą (pvz. įvestas į Explorer adreso juostą), nerašomas jokiame lange
 COMMAND_LIKE = re.compile(
     r"^\s*(cmd|powershell|pwsh|wsl|bash|mshta|rundll32|regsvr32|wscript|cscript|certutil|bitsadmin|reg|sc|"
@@ -198,6 +199,10 @@ class ComputerControl:
 
     def _check_input_allowed(self) -> None:
         win = self.desktop.foreground()
+        blocked_titles = NO_INPUT_TITLES.get(win.process.lower(), ()) if win is not None else ()
+        if win is not None and any(t in normalize(win.title) for t in blocked_titles):
+            raise ToolError("Aktyvus „Vykdyti naują užduotį“ langas: per jį paleidžiamos komandos, todėl į jį "
+                            "nerašau. Programoms atidaryti naudok open_program.")
         if win is not None and win.process.lower() in NO_INPUT:
             raise ToolError(
                 f"Aktyvus langas – {win.process} (terminalas ar sistemos įrankis). Saugumo sumetimais į jį "
