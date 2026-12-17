@@ -33,6 +33,11 @@ class Desktop(Protocol):
     def close(self, hwnd: int) -> None: ...
     def minimize(self, hwnd: int) -> None: ...
     def maximize(self, hwnd: int) -> None: ...
+    # Langų išdėstymas (layout.py): ribos fiziniais pikseliais, visų ekranų koordinatėmis
+    def restore(self, hwnd: int) -> None: ...
+    def rect(self, hwnd: int) -> tuple[int, int, int, int] | None: ...
+    def is_maximized(self, hwnd: int) -> bool: ...
+    def place(self, hwnd: int, rect: tuple[int, int, int, int]) -> None: ...
 
 
 # Virtualūs klavišų kodai (https://learn.microsoft.com/windows/win32/inputdev/virtual-key-codes)
@@ -73,7 +78,7 @@ class UnsupportedDesktop:
     def _no(self, *_a, **_k):
         raise ToolError("Šis veiksmas veikia tik Windows kompiuteryje.")
 
-    press = type_text = focus = close = minimize = maximize = _no
+    press = type_text = focus = close = minimize = maximize = restore = place = _no
     mouse_move = mouse_button = mouse_scroll = _no
 
     def windows(self) -> list[Window]:
@@ -81,6 +86,12 @@ class UnsupportedDesktop:
 
     def foreground(self) -> Window | None:
         return None
+
+    def rect(self, hwnd: int):
+        return None
+
+    def is_maximized(self, hwnd: int) -> bool:
+        return False
 
 
 def _process_name(pid: int) -> str:
@@ -285,6 +296,61 @@ class WinDesktop:
 
     def maximize(self, hwnd: int) -> None:
         self.user32.ShowWindow(self.wt.HWND(hwnd), self.SW_MAXIMIZE)
+
+    def restore(self, hwnd: int) -> None:
+        self.user32.ShowWindow(self.wt.HWND(hwnd), self.SW_RESTORE)
+
+    def is_maximized(self, hwnd: int) -> bool:
+        return bool(self.user32.IsZoomed(self.wt.HWND(hwnd)))
+
+    def _dpi_aware(self):
+        """Fizinės koordinatės (kaip monitors() ir ekrano nuotraukos), kad ir koks Windows mastelis."""
+        self.user32.SetThreadDpiAwarenessContext.restype = self.ctypes.c_void_p
+        self.user32.SetThreadDpiAwarenessContext.argtypes = (self.ctypes.c_void_p,)
+        return self.user32.SetThreadDpiAwarenessContext(self.ctypes.c_void_p(-4))  # PER_MONITOR_AWARE_V2
+
+    def _dpi_restore(self, old) -> None:
+        if old:
+            self.user32.SetThreadDpiAwarenessContext(self.ctypes.c_void_p(old))
+
+    def _rects(self, hwnd):
+        """(lango ribos, matomos ribos be nematomo šešėlio rėmelio)."""
+        r, f = self.wt.RECT(), self.wt.RECT()
+        h = self.wt.HWND(hwnd)
+        if not self.user32.GetWindowRect(h, self.ctypes.byref(r)):
+            return None
+        if self.dwmapi.DwmGetWindowAttribute(h, 9, self.ctypes.byref(f), self.ctypes.sizeof(f)):  # EXTENDED_FRAME
+            f = r
+        return (r.left, r.top, r.right, r.bottom), (f.left, f.top, f.right, f.bottom)
+
+    def rect(self, hwnd: int):
+        old = self._dpi_aware()
+        try:
+            found = self._rects(hwnd)
+        finally:
+            self._dpi_restore(old)
+        return found[1] if found else None
+
+    def place(self, hwnd: int, rect: tuple[int, int, int, int]) -> None:
+        """Padeda langą į rect (matomos ribos). Išdidintas ar sumažintas langas pirmiausia atstatomas."""
+        h = self.wt.HWND(hwnd)
+        if self.user32.IsZoomed(h) or self.user32.IsIconic(h):
+            self.user32.ShowWindow(h, self.SW_RESTORE)
+        old = self._dpi_aware()
+        try:
+            found = self._rects(hwnd)
+            # Windows 10/11 langai turi nematomą ~7 px rėmelį: be jo pataisos tarp langų liktų tarpai
+            if found:
+                (wl, wt, wr, wb), (fl, ft, fr, fb) = found
+                dl, dt, dr, db = fl - wl, ft - wt, wr - fr, wb - fb
+            else:
+                dl = dt = dr = db = 0
+            left, top, right, bottom = rect
+            left, top, right, bottom = left - dl, top - dt, right + dr, bottom + db
+            SWP_NOZORDER, SWP_NOACTIVATE = 0x0004, 0x0010
+            self.user32.SetWindowPos(h, None, left, top, right - left, bottom - top, SWP_NOZORDER | SWP_NOACTIVATE)
+        finally:
+            self._dpi_restore(old)
 
 
 def default_desktop() -> Desktop:

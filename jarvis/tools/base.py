@@ -66,6 +66,8 @@ class Toolbox:
         self.matchers: list = []
         # Atpažintojai, tikrinami paskutiniai, kai niekas kitas neatpažino (pvz. „atidaryk <bet kuri programa>“)
         self.fallbacks: list = []
+        # UndoLog („Jarvis, atšauk“): įsimena, kaip atšaukti kiekvieną sėkmingą veiksmą
+        self.undo = None
 
     def add(self, *tools: Tool) -> None:
         for t in tools:
@@ -79,6 +81,17 @@ class Toolbox:
         return {d["name"] for d in self.definitions()}
 
     def run(self, name: str, args: dict[str, Any]) -> str:
+        undo = self.undo
+        state = undo.before(name, args) if undo is not None else None
+        result = self._run(name, args)
+        if undo is not None:
+            try:
+                undo.after(name, args, state)
+            except Exception:  # atšaukimo įsiminimas niekada neturi sugadinti paties veiksmo
+                pass
+        return result
+
+    def _run(self, name: str, args: dict[str, Any]) -> str:
         if name in ("launch_app", "close_app") and name in self.names:
             return self.launcher.run(name, str(args.get("app_id", "")))
         found = self.extra.get(name)

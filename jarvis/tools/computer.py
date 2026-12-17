@@ -275,7 +275,7 @@ class ComputerControl:
         else:
             raise ToolError(f"Nežinomas veiksmas: {action}")
         self._sleep(SETTLE_S)
-        return self.screenshot(done)
+        return self.screenshot(f"{done} Patikrink vaizde, ar pavyko, prieš darydamas kitą žingsnį.")
 
     def tool(self) -> Tool:
         return tool(

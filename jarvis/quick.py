@@ -98,7 +98,7 @@ _add("power_control", {"action": "restart", "confirmed": False},
 _add("power_control", {"action": "confirm", "confirmed": False},
      "taip", "taip isjunk", "taip perkrauk", "patvirtinu", "tikrai", "taip tikrai", "jo", "yes")
 _add("power_control", {"action": "cancel", "confirmed": False},
-     "atsauk isjungima", "atsauk", "neisjunk", "neisjunk kompiuterio", "atsauk perkrovima", "nereikia isjungti")
+     "atsauk isjungima", "neisjunk", "neisjunk kompiuterio", "atsauk perkrovima", "nereikia isjungti")
 _add("discord_control", {"action": "mute"},
      "nutildyk mikrofona", "isjunk mikrofona", "ijunk mikrofona", "nutildyk mane", "discord mute",
      "isjunk mikrofona discord", "ijunk mikrofona discord", "nutildyk discord mikrofona", "mute discord")

@@ -145,6 +145,45 @@ def monitors() -> list[Rect]:
     return order_monitors(found)
 
 
+def work_areas() -> list[tuple[Rect, Rect]]:
+    """(monitorius, darbo sritis be užduočių juostos) fiziniais pikseliais, ta pačia tvarka kaip monitors().
+    Ne Windows sistemoje – tuščias sąrašas."""
+    if sys.platform != "win32":
+        return []
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class MONITORINFO(ctypes.Structure):
+            _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT),
+                        ("rcWork", wintypes.RECT), ("dwFlags", wintypes.DWORD)]
+
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        user32.SetThreadDpiAwarenessContext.restype = ctypes.c_void_p
+        user32.SetThreadDpiAwarenessContext.argtypes = (ctypes.c_void_p,)
+        user32.GetMonitorInfoW.argtypes = (wintypes.HANDLE, ctypes.POINTER(MONITORINFO))
+        found: dict[Rect, Rect] = {}
+        proc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HANDLE, wintypes.HDC, ctypes.POINTER(wintypes.RECT),
+                                  wintypes.LPARAM)
+
+        def each(mon, _hdc, _rect, _data):
+            info = MONITORINFO(cbSize=ctypes.sizeof(MONITORINFO))
+            if user32.GetMonitorInfoW(mon, ctypes.byref(info)):
+                m, w = info.rcMonitor, info.rcWork
+                found[(m.left, m.top, m.right, m.bottom)] = (w.left, w.top, w.right, w.bottom)
+            return True
+
+        old = user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))  # PER_MONITOR_AWARE_V2
+        try:
+            user32.EnumDisplayMonitors(None, None, proc(each), 0)
+        finally:
+            if old:
+                user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(old))
+    except (OSError, AttributeError):
+        return []
+    return [(m, found[m]) for m in order_monitors(list(found))]
+
+
 def order_monitors(rects: list[Rect]) -> list[Rect]:
     """Pagrindinis (su tašku 0, 0) – pirmas, kiti iš kairės į dešinę, iš viršaus į apačią."""
     primary = [r for r in rects if r[0] <= 0 < r[2] and r[1] <= 0 < r[3]][:1]

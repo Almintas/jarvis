@@ -270,6 +270,8 @@ class CommandRouter:
                 reply = self.near_miss(text)
             return reply
         tool, app_id = found
+        undo = getattr(self.toolbox, "undo", None)
+        undo_state = undo.before("launch_app", {"app_id": app_id}) if undo is not None else None
         try:
             if tool == "launch_app":
                 app = self.launcher.launch(app_id)
@@ -287,6 +289,8 @@ class CommandRouter:
             return Reply(f"Atsiprašau, {exc}", [entry])
         entry = {"tool": tool, "app_id": app_id, "ok": True, "via": "router"}
         self.log.write("tool_call", request=text, **entry)
+        if undo is not None and (tool == "launch_app" or was_running):
+            undo.after(tool, {"app_id": app_id}, undo_state)  # „Jarvis, atšauk“
         if self.personality is not None and (tool == "launch_app" or was_running):
             reply = self.personality.spice(reply, "launch" if tool == "launch_app" else "close", app_id)
         return Reply(reply, [entry])
