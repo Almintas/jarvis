@@ -35,6 +35,11 @@ import httpx
 
 from .google import Calendar, Gmail, _decode, _logout, _weekday_acc
 from .lt import clock, plain
+
+
+def plain_text(text: str) -> str:
+    """„Apmokėjimas – Wolt“ -> „apmokejimas wolt“ (mažosios raidės, be lietuviškų ženklų, tarpai išlieka)."""
+    return " ".join(p for p in (plain(w) for w in text.split()) if p)
 from .tools.base import Tool, ToolError, tool
 from .tools.confirm import Confirmations
 
@@ -487,6 +492,16 @@ SHOPS = {
     "tickets": ("bilietų svetainės", "https://www.bilietai.lt/", "bilietai.lt OR site:tiketa.lt OR site:kakava.lt"),
 }
 APPROVAL_S = 180
+BROWSERS = {"chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe", "chrome", "msedge", "firefox"}
+# Puslapio pavadinimo (naršyklės lango antraštės) žodžiai, rodantys atsiskaitymą ar banką. Tokiame puslapyje
+# computer įrankis nespaudžia, nerašo ir nespaudžia klavišų, kol vartotojas balsu nepatvirtino pirkimo.
+CHECKOUT_WORDS = (
+    "checkout", "check out", "payment", "pay now", "place order", "order summary", "review order", "billing",
+    "atsiskait", "apmoke", "apmokej", "mokejim", "uzsakymo patvirtin", "patvirtinti uzsakym", "pirkimo patvirtin",
+    "uzsakymo apzvalg", "paypal", "paysera", "montonio", "stripe", "klarna", "3d secure", "swedbank",
+    "seb bank", "luminor", "siauliu bank", "citadele", "revolut", "neopay", "banklink", "bankinink",
+)
+CHECKOUT_EXACT = {"kasa", "3ds", "kevin", "pay"}  # tik kaip atskiri žodžiai
 
 
 class Orders:
@@ -530,6 +545,21 @@ class Orders:
                     "(naudok svetainėje išsaugotą mokėjimo būdą, kortelės duomenų neįvesk) ir pasakyk rezultatą.")
 
         return self.confirmations.ask(f"užsakyti{where}: {what}, iš viso {total} euro", approve, strict=True)
+
+    def is_approved(self) -> bool:
+        return self.approved is not None and self.clock_s() < self.approved[1]
+
+    def checkout_gate(self, window) -> str | None:
+        """computer įrankio saugiklis: apmokėjimo puslapyje veiksmai leidžiami tik po vartotojo „taip“."""
+        if window is None or getattr(window, "process", "").lower() not in BROWSERS:
+            return None
+        title = plain_text(window.title)
+        if not (any(w in title for w in CHECKOUT_WORDS) or CHECKOUT_EXACT & set(title.split())):
+            return None
+        if self.is_approved():
+            return None
+        return ("Atidarytas atsiskaitymo ar banko puslapis. Čia spausti ir rašyti galiu tik vartotojui patvirtinus "
+                "pirkimą: pirmiau kviesk request_purchase su tikslia suma ir perduok klausimą vartotojui.")
 
     def tools(self) -> list[Tool]:
         return [

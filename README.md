@@ -136,7 +136,7 @@ Skriptas veikia jūsų Google paskyroje ir be teisingo rakto nieko nedaro.
 | „surask bilietus į Žalgirio rungtynes“ | Ieško bilietai.lt, tiketa.lt ir kakava.lt, pasako datą, vietas ir kainą |
 | „atidaryk Wolt“, „atidaryk Barborą“, „atidaryk bilietus“ | Veikia be AI |
 
-Prieš paspausdamas galutinį „Užsakyti“ ar „Apmokėti“, Jarvis visada pasako, ką perka ir už kiek („Ar tikrai užsakyti per Wolt: 2 picos, iš viso 24,50 euro?“), ir tęsia tik jums pasakius „taip“. Kortelės duomenų, slaptažodžių ir patvirtinimo kodų Jarvis neįvedinėja: naudojamas svetainėje išsaugotas mokėjimo būdas, o jei banko patvirtinimo reikia, jį atliekate patys.
+Prieš paspausdamas galutinį „Užsakyti“ ar „Apmokėti“, Jarvis visada pasako, ką perka ir už kiek („Ar tikrai užsakyti per Wolt: 2 picos, iš viso 24,50 euro?“), ir tęsia tik jums pasakius „taip“. Tai užtikrinta ir programoje: kai naršyklėje atidarytas atsiskaitymo ar banko puslapis (pvz. „Checkout“, „Apmokėjimas“, „Kasa“, Paysera, Swedbank, 3D Secure), Jarvis jame nespaudžia, nerašo ir nespaudžia klavišų, kol jūs nepasakėte „taip“ (patvirtinimas galioja 3 min.). Kortelės duomenų, slaptažodžių ir patvirtinimo kodų Jarvis neįvedinėja: naudojamas svetainėje išsaugotas mokėjimo būdas, o jei banko patvirtinimo reikia, jį atliekate patys.
 
 **Kalendorius (2 min.):**
 1. Kompiuteryje atidarykite [calendar.google.com](https://calendar.google.com) → ⚙ → **Nustatymai**.

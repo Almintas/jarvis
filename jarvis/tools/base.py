@@ -71,6 +71,7 @@ class Toolbox:
         # Chrome valdymas ir bendri „Ar tikrai?“ patvirtinimai (nustato build_toolbox)
         self.chrome = None
         self.confirmations = None
+        self.computer = None
 
     def add(self, *tools: Tool) -> None:
         for t in tools:
