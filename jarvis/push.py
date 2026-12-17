@@ -31,12 +31,13 @@ TITLES = {
     "security": "Apsauga",
     "find_phone": "Telefono paieška",
     "update": "Jarvio atnaujinimas",
+    "doorbell": "Durų skambutis",
 }
 TAGS = {"reminder": "alarm_clock", "calendar": "calendar", "mail": "email", "important_mail": "email",
         "suggestion": "bulb", "vacuum": "broom",
         "job": "white_check_mark", "morning": "sunrise", "pc_health": "computer", "security": "rotating_light", "find_phone": "mag",
-        "update": "arrows_counterclockwise"}
-HIGH = {"security", "reminder", "pc_health", "find_phone", "important_mail"}
+        "update": "arrows_counterclockwise", "doorbell": "bell"}
+HIGH = {"security", "reminder", "pc_health", "find_phone", "doorbell", "important_mail"}
 
 
 class Ntfy:

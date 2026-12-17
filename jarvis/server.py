@@ -24,6 +24,7 @@ from .brain_pro import ProBrain, ProBrainError
 from .config import Settings, load_settings
 from .daily import Daily
 from .dashboard import Dashboard
+from .errands import CalendarWriter, Contacts, Errands, Mailer, Orders
 from .faces import FaceId, Greeter
 from .files import FileFinder, default_roots
 from .google import Calendar, Gmail, Google
@@ -45,6 +46,7 @@ from .tools.launch_app import AppLauncher, load_allowlist
 from .translate import LANGS, TranslateCommands, TranslateError, Translator, parse as parse_translate
 from .tv import LgTv
 from .updater import UpdateCommands, Updater
+from .home_assistant import DoorbellWatcher, HomeAssistant
 from .vacuum import Vacuum, VacuumWatcher
 from .voice.assistant import NOT_HEARD, has_words, split_wake
 from .voice.service import MAX_WAV_BYTES, BadAudio, VoiceService, read_wav
@@ -207,6 +209,34 @@ FAVICON_SVG = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><cir
 PASSIVE_POSTS = {"/presence", "/notify", "/phone/status"}
 
 
+def _build_errands(settings: Settings, toolbox: Toolbox, daily: Daily, log: ActionLog) -> Errands:
+    """Laiškai, kalendoriaus įvykiai ir užsakymai su tais pačiais „Ar tikrai?“ patvirtinimais kaip ir kiti įrankiai."""
+    from .tools.chrome import _default_open, check_url
+    from .tools.confirm import Confirmations
+
+    confirmations = getattr(toolbox, "confirmations", None)
+    if confirmations is None:
+        confirmations = Confirmations()
+        toolbox.confirmations = confirmations
+        toolbox.extra.setdefault("confirm_action", confirmations.tool())
+        toolbox.matchers.append(confirmations)
+    chrome = getattr(toolbox, "chrome", None)
+    open_url = chrome.open if chrome is not None else (lambda url: _default_open(check_url(url)))
+    data_dir = settings.data_dir or settings.log_file.parent / "data"
+    google = daily.google
+    gmail = google.gmail if google is not None else Gmail(settings.gmail_address, settings.gmail_app_password)
+    calendar = google.calendar if google is not None else None
+    mailer = Mailer(gmail, Contacts(data_dir / "contacts.json"), confirmations, open_url, log_actions=log)
+    writer = CalendarWriter(settings.calendar_script_url, settings.calendar_script_key, confirmations, open_url,
+                            data_dir, calendar=calendar, mailer=mailer, now=daily.now, log_actions=log)
+    orders = Orders(open_url, confirmations, settings.city, log_actions=log)
+    computer = getattr(toolbox, "computer", None)
+    if computer is not None:
+        # Galutinis „Užsakyti“ ar „Apmokėti“ paspaudimas užblokuotas kode, kol vartotojas nepasakė „taip“
+        computer.checkout_gate = orders.checkout_gate
+    return Errands(mailer, writer, orders)
+
+
 def create_app(
     settings: Settings,
     brain=None,
@@ -232,6 +262,7 @@ def create_app(
     backup: Backup | None = None,
     updates: UpdateCommands | None = None,
     phone: Phone | None = None,
+    home: HomeAssistant | None = None,
 ) -> FastAPI:
     hub = hub or StateHub()
     doing = Activity()  # ką Jarvis dabar daro (balsu sakoma, kol laukiama atsakymo)
@@ -254,6 +285,10 @@ def create_app(
                            settings.morning_at, log=log, google=google)
     for t in daily.tools():
         toolbox.extra.setdefault(t.name, t)
+    # Laiškų siuntimas, įvykių kūrimas ir užsakymai: siuntimas ir pirkimas – tik vartotojui pasakius „taip“
+    errands = _build_errands(settings, toolbox, daily, log)
+    for t in errands.tools():
+        toolbox.extra.setdefault(t.name, t)
     router = CommandRouter(launcher, log, toolbox, QuickCommands(toolbox.sites, toolbox.matchers))
     router.daily = daily
     # Xiaomi siurblys: „įjunk siurblį“, „siurbly, grįžk į bazę“ (neprijungtas – pasako, ką nustatyti)
@@ -274,9 +309,11 @@ def create_app(
                            camera=lambda: _camera_photos(settings.camera_index))
     # Telefonas skydelyje: ar programėlė prisijungusi, baterija, „Rasti telefoną“
     phone = phone or Phone(data_dir / "phone.json", daily.announcer)
-    for t in (vacuum.tool(), tv.tool(), health.tool(), guard.tool(), phone.tool()):
+    # Home Assistant: šviesos, šildymas, žaliuzės, spynos, kameros („įjunk šviesą virtuvėje“, „šildymas 21“)
+    home = home or HomeAssistant(settings.ha_url, settings.ha_token, data_dir)
+    for t in (vacuum.tool(), tv.tool(), health.tool(), guard.tool(), phone.tool(), home.tool()):
         toolbox.extra.setdefault(t.name, t)
-    router.home = [vacuum, tv, guard, health]
+    router.home = [vacuum, tv, guard, health, home]
     from .clarify import Clarifier
 
     # Pasitikslinimai: „Kompiuteryje ar televizoriuje?“ (tik jei televizorius nustatytas), „Ar norėjai ...?“
@@ -306,6 +343,8 @@ def create_app(
     if settings.ntfy_topic:
         daily.announcer.listeners.append(Ntfy(settings.ntfy_topic, settings.ntfy_server, parse_kinds(settings.ntfy_kinds)))
     vacuum_watch = VacuumWatcher(vacuum, daily.announcer)
+    # Durų skambutis per Home Assistant: „Kažkas skambina į duris.“ + durų kameros nuotrauka telefone
+    doorbell = DoorbellWatcher(home, daily.announcer, settings.ha_doorbell, settings.ha_door_camera)
     # Ekrano skydelis (HUD): orai, kalendorius, priminimai, užrašai, kompiuteris ir įrenginiai vienoje vietoje
     dashboard = Dashboard(daily, notes, health, vacuum, tv, guard, phone=phone)
     # Vertėjas: „kaip angliškai ...“, „vertimo režimas“ (nemokamai, be rakto)
@@ -320,7 +359,8 @@ def create_app(
             brain = ProBrain(launcher, log, settings.model, toolbox, persistent=keep)
     initiative: Initiative | None = None  # sukuriama žemiau (reikia automatizacijų)
     try:
-        brain.context = lambda: (personality.context() + "\n\n" + daily.context() + "\n\n" + notes.context()
+        brain.context = lambda: (personality.context() + "\n\n" + daily.context() + "\n\n" + errands.context()
+                                 + "\n\n" + notes.context()
                                  + ("\n\n" + initiative.context() if initiative is not None else ""))
         if hasattr(brain, "status"):
             brain.status = lambda text: hub.publish("thinking", text)
@@ -385,6 +425,7 @@ def create_app(
         daily.scheduler.extra.append(review.tick)
     daily.scheduler.start()
     vacuum_watch.start()
+    doorbell.start()
     jobs.start()
     if daily.google is not None:
         daily.google.start()
@@ -835,6 +876,13 @@ def create_app(
     @app.get("/security/photos/{name}")
     def security_photo(name: str) -> FileResponse:
         path = guard.photo_path(name)
+        if path is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Nuotraukos nėra")
+        return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
+
+    @app.get("/home/photos/{name}")
+    def home_photo(name: str) -> FileResponse:
+        path = home.photo_path(name)
         if path is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Nuotraukos nėra")
         return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})

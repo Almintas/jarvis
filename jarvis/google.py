@@ -422,9 +422,9 @@ class Google:
     def context(self) -> str:
         parts = []
         if self.calendar.configured:
-            parts.append("Kalendoriui naudok calendar_events (tik skaitymas: įvykių kurti ar keisti negali).")
+            parts.append("Kalendoriui peržiūrėti naudok calendar_events.")
         if self.gmail.configured:
-            parts.append("Laiškams naudok gmail_unread ir read_email (tik skaitymas: laiškų siųsti negali). "
+            parts.append("Laiškams skaityti naudok gmail_unread ir read_email. "
                          "Perskaitęs laišką, pasakyk jo esmę vienu dviem sakiniais.")
         return " ".join(parts)
 

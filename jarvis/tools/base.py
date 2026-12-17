@@ -68,6 +68,10 @@ class Toolbox:
         self.fallbacks: list = []
         # UndoLog („Jarvis, atšauk“): įsimena, kaip atšaukti kiekvieną sėkmingą veiksmą
         self.undo = None
+        # Chrome valdymas ir bendri „Ar tikrai?“ patvirtinimai (nustato build_toolbox)
+        self.chrome = None
+        self.confirmations = None
+        self.computer = None
 
     def add(self, *tools: Tool) -> None:
         for t in tools:

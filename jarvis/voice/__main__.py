@@ -126,8 +126,15 @@ def main(argv: list[str] | None = None) -> int:
     if vs.followup_s:
         log.info("Po atsakymo dar %.0f s klausausi tęsinio be „Jarvis“.", vs.followup_s)
     with Microphone(vs.input_device) as mic:
+        barge = None
+        if vs.barge_in and not args.ptt:
+            from .bargein import BargeIn
+
+            # „name“: Whisper klausosi vardo ir kalbant; „hey“: openWakeWord „Hey Jarvis“
+            barge = BargeIn(mic, speaker, stt=stt) if mode == "name" else BargeIn(mic, speaker, wake=wake)
+            log.info("Kol kalbu, mane galima pertraukti: „Jarvis, užteks“ ar „Jarvis, o …“.")
         assistant = VoiceAssistant(api, mic, wake or _NoWake(), stt, tts, speaker, endpointer,
-                                   verifier=verifier, followup_s=vs.followup_s)
+                                   verifier=verifier, followup_s=vs.followup_s, barge=barge)
         if not args.ptt:
             from .client import poll_announcements
 

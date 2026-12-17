@@ -59,13 +59,14 @@ def build_toolbox(
     # Bendras kompiuterio valdymas: bet kuri programa, pelė ir klaviatūra, failai, nustatymai.
     # Pavojingi veiksmai (ištrynimas, priverstinis uždarymas) laukia vartotojo „taip“.
     confirmations = Confirmations()
+    computer = computer or ComputerControl(desktop)
     programs = programs or ProgramControl(windows, confirmations, launcher=launcher)
     programs.confirmations = confirmations
     file_ops = file_ops or FileOps(confirmations)
     file_ops.confirmations = confirmations
     extra += (
         programs.tools()
-        + [(computer or ComputerControl(desktop)).tool(), file_ops.tool(), (win_settings or WindowsSettings()).tool()]
+        + [computer.tool(), file_ops.tool(), (win_settings or WindowsSettings()).tool()]
         + [confirmations.tool()]
     )
     # „Jarvis, atšauk“ ir langų išdėstymas („perkelk Chrome į kairį ekraną“)
@@ -73,6 +74,9 @@ def build_toolbox(
     layout = WindowLayout(windows, undo=undo)
     extra += [layout.tool(), undo.tool()]
     toolbox = Toolbox(launcher, extra, chrome.sites)
+    toolbox.chrome = chrome  # laiškų, kalendoriaus ir užsakymų puslapiai atidaromi Chrome
+    toolbox.confirmations = confirmations  # laiškų siuntimas ir užsakymai laukia vartotojo „taip“
+    toolbox.computer = computer  # apmokėjimo puslapiuose spausti leidžiama tik po vartotojo „taip“
     undo.toolbox = toolbox
     toolbox.undo = undo
     toolbox.matchers.append(confirmations)  # „taip“ / „ne“ į Jarvio klausimą „Ar tikrai?“
