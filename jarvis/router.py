@@ -32,6 +32,9 @@ CLOSE_VERBS = {
 MISHEARD_ON_VERBS = {"isjunk", "isjunkite", "isjungti", "isciunk", "isciung"}
 # Kiek panašus turi būti žodis, kad atpažintume ir kreivai užrašytą („uzdarik“, „kreid“)
 FUZZY_CUTOFF = 0.75
+# Tiek panašus pavadinimas dar nevykdomas, bet Jarvis paklausia „Ar norėjai paleisti ...?“
+NEAR_CUTOFF = 0.55
+AMBIGUOUS_GAP = 0.1  # jei dvi skirtingos programos tiek panašios – klausiame, kurios
 FILLER = {"jarvis", "jarvi", "prasau", "pone", "man", "gal", "gali", "galetum", "galite", "please", "jau", "dabar", "greitai", "tuoj", "tuojau", "nu"}
 
 
@@ -67,7 +70,8 @@ class CommandRouter:
         self.automations = None  # automatizacijos („kai išeinu iš namų, įjunk siurblį“); nustato serveris
         self.early: list = []  # tikrinama prieš atmintį („išmok mano veidą“ – ne faktas įsiminti); nustato serveris
         self.personality = None  # Jarvio charakteris: kartais šmaikšti frazė prie atsakymo; nustato serveris
-        self.clarifier = None  # „Kompiuteryje ar televizoriuje?“, kai neaišku, kur rodyti; nustato serveris
+        self.clarifier = None  # pasitikslinimai („Kompiuteryje ar televizoriuje?“, „Ar norėjai ...?“); nustato serveris
+        self.learned = None  # išmoktos frazės (learned.py), taip pat ir iš vakaro peržiūros; nustato serveris
         self._last_verb = ""
         self.aliases: dict[str, str] = {}
         for app in launcher.apps.values():
@@ -84,37 +88,59 @@ class CommandRouter:
             return None
         tool = "launch_app" if verb in LAUNCH_VERBS else "close_app"
         self._last_verb = verb
-        name = _closest(" ".join(words[1:]), self.aliases)
-        app_id = self.aliases.get(name) if name else None
+        name = " ".join(words[1:])
+        app_id = self.aliases.get(name) or self._unambiguous(name)
         if app_id is None or (tool == "close_app" and app_id not in self.launcher.closable):
             return None  # uždaryti negalima – tegul Claude mandagiai paaiškina
         return tool, app_id
+
+    def _unambiguous(self, name: str) -> str | None:
+        """Kreivai išgirstas pavadinimas -> programa, bet tik jei ji viena tikėtina. Jei panašios dvi skirtingos
+        („raideri“: Raid ar Rider?), grąžina None – tada near_miss paklausia, kurios norėta."""
+        scored = []
+        for alias in difflib.get_close_matches(name, list(self.aliases), n=6, cutoff=FUZZY_CUTOFF):
+            scored.append((difflib.SequenceMatcher(None, name, alias).ratio(), self.aliases[alias]))
+        if not scored:
+            return None
+        scored.sort(reverse=True)
+        best, app_id = scored[0]
+        if any(other != app_id and best - score < AMBIGUOUS_GAP for score, other in scored[1:]):
+            return None
+        return app_id
 
     def match(self, text: str) -> str | None:
         """Programos ID, jei tai „paleisk <programa>“."""
         found = self.match_action(text)
         return found[1] if found and found[0] == "launch_app" else None
 
-    def _clarified(self, text: str) -> tuple[str, tuple[str, dict]] | None:
-        """Atsakymas į „Kompiuteryje ar televizoriuje?“: (pradinė komanda, ką vykdyti)."""
+    def _clarified(self, text: str) -> Reply | None:
+        """Atsakymas į Jarvio klausimą („Kompiuteryje ar televizoriuje?“, „Ar norėjai paleisti Raid?“)."""
         answer = self.clarifier.answer(text) if self.clarifier is not None else None
         if answer is None:
             return None
-        place, original, found = answer
-        if place == "tv":
+        found = answer.found
+        if answer.kind == "place" and answer.place == "tv":
+            found = None
             for device in self.home:
-                tv_found = device.match(f"{original} per televizorių")
-                if tv_found:
-                    return original, tv_found
-            return None
-        return original, found
+                found = device.match(f"{answer.original} per televizorių")
+                if found:
+                    break
+            if not found:
+                return None
+        if found is None:  # „ne“
+            entry = {"tool": "clarify", "ok": True, "via": "router", "answer": "no"}
+            self.log.write("tool_call", request=text, **entry)
+            from .clarify import NOT_NOW
 
-    def handle_quick(self, text: str) -> Reply | None:
-        if self.toolbox is not None:
-            clarified = self._clarified(text)
-            if clarified is not None:
-                original, found = clarified
-                return self._run_found(original, found)
+            return Reply(NOT_NOW, [entry])
+        return self._run_found(answer.original, found)
+
+    def _ask(self, text: str, question: str, kind: str) -> Reply:
+        entry = {"tool": "clarify", "ok": True, "via": "router", "kind": kind}
+        self.log.write("tool_call", request=text, **entry)
+        return Reply(question, [entry])
+
+    def _match_found(self, text: str) -> tuple[str, dict] | None:
         found = None
         for matcher in self.early if self.toolbox is not None else []:
             found = found or matcher.match(text)
@@ -122,7 +148,32 @@ class CommandRouter:
             found = self.daily.match(text)
         for device in self.home if self.toolbox is not None else []:
             found = found or device.match(text)
-        found = found or (self.quick.match(text) if self.quick else None)
+        return found or (self.quick.match(text) if self.quick else None)
+
+    def recognize(self, text: str) -> tuple[str, dict] | None:
+        """Ką Jarvis darytų su fraze be Claude – nieko nevykdant (vakaro peržiūros regresijos patikrai)."""
+        found = self.match_action(text)
+        if found is not None:
+            return found[0], {"app_id": found[1]}
+        found = self.learned.peek(text) if self.learned is not None else None
+        for device in self.home:
+            found = found or device.match(text)
+        return found or (self.quick.match(text) if self.quick else None)
+
+    def handle_quick(self, text: str) -> Reply | None:
+        if self.toolbox is not None:
+            reply = self._clarified(text)
+            if reply is not None:
+                return reply
+        found = self._match_found(text)
+        if found is None and self.toolbox is not None and self.clarifier is not None and self.learned is not None:
+            # Frazė anksčiau nepavyko, o pakartojus kitais žodžiais pavyko – paklausiame, ar to ir norima
+            suggestion = self.learned.suggest(text)
+            if suggestion is not None:
+                key, said, sfound = suggestion
+                question = self.clarifier.confirm(text, sfound, f"Ar turėjai omeny „{said.strip(' .?!')}“?",
+                                                  lambda yes, key=key: self.learned.answered(key, yes))
+                return self._ask(text, question, "learned")
         if found is None or found[0] not in self.toolbox.names:
             return None
         if self.clarifier is not None and self.clarifier.needs(text, found):
@@ -130,6 +181,37 @@ class CommandRouter:
             self.log.write("tool_call", request=text, **entry)
             return Reply(self.clarifier.ask(text, found), [entry])
         return self._run_found(text, found)
+
+    def near_miss(self, text: str) -> Reply | None:
+        """„Paleisk Raidas Šedou“: veiksmažodis aiškus, o programa – tik panaši. Užuot leidę Claude spėti,
+        paklausiame „Ar norėjai paleisti Raid?“ (arba „Raid ar Rider?“, jei panašios kelios)."""
+        if self.clarifier is None or self.toolbox is None:
+            return None
+        words = [w for w in normalize(text).split() if w not in FILLER]
+        if not 2 <= len(words) <= 4:
+            return None
+        verb = _closest(words[0], LAUNCH_VERBS | CLOSE_VERBS)
+        if verb is None:
+            return None
+        tool = "launch_app" if verb in LAUNCH_VERBS else "close_app"
+        name = " ".join(words[1:])
+        ids: list[str] = []
+        for alias in difflib.get_close_matches(name, list(self.aliases), n=4, cutoff=NEAR_CUTOFF):
+            app_id = self.aliases[alias]
+            if app_id not in ids and (tool == "launch_app" or app_id in self.launcher.closable):
+                ids.append(app_id)
+        if not ids or tool not in self.toolbox.names:
+            return None
+        apps = [self.launcher.apps[i] for i in ids[:3] if i in self.launcher.apps]
+        if not apps:
+            return None
+        if len(apps) == 1:
+            doing = "paleisti" if tool == "launch_app" else "uždaryti"
+            question = self.clarifier.confirm(text, (tool, {"app_id": apps[0].app_id}),
+                                              f"Ar norėjai {doing} {apps[0].name}?")
+        else:
+            question = self.clarifier.choose(text, {a.name: (tool, {"app_id": a.app_id}) for a in apps})
+        return self._ask(text, question, "near_miss")
 
     def _run_found(self, text: str, found: tuple[str, dict]) -> Reply | None:
         if found[0] not in self.toolbox.names:
@@ -184,6 +266,8 @@ class CommandRouter:
                     return Reply(answer, [entry])
             if reply is None and self.toolbox is not None:
                 reply = self.handle_fallback(text)
+            if reply is None:
+                reply = self.near_miss(text)
             return reply
         tool, app_id = found
         try:
