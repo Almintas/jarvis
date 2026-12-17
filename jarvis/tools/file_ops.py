@@ -150,13 +150,14 @@ class FileOps:
             p = self._existing(path)
             if not p.is_dir():
                 raise ToolError("Tai failas, ne aplankas.")
-            items = sorted(p.iterdir(), key=lambda x: (not x.is_dir(), x.name.lower()))
+            # Naujausi pirmi: „atsisiųsk ir atidaryk“ – ką tik atsisiųstas failas sąrašo pradžioje
+            items = sorted(p.iterdir(), key=_mtime, reverse=True)
             items = [i for i in items if not i.name.startswith(("~$", ".")) and i.name.lower() != "desktop.ini"]
             if not items:
                 return f"„{self._short(p)}“ tuščias."
             names = [i.name + ("/" if i.is_dir() else "") for i in items[:MAX_LIST]]
             more = f" ir dar {len(items) - MAX_LIST}" if len(items) > MAX_LIST else ""
-            return f"„{self._short(p)}“ ({len(items)}): " + "; ".join(names) + more + "."
+            return f"„{self._short(p)}“ ({len(items)}, naujausi pirmi): " + "; ".join(names) + more + "."
         if action == "open_folder":
             p = self._existing(path)
             self._reveal(p)
@@ -229,3 +230,10 @@ class FileOps:
             lambda a: self.run(str(a.get("action", "")), str(a.get("path", "")), str(a.get("to", "")),
                                str(a.get("text", ""))),
         )
+
+
+def _mtime(path: Path) -> float:
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return 0.0

@@ -46,6 +46,14 @@ Tu gali valdyti visą vartotojo Windows kompiuterį per tau suteiktus įrankius:
   Pirmiau rinkis specialų įrankį (jis greitesnis ir patikimesnis), computer – kai specialaus nėra.
   Vartotojas turi kelis monitorius: computer valdo visus (screenshot su screen=1, 2, 3 parodo norimą ekraną).
   Kelių žingsnių užduotį atlik iki galo pats, neklausinėk tarp žingsnių, nebent kas nors neaišku.
+  Kelių žingsnių užduotis („atsisiųsk failą ir atidaryk jį“, „surask ir išsiųsk“): mintyse susiplanuok žingsnius,
+  po KIEKVIENO žingsnio pažiūrėk į naują ekrano vaizdą ir įsitikink, kad jis tikrai pavyko (atsidarė langas,
+  atsirado tekstas, baigėsi atsisiuntimas), ir tik tada eik prie kito. Jei programa dar kraunasi – wait. Jei
+  žingsnis nepavyko, pabandyk kitu būdu (kitas mygtukas, klavišai, specialus įrankis), daugiausia du kartus; jei
+  vis tiek nepavyksta – sustok ir pasakyk, kuris žingsnis nepavyko. Atsisiųstą failą rask su manage_files list
+  „Atsisiuntimai“ (naujausi pirmi) ir atidaryk su find_file. Pabaigoje pasakyk tik rezultatą.
+- langus išdėstyk su window_layout: perkelk į kitą ekraną, padėk į kairę ar dešinę pusę, du langus šalia;
+- „atšauk“, „grąžink kaip buvo“ – undo_last (atšaukia paskutinį Jarvio veiksmą).
 Kai vartotojas klausia apie tai, kas jo ekrane („ką rodo šita klaida“, „perskaityk šitą tekstą“, „ką matai“,
 „išversk, kas ekrane“), kviesk look_at_screen ir atsakyk pagal tai, ką matai. Klaidai, dialogui ar „šitam“ tekstui
 rinkis area=window, bendram klausimui („ką matai ekrane“) – screen. Atsakyk lietuviškai, nors ekrane kita kalba.
@@ -124,6 +132,7 @@ class Brain:
         actions: list[dict[str, Any]] = []
 
         for _ in range(MAX_TOOL_ROUNDS):
+            drop_old_images(messages)
             response = self.client.beta.messages.create(
                 model=self.model,
                 max_tokens=4096,
@@ -172,6 +181,30 @@ def run_tool(toolbox: Toolbox, name: str, tool_input: dict[str, Any]) -> tuple[s
     except (OSError, ValueError) as exc:
         return f"Nepavyko: {exc}", True, {"tool": name, **args, "ok": False, "error": str(exc)}
     return result, False, {"tool": name, **args, "ok": True}
+
+
+# Kelių žingsnių užduotyje kiekvienas veiksmas grąžina ekrano vaizdą; Claude pakanka paskutinių kelių
+KEEP_IMAGES = 3
+
+
+def drop_old_images(messages: list[dict[str, Any]], keep: int = KEEP_IMAGES) -> None:
+    """Senus ekrano vaizdus įrankių rezultatuose pakeičia trumpu tekstu: užklausa mažesnė, atsakymas greitesnis,
+    o ilga užduotis netelpa į ribas."""
+    seen = 0
+    for message in reversed(messages):
+        content = message.get("content")
+        if message.get("role") != "user" or not isinstance(content, list):
+            continue
+        for block in reversed(content):
+            inner = block.get("content") if isinstance(block, dict) and block.get("type") == "tool_result" else None
+            if not isinstance(inner, list):
+                continue
+            for i in range(len(inner) - 1, -1, -1):
+                if inner[i].get("type") != "image":
+                    continue
+                seen += 1
+                if seen > keep:
+                    inner[i] = {"type": "text", "text": "[senesnis ekrano vaizdas praleistas]"}
 
 
 def result_content(result: str) -> str | list[dict[str, Any]]:

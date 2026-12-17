@@ -21,6 +21,8 @@ Asmeninis balso asistentas, kurio „smegenys“ yra Claude. Veikia Windows neš
 | Chrome kortelės | „nauja kortelė“, „uždaryk kortelę“, „kita kortelė“, „kortelė 3“, „atgal“, „perkrauk“, „per visą ekraną“, „atkurk kortelę“ | `chrome_control` |
 | Muzika ir garsas | „pauzė“, „tęsk“, „kita daina“, „garsiau“, „tyliau“, „nutildyk“, „garsas 30“ | `media_control` |
 | Langai | „parodyk darbalaukį“, „perjunk į Discord“; per Claude: „uždaryk Notepad“ | `window_control`, `list_windows` |
+| Langų išdėstymas | „perkelk Chrome į kairį ekraną“, „Word į dešinę pusę“, „padalink ekraną pusiau“, „padalink ekraną tarp Chrome ir Word“ | `window_layout` |
+| Atšaukimas | „Jarvis, atšauk“, „grąžink kaip buvo“: uždaro ką tik atidarytą programą, grąžina garsą, langus, kortelę, įrašytą tekstą (Ctrl+Z), atšaukia išjungimą; kartojant – vis ankstesnis veiksmas | `undo_last` |
 | Terminalai | „uždaryk terminalus“ | `close_terminals` |
 | Spotify | „paleisk Believer per Spotify“, „Spotify Imagine Dragons“ (pauzė, kita daina – kaip ir muzikai) | `spotify_search` |
 | Discord | „išjunk mikrofoną“ / „įjunk mikrofoną“, „nutildyk Discord“ | `discord_control` |
