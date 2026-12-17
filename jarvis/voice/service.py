@@ -65,6 +65,19 @@ class VoiceService:
         with self._lock:
             return self._whisper().transcribe_between(audio, langs)
 
+    def confirm_wake(self, audio: np.ndarray) -> bool:
+        """Antras patikrinimas, kai Whisper išgirdo „Jarvis“: atpažįstama dar kartą be užuominos su
+        žodžiu „Jarvis“. Užuomina triukšme ar svetimoje kalboje kartais „pasufleruoja“ vardą, ir
+        Jarvis įsijungdavo, kai niekas jo nekvietė. Jei ir be užuominos girdisi panašus žodis – tikras."""
+        from .assistant import sounds_like_wake
+
+        with self._lock:
+            stt = self._whisper()
+            check = getattr(stt, "transcribe_unprompted", None)
+            if check is None:
+                return True
+            return sounds_like_wake(check(audio))
+
     def is_owner(self, audio: np.ndarray) -> bool:
         """Ar kalba savininkas (jei balsas įrašytas: python -m jarvis.voice --enroll)."""
         if self._speaker is None:

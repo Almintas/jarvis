@@ -134,6 +134,20 @@ class WhisperSTT:
                                              vad_filter=True, condition_on_previous_text=False)
         return " ".join(s.text for s in segments if s.no_speech_prob < 0.6)
 
+    def transcribe_unprompted(self, audio: np.ndarray) -> str:
+        """Lietuviškai, bet be užuominos „Pokalbis su asistentu Jarvis“ ir be hotwords.
+        Ja tikrinama, ar „Jarvis“ tikrai pasakytas, o ne „pasufleruotas“ užuominos triukšme."""
+        if audio.size == 0:
+            return ""
+        samples = audio.astype(np.float32) / 32768.0
+        try:
+            return clean(self._run_lang(samples, "lt"))
+        except Exception as exc:
+            if self.device == "cpu":
+                raise
+            self._fallback_to_cpu(exc)
+            return clean(self._run_lang(samples, "lt"))
+
     def _pick_language(self, samples: np.ndarray, langs: tuple[str, ...]) -> str:
         """Kuria iš `langs` kalbama (gyvas vertimas: lietuvių ar pašnekovo kalba)."""
         _, info = self._model.transcribe(samples, language=None, beam_size=1, vad_filter=True)
