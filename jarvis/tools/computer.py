@@ -40,6 +40,8 @@ NO_INPUT = {
     "windowsterminal.exe", "regedit.exe", "mmc.exe", "powershell_ise.exe", "wt.exe", "mintty.exe",
     # Start meniu paieška paleidžia ir komandas su argumentais; programoms atidaryti yra open_program
     "searchhost.exe", "searchapp.exe", "startmenuexperiencehost.exe",
+    # Užduočių tvarkyklės „Vykdyti naują užduotį“ paleidžia bet kokią komandą
+    "taskmgr.exe",
 }
 # Tekstas, panašus į komandą (pvz. įvestas į Explorer adreso juostą), nerašomas jokiame lange
 COMMAND_LIKE = re.compile(
@@ -47,6 +49,16 @@ COMMAND_LIKE = re.compile(
     r"schtasks|taskkill|diskpart|bcdedit|vssadmin|wmic)(\.exe)?(\s|$)",
     re.I,
 )
+# Ta pati komanda su keliu ar per aplinkos kintamąjį („C:\Windows\System32\cmd.exe“, „%ComSpec%“) bet kur tekste
+COMMAND_ANYWHERE = re.compile(
+    r"%comspec%|\\(cmd|powershell|pwsh|wsl|bash|mshta|rundll32|regsvr32|wscript|cscript|certutil|bitsadmin|"
+    r"reg|sc|schtasks|taskkill|diskpart|bcdedit|vssadmin|wmic|conhost)(\.exe)?(\s|\"|'|$)|"
+    r"\b(cmd|powershell|pwsh|wsl|bash|mshta|rundll32|regsvr32|wscript|cscript|certutil|bitsadmin|"
+    r"schtasks|taskkill|diskpart|bcdedit|vssadmin|wmic|conhost)\.exe\b",
+    re.I,
+)
+# Po paskutinio ekrano vaizdo praėjus tiek laiko, langai gali būti pajudėję: pelę valdyti tik pažiūrėjus iš naujo
+STALE_S = 180.0
 BLOCKED_COMBOS = {("win", "r"), ("win", "x")}
 KEY_ALIASES = {
     "control": "ctrl", "ctl": "ctrl", "return": "enter", "escape": "esc", "del": "delete", "ins": "insert",
@@ -64,7 +76,7 @@ def parse_keys(combo: str) -> tuple[str, ...]:
     if not raw:
         raise ToolError("Nurodykite klavišą, pvz. „enter“ arba „ctrl+s“.")
     # „ctrl++“ – pliusas kaip klavišas
-    parts = [p for p in raw.split("+") if p] + (["+"] if raw.endswith("++") else [])
+    parts = [p for p in raw.split("+") if p] + (["+"] if raw == "+" or raw.endswith("++") else [])
     keys = tuple(KEY_ALIASES.get(p, p) for p in parts)
     for k in keys:
         if k not in VK:
@@ -87,12 +99,15 @@ class ComputerControl:
         sleep: Callable[[float], None] = time.sleep,
         monitors: Callable[[], list[Rect]] = monitors,
         active: Callable[[], Rect | None] = active_monitor,
+        clock: Callable[[], float] = time.monotonic,
     ):
         self.desktop = desktop
         self._grab = grab
         self._sleep = sleep
         self._monitors = monitors
         self._active = active
+        self._clock = clock
+        self.shot_at: float | None = None  # kada darytas paskutinis šio įrankio ekrano vaizdas
         # Paskutinės nuotraukos dydis (pagal jį koordinatės perskaičiuojamos į ekrano dalį 0..1)
         self.shot_size: tuple[int, int] = (SHOT_W, SHOT_H)
         self.screens: list[Rect] = []  # kai monitorių daugiau nei vienas
@@ -119,7 +134,7 @@ class ComputerControl:
             if not 1 <= screen <= len(self.screens):
                 raise ToolError(f"Ekranų yra {len(self.screens)}: screen nuo 1 iki {len(self.screens)}.")
             self.region = self.screens[screen - 1]
-        elif self.region not in self.screens:
+        elif self.region not in self.screens or self._stale():
             try:
                 active = self._active()
             except Exception:
@@ -136,6 +151,7 @@ class ComputerControl:
 
             image = image.resize((round(image.width * scale), round(image.height * scale)), Image.LANCZOS)
         self.shot_size = (image.width, image.height)
+        self.shot_at = self._clock()
         w, h = self.shot_size
         where = ""
         if self.region:
@@ -149,7 +165,15 @@ class ComputerControl:
         )
         return ToolText(text, image=to_jpeg(image, max_side=max(w, h), quality=80))
 
+    def _stale(self) -> bool:
+        return self.shot_at is None or self._clock() - self.shot_at > STALE_S
+
     def _point(self, x: int, y: int) -> tuple[float, float]:
+        # Koordinatės tinka tik šio įrankio ekrano vaizdui (look_at_screen vaizdas kitokio dydžio)
+        if self.shot_at is None:
+            raise ToolError("Pirma pasižiūrėk į ekraną su action=screenshot: koordinatės – to vaizdo pikseliai.")
+        if self._stale():
+            raise ToolError("Ekrano vaizdas pasenęs (langai galėjo pajudėti). Pirma action=screenshot.")
         w, h = self.shot_size
         if not (0 <= x < w and 0 <= y < h):
             raise ToolError(f"Koordinatės ({x}, {y}) už ekrano ribų ({w}x{h}). Pirma pasižiūrėk į ekraną.")
@@ -229,7 +253,8 @@ class ComputerControl:
                 raise ToolError("Nurodykite tekstą (text).")
             if len(text) > MAX_TYPE:
                 raise ToolError(f"Per ilgas tekstas (daugiausia {MAX_TYPE} simbolių).")
-            if COMMAND_LIKE.match(text) or "\n" in text and any(COMMAND_LIKE.match(x) for x in text.splitlines()):
+            if (COMMAND_LIKE.match(text) or COMMAND_ANYWHERE.search(text)
+                    or any(COMMAND_LIKE.match(line) for line in text.splitlines())):
                 raise ToolError("Tai panašu į komandą – saugumo sumetimais tokio teksto nerašau.")
             self._check_input_allowed()
             self.desktop.type_text(text)

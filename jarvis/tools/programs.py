@@ -105,6 +105,8 @@ def _store_apps() -> list[Program]:
     try:
         out = subprocess.run(
             ["powershell", "-NoProfile", "-NonInteractive", "-Command",
+             # Be UTF-8 PowerShell rašo konsolės koduote: „Skaičiuotuvas“ virsta „Skai?iuotuvas“
+             "[Console]::OutputEncoding = [Text.Encoding]::UTF8; "
              "Get-StartApps | Select-Object Name, AppID | ConvertTo-Json -Compress"],
             capture_output=True, text=True, timeout=20, creationflags=subprocess.CREATE_NO_WINDOW,
             encoding="utf-8", errors="replace",
@@ -282,6 +284,12 @@ class ProgramControl:
             raise ToolError(f"Atidaryto lango „{name}“ neradau. Terminalams naudok close_terminals.")
         if force:
             pids = sorted({w.pid for w in hits if w.process.lower() not in NEVER_KILL})
+            if not pids:
+                # Microsoft Store programų (Skaičiuotuvas) langas priklauso bendram rėmui ApplicationFrameHost:
+                # tikras procesas randamas pagal pavadinimą (calculatorapp.exe)
+                exe = PROCESS_NAMES.get(self._query(name))
+                if exe and exe not in NEVER_KILL:
+                    pids = sorted(p.pid for p in self.windows._procs() if p.name.lower() == exe and p.mine)
             if not pids:
                 raise ToolError("Šios programos priverstinai neuždarau – tai sistemos dalis.")
             label = _label(hits[0])

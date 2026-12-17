@@ -100,6 +100,7 @@ class WinDesktop:
     KEYEVENTF_UNICODE = 0x0004
     WM_CLOSE = 0x0010
     SW_MINIMIZE, SW_MAXIMIZE, SW_RESTORE = 6, 3, 9
+    MASK_KEY = 0xE8  # nepriskirtas virtualus klavišas
 
     def __init__(self):
         import ctypes
@@ -262,10 +263,13 @@ class WinDesktop:
             return False
         if self.user32.IsIconic(h):
             self.user32.ShowWindow(h, self.SW_RESTORE)
-        # Windows leidžia perimti fokusą tik po klavišo paspaudimo: trumpai nuspaudžiame Alt
+        # Windows leidžia perimti fokusą tik laikant Alt. Prieš atleidžiant Alt paspaudžiamas niekam nepriskirtas
+        # klavišas (0xE8, kaip AutoHotkey), kitaip vienas Alt paspaudimas naujame lange atidaro meniu juostą ir
+        # tolesnis rašymas virsta meniu komandomis
         self._send([self._key(VK["alt"], False, False)])
         self.user32.SetForegroundWindow(h)
-        self._send([self._key(VK["alt"], True, False)])
+        self._send([self._key(self.MASK_KEY, False, False), self._key(self.MASK_KEY, True, False),
+                    self._key(VK["alt"], True, False)])
         for _ in range(10):
             if self.user32.GetForegroundWindow() == hwnd:
                 return True
