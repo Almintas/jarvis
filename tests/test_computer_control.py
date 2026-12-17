@@ -51,11 +51,14 @@ HUD = Window(23, "Jarvis", 903, "msedge.exe")
 EXPLORER = Window(24, "Dokumentai", 904, "explorer.exe")
 
 
-def computer(windows=None, size=(2560, 1600)):
+def computer(windows=None, size=(2560, 1600), look=True, clock=None):
     desktop = MouseDesktop(windows or [NOTEPAD])
     # monitors=[]: Windows kompiuteryje su keliais monitoriais testas kitaip imtų tikruosius ekranus
-    return ComputerControl(desktop, grab=lambda: Image.new("RGB", size), sleep=lambda s: None,
-                           monitors=lambda: [], active=lambda: None), desktop
+    c = ComputerControl(desktop, grab=lambda: Image.new("RGB", size), sleep=lambda s: None,
+                        monitors=lambda: [], active=lambda: None, clock=clock or Clock())
+    if look:  # pelę valdyti galima tik pasižiūrėjus į ekraną
+        c.act("screenshot")
+    return c, desktop
 
 
 # ---------- pelė ir klaviatūra ----------
@@ -112,6 +115,51 @@ def test_no_typing_into_terminal():
     with pytest.raises(ToolError):
         c.act("key", text="enter")
     assert desktop.typed == [] and desktop.keys == []
+
+
+def test_click_needs_own_screenshot_first():
+    """look_at_screen vaizdas kitokio dydžio: jo koordinatėmis spausti negalima."""
+    c, desktop = computer(look=False)
+    with pytest.raises(ToolError, match="screenshot"):
+        c.act("click", x=10, y=10)
+    assert desktop.mouse == []
+    c.act("type", text="Labas")  # klaviatūrai ekrano vaizdo nereikia
+    assert desktop.typed == ["Labas"]
+
+
+def test_stale_screenshot_must_be_refreshed():
+    clock = Clock()
+    c, desktop = computer(clock=clock)
+    clock.now += 600
+    with pytest.raises(ToolError, match="pasenęs"):
+        c.act("click", x=10, y=10)
+    c.act("screenshot")
+    c.act("click", x=10, y=10)
+    assert ("left", True) in desktop.mouse
+
+
+def test_command_with_full_path_is_blocked():
+    c, desktop = computer([EXPLORER])
+    for text in (r"C:\Windows\System32\cmd.exe", r'"C:\Program Files\PowerShell\7\pwsh.exe" -c x',
+                 "%ComSpec% /c del x", "start powershell.exe", "Labas\nreg add HKCU\\x"):
+        with pytest.raises(ToolError, match="komand"):
+            c.act("type", text=text)
+    assert desktop.typed == []
+    # Įprastas tekstas su tais pačiais žodžiais leidžiamas
+    c.act("type", text="Rytoj bash kursas, cmd ir sc santrumpos")
+    assert desktop.typed == ["Rytoj bash kursas, cmd ir sc santrumpos"]
+
+
+def test_no_typing_into_task_manager():
+    c, desktop = computer([Window(30, "Create new task", 905, "Taskmgr.exe")])
+    with pytest.raises(ToolError):
+        c.act("type", text="notepad")
+    assert desktop.typed == []
+
+
+def test_plus_key_alone():
+    assert parse_keys("+") == ("plus",)
+    assert parse_keys("ctrl++") == ("ctrl", "plus")
 
 
 def test_command_like_text_and_run_dialog_are_blocked():
@@ -200,6 +248,17 @@ def test_force_close_needs_confirmation():
     assert "Ar tikrai" in question and killed == []
     assert "Priverstinai" in confirm.confirm()
     assert killed == [NOTEPAD.pid]
+
+
+def test_force_close_store_app_kills_real_process_not_frame_host():
+    """Skaičiuotuvo langas priklauso ApplicationFrameHost.exe, kurio žudyti negalima (bendras visoms programoms)."""
+    calc = Window(40, "Calculator", 950, "ApplicationFrameHost.exe")
+    procs = [Proc(1, 0, "python.exe", "python -m jarvis"), Proc(950, 2, "ApplicationFrameHost.exe"),
+             Proc(951, 2, "CalculatorApp.exe")]
+    pc, _, _, killed, confirm = programs([calc], procs)
+    assert "Ar tikrai" in pc.close("skaičiuotuvą", force=True)
+    confirm.confirm()
+    assert killed == [951]
 
 
 def test_confirmation_expires_and_can_be_cancelled():
