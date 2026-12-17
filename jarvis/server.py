@@ -515,6 +515,10 @@ def create_app(
         if not await run_in_threadpool(voice.is_owner, audio):
             log.write("not_owner", text=text, source=source_of(request))
             return HearOut(text=text, addressed=False, command="", owner=False)
+        if command is not None and not follow_up and not await run_in_threadpool(voice.confirm_wake, audio):
+            # „Jarvis“ girdisi tik su užuomina: tikriausiai triukšmas ar TV, ne kvietimas
+            log.write("hear_rejected", text=text, source=source_of(request))
+            return HearOut(text=text, addressed=False, command="")
         log.write("hear", text=text, source=source_of(request))
         if command is None:  # pokalbio tęsinys be „Jarvis“
             return HearOut(text=text, addressed=True, command=text)

@@ -90,6 +90,15 @@ def split_wake(text: str) -> str | None:
     return None
 
 
+_WAKE_LIKE = re.compile(r"rv[iy]")
+
+
+def sounds_like_wake(text: str) -> bool:
+    """Laisvesnis „Jarvis“ patikrinimas (be užuominos Whisper rašo „Džiarvis“, „Žarvys“...):
+    tarp pirmų 3 žodžių yra žodis, panašus į „Jarvis“."""
+    return any(_plain(w) in WAKE_NAMES or _WAKE_LIKE.search(_plain(w)) for w in text.split()[:3])
+
+
 def has_words(text: str) -> bool:
     return any(c.isalnum() for c in text)
 

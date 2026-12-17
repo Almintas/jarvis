@@ -121,10 +121,16 @@ def test_translator_reads_google_answer():
 # ---------- serveris ----------
 
 class FakeVoice(VoiceService):
-    def __init__(self, text="", lang="lt", owner=True):
+    def __init__(self, text="", lang="lt", owner=True, unprompted=None):
         super().__init__()
         self.text, self.lang, self.owner = text, lang, owner
+        self.unprompted = text if unprompted is None else unprompted
         self.spoken = []
+
+    def confirm_wake(self, audio):
+        from jarvis.voice.assistant import sounds_like_wake
+
+        return sounds_like_wake(self.unprompted)
 
     def transcribe(self, audio):
         return self.text
@@ -191,6 +197,29 @@ def test_hear_ignores_other_voices(make_client):
     c = make_client(voice=FakeVoice("Jarvis, paleisk Raid", owner=False))
     body = c.post("/hear", content=wav(loud(10)[0]), headers=headers).json()
     assert body["addressed"] is False and body["owner"] is False
+
+
+def test_hear_ignores_name_suggested_only_by_whisper_prompt(make_client):
+    headers = {**AUTH, "Content-Type": "audio/wav"}
+    # Su užuomina „Pokalbis su asistentu Jarvis“ triukšmas virto „Jarvis“, be jos – ne
+    c = make_client(voice=FakeVoice("Jarvis.", unprompted="Ačiū, kad žiūrėjote."))
+    body = c.post("/hear", content=wav(loud(10)[0]), headers=headers).json()
+    assert body["addressed"] is False
+    # Tikras kvietimas be užuominos užrašomas kitaip, bet vis tiek panašus į „Jarvis“
+    c = make_client(voice=FakeVoice("Jarvis, paleisk Raid", unprompted="Džiarvis, paleisk Raid"))
+    body = c.post("/hear", content=wav(loud(10)[0]), headers=headers).json()
+    assert body["addressed"] is True and body["command"] == "paleisk Raid"
+
+
+@pytest.mark.parametrize("text, ok", [
+    ("Jarvis, kiek valandų", True), ("Džiarvis kiek valandų", True), ("Hey Žarvys", True),
+    ("Ei, Džarvi", True), ("Ačiū, kad žiūrėjote.", False), ("", False),
+    ("Vakar buvo šalta, Jarvis", False),
+])
+def test_sounds_like_wake(text, ok):
+    from jarvis.voice.assistant import sounds_like_wake
+
+    assert sounds_like_wake(text) is ok
 
 
 def test_hear_follow_up_needs_no_name(make_client):
