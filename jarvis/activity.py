@@ -21,6 +21,7 @@ PHRASES = {
     "media_control": "Valdau grotuvą.",
     "lg_tv": "Valdau televizorių.",
     "vacuum": "Valdau siurblį.",
+    "home_assistant": "Valdau namus.",
     "weather": "Žiūriu orų prognozę.",
     "calendar_events": "Žiūriu kalendorių.",
     "gmail_unread": "Tikrinu paštą.",
