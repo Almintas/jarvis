@@ -180,6 +180,40 @@ Jarvis siurblį valdo tiesiai namų Wi-Fi tinkle (Xiaomi miio protokolu), be deb
 - Tokenas pasikeičia tik iš naujo susiejus siurblį su Xiaomi Home programėle. Tada jį ištraukite dar kartą.
 - Slaptažodis naudojamas tik jūsų kompiuteryje veikiančiame įrankyje, Jarvis jo nežino ir nesaugo.
 
+## Išmanieji namai (Home Assistant)
+
+Šviesas, šildymą, žaliuzes, kištukus, spynas, scenas, kameras ir durų skambutį Jarvis valdo per [Home Assistant](https://www.home-assistant.io), nemokamą išmaniųjų namų serverį, kuris jau moka valdyti tūkstančius įrenginių (Philips Hue, IKEA, Xiaomi, Shelly, Tuya, Netatmo, Ring, Reolink…). Jarvis jungiasi prie jo namų tinkle, be debesies.
+
+| Komanda (veikia be AI) | Kas vyksta |
+|---|---|
+| „įjunk šviesą svetainėje“, „išjunk šviesą virtuvėje“, „išjunk visas šviesas“ | Visos tos zonos (Area) lempos |
+| „šviesa svetainėje 40 procentų“, „pritemdyk šviesą miegamajame“ | Šviesumas |
+| „šviesa miegamajame raudona“, „šilta šviesa svetainėje“ | Spalva arba šilta / šalta balta |
+| „šildymas 21 laipsnis“, „nustatyk 22 laipsnius“, „išjunk šildymą“ | Termostatas |
+| „nuleisk žaliuzes“, „atidaryk žaliuzes svetainėje“ | Žaliuzės, užuolaidos |
+| „užrakink duris“ | Spyna |
+| „įjunk kavos aparatą“, „įjunk filmų vakarą“ | Bet kuris įrenginys, scena ar scenarijus pagal pavadinimą |
+| „kokia temperatūra namuose“, „kokios šviesos įjungtos“, „ar įjungta šviesa virtuvėje“ | Būsena |
+
+Per Claude (įrankis `home_assistant`): „kas prie durų?“ (Jarvis pažiūri į durų kamerą ir pasako, ką mato), „kokie mano išmanieji įrenginiai?“, „atrakink duris“ → „taip, atrakink“, „padaryk jaukią šviesą svetainėje“.
+
+**Durų skambutis.** Kai kas nors paskambina, Jarvis pasako „Kažkas skambina į duris.“ ir atsiunčia į telefoną pranešimą su durų kameros nuotrauka. Skambutį jis randa pats (`event` įrenginys su tipu „doorbell“ arba jutiklis, kurio pavadinime yra „doorbell“, „skambutis“, „ding“), o kamerą – pagal pavadinimą („durys“, „door“, „įėjimas“) arba vienintelę. Kitaip – nurodykite `JARVIS_HA_DOORBELL` ir `JARVIS_HA_DOOR_CAMERA`.
+
+**Nustatymas (5 min., vieną kartą):**
+1. Home Assistant atsidarykite savo profilį (apačioje kairėje) → **Saugumas** → **Ilgalaikiai prieigos raktai** → **Sukurti raktą**, pavadinkite „Jarvis“ ir nukopijuokite.
+2. `.env` faile:
+   ```
+   JARVIS_HA_URL=http://homeassistant.local:8123
+   JARVIS_HA_TOKEN=<raktas>
+   ```
+3. Perkraukite serverį ir sakykite „Jarvis, kokie mano išmanieji įrenginiai?“.
+
+- Įrenginius vadinkite Home Assistant'e lietuviškai ir priskirkite zonas (Nustatymai → Zonos): tada „šviesa svetainėje“ ras visas svetainės lempas, net jei jų pavadinimuose žodžio „svetainė“ nėra.
+- **Saugumas:** duris atrakinti ir garažo ar kiemo vartus atidaryti galima tik per Claude ir tik aiškiai patvirtinus. Greitos komandos to nedaro, kad kreivai išgirsta frazė neatidarytų durų. Užrakinti ir uždaryti galima visada.
+- Kai neaišku, kurią šviesą turite omeny („įjunk šviesą“, o lempų kelios), Jarvis paklausia.
+- „Jarvis, atšauk“ išjungia ką tik įjungtą šviesą (ir atvirkščiai), pakelia ką tik nuleistas žaliuzes.
+- Raktas leidžia valdyti visus namus, todėl jo niekam nerodykite (`.env` į GitHub nekeliamas). Durų kameros nuotraukos saugomos `data/home_photos/` (50 naujausių).
+
 ## LG televizorius
 
 | Komanda (veikia be AI) | Kas vyksta |
@@ -336,6 +370,7 @@ jarvis/
   reminders.py         Priminimai ir laikmačiai (data/reminders.json), pranešimai balsu
   google.py            Google kalendorius (iCal) ir Gmail (IMAP), priminimai prieš susitikimus
   vacuum.py            Xiaomi siurblys robotas (miio tinkle, MIoT specifikacija)
+  home_assistant.py    Išmanieji namai per Home Assistant: šviesos, šildymas, žaliuzės, spynos, kameros, durų skambutis
   tv.py                LG televizorius (webOS WebSocket, NetCast, Wake-on-LAN)
   weather.py           Orai iš Open-Meteo
   notes.py             Užrašai ir sąrašai (data/notes.json), bendri su telefonu
@@ -685,6 +720,7 @@ Jarvio branduolį galima paleisti ir serveryje internete. Tada išjungus kompiut
 | Priminimai | sako kompiuteris | debesis atsiunčia į telefoną |
 | Programos, langai, ekranas | kompiuteris | negalima („kompiuteris išjungtas“) |
 | Siurblys, televizorius | kompiuteris | telefonas namų Wi-Fi |
+| Home Assistant | kompiuteris | debesis, jei HA pasiekiamas iš interneto (pvz. Nabu Casa) |
 | Automatizacijos | kompiuteris | neveikia |
 
 **Kaip veikia sinchronizacija.** Kompiuteris kas minutę pasiima iš debesies, kas ten pasikeitė (pvz. telefonas be kompiuterio įsiminė faktą ar papildė pirkinių sąrašą), pritaiko sau ir nusiunčia debesiui savo atmintį, užrašus ir priminimus. Kol kompiuteris įjungtas, priminimus sako jis, o debesis tyli, todėl niekas nepasakoma du kartus. Kompiuteriui išsijungus (3 min. be ryšio), priminimus į telefoną siunčia debesis.
@@ -697,7 +733,7 @@ Repozitorijoje yra `Dockerfile` ir `railway.json`, todėl tinka bet kuri Docker 
 2. Nustatykite kintamuosius:
    - `JARVIS_TOKEN` – tas pats slaptažodis kaip kompiuterio `.env` faile;
    - Claude: `CLAUDE_CODE_OAUTH_TOKEN` (jūsų Claude Pro/Max planas, nemokamai: kompiuteryje paleiskite `claude setup-token` ir nukopijuokite raktą) **arba** `JARVIS_BRAIN=api` ir `ANTHROPIC_API_KEY`;
-   - nebūtina: `JARVIS_CITY`, `JARVIS_CALENDAR_ICS`, `JARVIS_GMAIL_ADDRESS`, `JARVIS_GMAIL_APP_PASSWORD`, `JARVIS_NTFY_TOPIC` – kaip kompiuteryje.
+   - nebūtina: `JARVIS_HA_URL` ir `JARVIS_HA_TOKEN` (tik jei Home Assistant pasiekiamas iš interneto), `JARVIS_CITY`, `JARVIS_CALENDAR_ICS`, `JARVIS_GMAIL_ADDRESS`, `JARVIS_GMAIL_APP_PASSWORD`, `JARVIS_NTFY_TOPIC` – kaip kompiuteryje.
    `JARVIS_ROLE=cloud`, laiko juosta (Vilnius) ir prievadas jau nustatyti `Dockerfile`.
 3. Įjunkite viešą HTTPS adresą (Railway: *Settings → Networking → Generate Domain*), pvz. `https://jarvis.up.railway.app`. Kiekviena užklausa vis tiek reikalauja slaptažodžio.
 4. Kompiuterio `.env` faile įrašykite `JARVIS_CLOUD_URL=https://jarvis.up.railway.app` ir perkraukite Jarvį: prasidės sinchronizacija.

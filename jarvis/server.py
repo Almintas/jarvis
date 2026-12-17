@@ -45,6 +45,7 @@ from .tools.launch_app import AppLauncher, load_allowlist
 from .translate import LANGS, TranslateCommands, TranslateError, Translator, parse as parse_translate
 from .tv import LgTv
 from .updater import UpdateCommands, Updater
+from .home_assistant import DoorbellWatcher, HomeAssistant
 from .vacuum import Vacuum, VacuumWatcher
 from .voice.assistant import NOT_HEARD, has_words, split_wake
 from .voice.service import MAX_WAV_BYTES, BadAudio, VoiceService, read_wav
@@ -262,6 +263,7 @@ def create_app(
     backup: Backup | None = None,
     updates: UpdateCommands | None = None,
     phone: Phone | None = None,
+    home: HomeAssistant | None = None,
 ) -> FastAPI:
     hub = hub or StateHub()
     # Debesies serveris (JARVIS_ROLE=cloud): veikia ir išjungus kompiuterį, bet kompiuterio valdyti negali
@@ -318,10 +320,18 @@ def create_app(
                            camera=lambda: _camera_photos(settings.camera_index))
     # Telefonas skydelyje: ar programėlė prisijungusi, baterija, „Rasti telefoną“
     phone = phone or Phone(data_dir / "phone.json", daily.announcer)
-    # Debesyje siurblio, televizoriaus ir kompiuterio nepasiekiame: juos valdo kompiuteris arba telefonas namie
-    for t in ((phone.tool(),) if in_cloud else (vacuum.tool(), tv.tool(), health.tool(), guard.tool(), phone.tool())):
-        toolbox.extra.setdefault(t.name, t)
-    router.home = [] if in_cloud else [vacuum, tv, guard, health]
+    # Home Assistant: šviesos, šildymas, žaliuzės, spynos, kameros („įjunk šviesą virtuvėje“, „šildymas 21“)
+    home = home or HomeAssistant(settings.ha_url, settings.ha_token, data_dir)
+    # Debesyje siurblio, televizoriaus ir kompiuterio nepasiekiame: juos valdo kompiuteris arba telefonas namie.
+    # Home Assistant debesyje veikia, jei jo adresas pasiekiamas iš interneto (pvz. Nabu Casa).
+    if in_cloud:
+        for t in (phone.tool(), home.tool()):
+            toolbox.extra.setdefault(t.name, t)
+        router.home = [home]
+    else:
+        for t in (vacuum.tool(), tv.tool(), health.tool(), guard.tool(), phone.tool(), home.tool()):
+            toolbox.extra.setdefault(t.name, t)
+        router.home = [vacuum, tv, guard, health, home]
     from .clarify import Clarifier
 
     # Pasitikslinimai: „Kompiuteryje ar televizoriuje?“ (tik jei televizorius nustatytas), „Ar norėjai ...?“
@@ -352,6 +362,8 @@ def create_app(
     if settings.ntfy_topic:
         daily.announcer.listeners.append(Ntfy(settings.ntfy_topic, settings.ntfy_server, parse_kinds(settings.ntfy_kinds)))
     vacuum_watch = VacuumWatcher(vacuum, daily.announcer)
+    # Durų skambutis per Home Assistant: „Kažkas skambina į duris.“ + durų kameros nuotrauka telefone
+    doorbell = DoorbellWatcher(home, daily.announcer, settings.ha_doorbell, settings.ha_door_camera)
     # Ekrano skydelis (HUD): orai, kalendorius, priminimai, užrašai, kompiuteris ir įrenginiai vienoje vietoje
     dashboard = Dashboard(daily, notes, health, vacuum, tv, guard, phone=phone)
     # Vertėjas: „kaip angliškai ...“, „vertimo režimas“ (nemokamai, be rakto)
@@ -425,6 +437,7 @@ def create_app(
         # Kompiuteris kas minutę pasiima debesyje padarytus pakeitimus ir nusiunčia savo atmintį, užrašus, priminimus
         CloudSync(settings.cloud_url, settings.cloud_token, daily.memory, notes, daily.reminders, log).start()
     daily.scheduler.start()
+    doorbell.start()  # Home Assistant durų skambutis (debesyje – jei HA pasiekiamas iš interneto)
     if daily.google is not None:
         daily.google.start()
     if not in_cloud:
@@ -883,6 +896,13 @@ def create_app(
     @app.get("/security/photos/{name}")
     def security_photo(name: str) -> FileResponse:
         path = guard.photo_path(name)
+        if path is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Nuotraukos nėra")
+        return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
+
+    @app.get("/home/photos/{name}")
+    def home_photo(name: str) -> FileResponse:
+        path = home.photo_path(name)
         if path is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Nuotraukos nėra")
         return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})

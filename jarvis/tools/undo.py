@@ -52,6 +52,11 @@ SIMPLE: dict[tuple[str, Any], Callable[[dict], tuple[str, dict]]] = {
     ("window_control", "show_desktop"): lambda a: ("window_control", {"action": "show_desktop", "window": ""}),
     ("close_app", None): lambda a: ("launch_app", {"app_id": a.get("app_id", "")}),
     ("close_program", None): lambda a: ("open_program", {"name": a.get("name", "")}),
+    # Home Assistant: įjungta šviesa -> išjungiama, nuleistos žaliuzės -> pakeliamos
+    ("home_assistant", "on"): lambda a: ("home_assistant", {**a, "action": "off"}),
+    ("home_assistant", "off"): lambda a: ("home_assistant", {**a, "action": "on"}),
+    ("home_assistant", "close"): lambda a: ("home_assistant", {**a, "action": "open"}),
+    ("home_assistant", "lock"): lambda a: ("home_assistant", {**a, "action": "unlock", "confirmed": False}),
     ("power_control", "shutdown"): lambda a: ("power_control", {"action": "cancel", "confirmed": False}),
     ("power_control", "restart"): lambda a: ("power_control", {"action": "cancel", "confirmed": False}),
     ("power_control", "confirm"): lambda a: ("power_control", {"action": "cancel", "confirmed": False}),
