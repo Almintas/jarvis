@@ -276,10 +276,10 @@ def create_app(
     for t in (vacuum.tool(), tv.tool(), health.tool(), guard.tool(), phone.tool()):
         toolbox.extra.setdefault(t.name, t)
     router.home = [vacuum, tv, guard, health]
-    if getattr(tv, "configured", False):
-        from .clarify import Clarifier
+    from .clarify import Clarifier
 
-        router.clarifier = Clarifier(tv)
+    # Pasitikslinimai: „Kompiuteryje ar televizoriuje?“ (tik jei televizorius nustatytas), „Ar norėjai ...?“
+    router.clarifier = Clarifier(tv if getattr(tv, "configured", False) else None)
     # Užrašai ir sąrašai (bendri su telefonu), failų paieška ir ilgų darbų stebėjimas
     notes = notes or Notes(data_dir / "notes.json")
     files = files or FileFinder(default_roots(settings.file_dirs))
@@ -299,6 +299,7 @@ def create_app(
     learned = LearnedCommands(data_dir / "learned_commands.json", log)
     toolbox.extra.setdefault("learned_commands", learned.tool())
     router.early.append(learned)
+    router.learned = learned
     greeter = greeter or Greeter(faces, personality, daily.announcer, guard, log,
                                  away_s=settings.greet_away_min * 60, enabled=settings.face_greet)
     if settings.ntfy_topic:
@@ -352,8 +353,9 @@ def create_app(
         from .review import CommandReview, parse_at
 
         # Kas vakarą: nepavykusios dienos komandos -> data/command_review/ ir santrauka telefonui
+        # Pakartojus pavykusios frazės išmokstamos, o visi atvejai kas vakarą patikrinami iš naujo (regresijos)
         review = CommandReview(settings.log_file, data_dir / "command_review", daily.announcer,
-                               parse_at(settings.review_at), daily.now)
+                               parse_at(settings.review_at), daily.now, learned=learned, recognize=router.recognize)
         daily.scheduler.extra.append(review.tick)
     daily.scheduler.start()
     vacuum_watch.start()

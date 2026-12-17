@@ -70,7 +70,7 @@ def test_review_runs_once_in_the_evening_and_notifies_phone(tmp_path):
     assert "nepavyko 4" in items[0]["text"] and "ir dar 1" in items[0]["text"]
     assert not announcer.since(0, source="pc")["items"]  # kompiuteris vakare garsiai neskaito
     saved = json.loads((tmp_path / "review" / "2026-12-16.json").read_text(encoding="utf-8"))
-    assert len(saved["problems"]) == 4 and saved["problems"][0]["expected"] == ""
+    assert len(saved["problems"]) == 4 and saved["problems"][0]["expected"] == {}
 
     # kompiuteris vakare buvo išjungtas – vakarykštė diena peržiūrima kitą rytą
     review2 = CommandReview(log, tmp_path / "review", announcer, dtime(22, 0),
