@@ -399,6 +399,18 @@ class HomeDevices(private val prefs: Prefs) {
             "youtube" -> {
                 val video = if (cmd.value.isNotBlank()) firstVideo(cmd.value) else null
                 val payload = JSONObject().put("id", "youtube.leanback.v4")
+                if (video != null && youtubeAccounts.isNotEmpty()) {
+                    // YouTube dar neatidarytas: „Kas žiūri?“ lange nuoroda į video pasimestų (kaip jarvis/tv.py)
+                    session(ip, t).use { s ->
+                        if (foreground(s) != APPS.getValue("youtube").first) {
+                            s.request("ssap://system.launcher/launch", JSONObject().put("id", APPS.getValue("youtube").first))
+                            Thread.sleep(PICKER_WAIT_MS)
+                            val last = t.optInt("youtube_account", 1).coerceIn(1, 9)
+                            s.buttons(List(4) { "LEFT" } + List(last - 1) { "RIGHT" } + "ENTER")
+                            Thread.sleep(PROFILE_SETTLE_MS)
+                        }
+                    }
+                }
                 if (video != null) payload.put("contentId", video).put("params", JSONObject().put("contentTarget", "v=$video"))
                 listOf("ssap://system.launcher/launch" to payload) to
                     (if (video != null) "Paleidžiu YouTube televizoriuje: ${cmd.value}." else "Atidarau YouTube televizoriuje.")
@@ -497,6 +509,7 @@ class HomeDevices(private val prefs: Prefs) {
         const val WAKE_FAILED = "Siunčiau įjungimo signalą, bet televizorius neatsibudo. Televizoriaus nustatymuose " +
             "įjunkite „Įjungti per Wi-Fi“ (Bendrieji → Įrenginiai → TV valdymas; senesniuose – „Mobile TV On“)."
         private const val PICKER_WAIT_MS = 7_000L
+        private const val PROFILE_SETTLE_MS = 3_000L
         private const val GO3_WAIT_MS = 10_000L // Go3 kraunasi lėčiau nei YouTube
         private const val GO3_HOME_WAIT_MS = 6_000L
 
