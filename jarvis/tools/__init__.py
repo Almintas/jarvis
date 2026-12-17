@@ -73,6 +73,8 @@ def build_toolbox(
     layout = WindowLayout(windows, undo=undo)
     extra += [layout.tool(), undo.tool()]
     toolbox = Toolbox(launcher, extra, chrome.sites)
+    toolbox.chrome = chrome  # laiškų, kalendoriaus ir užsakymų puslapiai atidaromi Chrome
+    toolbox.confirmations = confirmations  # laiškų siuntimas ir užsakymai laukia vartotojo „taip“
     undo.toolbox = toolbox
     toolbox.undo = undo
     toolbox.matchers.append(confirmations)  # „taip“ / „ne“ į Jarvio klausimą „Ar tikrai?“
