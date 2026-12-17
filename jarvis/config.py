@@ -37,6 +37,9 @@ class Settings:
     gmail_app_password: str = ""
     gmail_primary_only: bool = True
     gmail_check_min: int = 0
+    # Įvykių kūrimas kalendoriuje per jūsų Google Apps Script (config/google_calendar_script.gs)
+    calendar_script_url: str = ""
+    calendar_script_key: str = ""
     # Xiaomi siurblys robotas (miio tinkle)
     vacuum_ip: str = ""
     vacuum_token: str = ""
@@ -144,6 +147,8 @@ def load_settings(env_file: Path | None = None) -> Settings:
         gmail_app_password=os.environ.get("JARVIS_GMAIL_APP_PASSWORD", "").strip(),
         gmail_primary_only=os.environ.get("JARVIS_GMAIL_ALL", "").strip().lower() not in ("1", "true", "taip"),
         gmail_check_min=_int("JARVIS_GMAIL_CHECK", 0),
+        calendar_script_url=os.environ.get("JARVIS_CALENDAR_SCRIPT_URL", "").strip(),
+        calendar_script_key=os.environ.get("JARVIS_CALENDAR_SCRIPT_KEY", "").strip(),
         vacuum_ip=os.environ.get("JARVIS_VACUUM_IP", "").strip(),
         vacuum_token=os.environ.get("JARVIS_VACUUM_TOKEN", "").strip(),
         vacuum_name=os.environ.get("JARVIS_VACUUM_NAME", "Siurbikas").strip() or "Siurbikas",

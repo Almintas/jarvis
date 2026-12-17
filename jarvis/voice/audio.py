@@ -7,6 +7,8 @@ todėl testai ir serveris veikia ir be jų.
 from __future__ import annotations
 
 import queue
+import threading
+import time
 from collections import deque
 from dataclasses import dataclass, field
 
@@ -180,12 +182,31 @@ class Microphone:
 class Speaker:
     def __init__(self, device: str | None = None):
         self.device = _device(device)
+        self._stopped = threading.Event()
 
     def play_pcm(self, samples: np.ndarray, sample_rate: int) -> None:
+        """Groja iki galo arba kol kita gija iškvies stop() (nutraukimas kalbant)."""
         import sounddevice as sd
 
+        if self._stopped.is_set():
+            return
         sd.play(samples, sample_rate, device=self.device)
+        deadline = time.monotonic() + len(samples) / max(1, sample_rate) + 2.0
+        while time.monotonic() < deadline:
+            if self._stopped.wait(0.03):
+                sd.stop()
+                return
+            stream = sd.get_stream()
+            if not stream.active:
+                break
         sd.wait()
+
+    def stop(self) -> None:
+        """Nutraukia grojimą; kol nepaskambinta resume(), naujas garsas negroja."""
+        self._stopped.set()
+
+    def resume(self) -> None:
+        self._stopped.clear()
 
 
 def chime(rising: bool = True, sample_rate: int = 24000) -> np.ndarray:

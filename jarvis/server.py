@@ -24,6 +24,7 @@ from .brain_pro import ProBrain, ProBrainError
 from .config import Settings, load_settings
 from .daily import Daily
 from .dashboard import Dashboard
+from .errands import CalendarWriter, Contacts, Errands, Mailer, Orders
 from .faces import FaceId, Greeter
 from .files import FileFinder, default_roots
 from .google import Calendar, Gmail, Google
@@ -212,6 +213,30 @@ FAVICON_SVG = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><cir
 PASSIVE_POSTS = {"/presence", "/notify", "/phone/status"}
 
 
+def _build_errands(settings: Settings, toolbox: Toolbox, daily: Daily, log: ActionLog) -> Errands:
+    """Laiškai, kalendoriaus įvykiai ir užsakymai su tais pačiais „Ar tikrai?“ patvirtinimais kaip ir kiti įrankiai."""
+    from .tools.chrome import _default_open, check_url
+    from .tools.confirm import Confirmations
+
+    confirmations = getattr(toolbox, "confirmations", None)
+    if confirmations is None:
+        confirmations = Confirmations()
+        toolbox.confirmations = confirmations
+        toolbox.extra.setdefault("confirm_action", confirmations.tool())
+        toolbox.matchers.append(confirmations)
+    chrome = getattr(toolbox, "chrome", None)
+    open_url = chrome.open if chrome is not None else (lambda url: _default_open(check_url(url)))
+    data_dir = settings.data_dir or settings.log_file.parent / "data"
+    google = daily.google
+    gmail = google.gmail if google is not None else Gmail(settings.gmail_address, settings.gmail_app_password)
+    calendar = google.calendar if google is not None else None
+    mailer = Mailer(gmail, Contacts(data_dir / "contacts.json"), confirmations, open_url, log_actions=log)
+    writer = CalendarWriter(settings.calendar_script_url, settings.calendar_script_key, confirmations, open_url,
+                            data_dir, calendar=calendar, mailer=mailer, now=daily.now, log_actions=log)
+    orders = Orders(open_url, confirmations, settings.city, log_actions=log)
+    return Errands(mailer, writer, orders)
+
+
 def create_app(
     settings: Settings,
     brain=None,
@@ -268,6 +293,10 @@ def create_app(
     daily = daily or Daily(settings.data_dir or settings.log_file.parent / "data", settings.city,
                            settings.morning_at, log=log, google=google)
     for t in daily.tools():
+        toolbox.extra.setdefault(t.name, t)
+    # Laiškų siuntimas, įvykių kūrimas ir užsakymai: siuntimas ir pirkimas – tik vartotojui pasakius „taip“
+    errands = _build_errands(settings, toolbox, daily, log)
+    for t in errands.tools():
         toolbox.extra.setdefault(t.name, t)
     router = CommandRouter(launcher, log, toolbox, QuickCommands(toolbox.sites, toolbox.matchers))
     router.daily = daily
@@ -342,7 +371,7 @@ def create_app(
         cloud_note = CLOUD_CONTEXT + "\n\n"
     try:
         brain.context = lambda: (cloud_note + personality.context() + "\n\n" + daily.context() + "\n\n"
-                                 + notes.context())
+                                 + errands.context() + "\n\n" + notes.context())
         if hasattr(brain, "status"):
             brain.status = lambda text: hub.publish("thinking", text)
         if hasattr(brain, "activity"):

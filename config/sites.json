@@ -20,6 +20,11 @@
     "delfi": {"name": "Delfi", "url": "https://www.delfi.lt/", "aliases": ["delfi", "delfis"]},
     "15min": {"name": "15min", "url": "https://www.15min.lt/", "aliases": ["15min", "15 min", "penkiolika minuciu"]},
     "lrt": {"name": "LRT", "url": "https://www.lrt.lt/", "aliases": ["lrt"]},
-    "orai": {"name": "Orai", "url": "https://www.meteo.lt/", "aliases": ["orai", "meteo", "oru prognoze"]}
+    "orai": {"name": "Orai", "url": "https://www.meteo.lt/", "aliases": ["orai", "meteo", "oru prognoze"]},
+    "wolt": {"name": "Wolt", "url": "https://wolt.com/lt/ltu/vilnius", "aliases": ["wolt", "volt", "volta", "voltas"]},
+    "boltfood": {"name": "Bolt Food", "url": "https://food.bolt.eu/", "aliases": ["bolt food", "bolt fuda", "boltfood"]},
+    "barbora": {"name": "Barbora", "url": "https://barbora.lt/", "aliases": ["barbora", "barbora lt", "barbore"]},
+    "bilietai": {"name": "Bilietai.lt", "url": "https://www.bilietai.lt/", "aliases": ["bilietai", "bilietai lt", "bilietu svetaine"]},
+    "tiketa": {"name": "Tiketa", "url": "https://www.tiketa.lt/", "aliases": ["tiketa", "tiketos", "tiketa lt"]}
   }
 }

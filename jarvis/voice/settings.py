@@ -38,6 +38,7 @@ class VoiceSettings:
     gemini_key: str = ""
     gemini_voice: str = ""
     gemini_model: str = "gemini-3.8-flash-tts"
+    barge_in: bool = True
 
 
 def _float(name: str, default: str) -> float:
@@ -110,6 +111,8 @@ def load_voice_settings(env_file=None) -> VoiceSettings:
         input_device=_device("JARVIS_MIC_DEVICE"),
         output_device=_device("JARVIS_SPEAKER_DEVICE"),
         followup_s=followup_s,
+        # Kol Jarvis kalba, jį galima pertraukti „Jarvis, …“ (0 – išjungti)
+        barge_in=os.environ.get("JARVIS_BARGE_IN", "1").strip().lower() not in ("0", "false", "no", "ne", "off"),
         speaker_check=os.environ.get("JARVIS_SPEAKER_CHECK", "1").strip().lower() not in ("0", "false", "no", "ne", "off"),
         speaker_threshold=speaker_threshold,
         voiceprint=data_dir / "voiceprint.npy",

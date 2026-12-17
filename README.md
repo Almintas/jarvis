@@ -102,7 +102,41 @@ Veikia ir „įjunk darbo režimą“, „pradėk darbo režimą“; „kokios r
 
 Sudėtingesnius klausimus („ar turiu laisvą penktadienio popietę?“, „apie ką rašė Tomas?“) supranta Claude: jis turi įrankius `calendar_events`, `gmail_unread` ir `read_email`.
 
-Viskas nemokama, be Google Cloud projekto ir be mokamų raktų. Jarvis **tik skaito**: įvykių nekuria, laiškų nesiunčia ir nepažymi perskaitytais.
+Viskas nemokama, be Google Cloud projekto ir be mokamų raktų. Laiškų Jarvis nepažymi perskaitytais.
+
+### Laiškų rašymas ir įvykių kūrimas
+
+| Pavyzdys (per Claude) | Kas vyksta |
+|---|---|
+| „parašyk Tomui, kad vėluosiu 10 minučių“ | Jarvis suranda Tomo adresą (kontaktuose ar laiškų istorijoje), parašo laišką ir paklausia: „Ar tikrai išsiųsti laišką Tomas Petraitis (tomas@…), tema …: …?“. Išsiunčia tik jums pasakius „taip“ |
+| „atsakyk į paskutinį laišką, kad sutinku“ | Atsakymas į naujausią neperskaitytą laišką, taip pat tik po „taip“ |
+| „Tomo paštas tomas@gmail.com“ | Įsimena adresą (`data/contacts.json`) |
+| „sukurk susitikimą su Jonu penktadienį 15 val.“, „įrašyk į kalendorių odontologą rytoj 10:30, primink prieš valandą“ | Įvykis atsiranda Google kalendoriuje, telefonas primins nurodytu laiku, o Jarvis – 10 min. prieš |
+| „pakviesk Joną į susitikimą“ | Įvykis su kvietimu: Jarvis pirma paklausia „Ar tikrai … ir išsiųsti kvietimus?“ |
+| „ištrink paskutinį įvykį“ | Ištrina paskutinį Jarvio sukurtą įvykį |
+
+- **Siuntimą patvirtinate tik jūs.** Laiškas, kvietimas ar užsakymas atliekamas tik tada, kai jūs patys pasakote „taip“ (arba „taip, siųsk“) per 60 s. Claude pats šio „taip“ pasakyti negali: toks bandymas atmetamas. „Ne“ ar tyla – nieko neišsiunčiama.
+- Laiškai siunčiami per Gmail tuo pačiu programos slaptažodžiu, kuriuo skaitomi, ir atsiranda „Išsiųstuose“.
+- Įvykiai be pakviestųjų sukuriami iškart (juos lengva ištrinti).
+
+**Įvykių kūrimo nustatymas (5 min., vieną kartą):** be jo Jarvis atidaro Chrome su jau užpildytu įvykiu, o „Išsaugoti“ spaudžiate patys.
+1. Atidarykite [script.google.com](https://script.google.com) → **Naujas projektas** ir įklijuokite `config/google_calendar_script.gs` turinį.
+2. Sugeneruokite raktą: `python -c "import secrets; print(secrets.token_urlsafe(24))"`, įrašykite jį į skripto `KEY` eilutę ir į `.env`: `JARVIS_CALENDAR_SCRIPT_KEY=<raktas>`.
+3. **Diegti → Naujas diegimas → Žiniatinklio programa**: „Vykdyti kaip“ – Aš, „Kas turi prieigą“ – Bet kas. Leiskite prieigą prie kalendoriaus.
+4. Nukopijuokite programos adresą (baigiasi `/exec`) į `.env`: `JARVIS_CALENDAR_SCRIPT_URL=<adresas>` ir perkraukite Jarvį.
+
+Skriptas veikia jūsų Google paskyroje ir be teisingo rakto nieko nedaro.
+
+### Užsakymai ir bilietai
+
+| Pavyzdys (per Claude) | Kas vyksta |
+|---|---|
+| „užsakyk picą iš Wolt“, „ką galima užsisakyti Bolt Food?“ | Atidaro Wolt ar Bolt Food Chrome (kur esate prisijungę), suranda restoraną ir sudeda krepšelį |
+| „įdėk į Barboros krepšelį pieno ir duonos“ | Barbora ar Rimi e. parduotuvė |
+| „surask bilietus į Žalgirio rungtynes“ | Ieško bilietai.lt, tiketa.lt ir kakava.lt, pasako datą, vietas ir kainą |
+| „atidaryk Wolt“, „atidaryk Barborą“, „atidaryk bilietus“ | Veikia be AI |
+
+Prieš paspausdamas galutinį „Užsakyti“ ar „Apmokėti“, Jarvis visada pasako, ką perka ir už kiek („Ar tikrai užsakyti per Wolt: 2 picos, iš viso 24,50 euro?“), ir tęsia tik jums pasakius „taip“. Kortelės duomenų, slaptažodžių ir patvirtinimo kodų Jarvis neįvedinėja: naudojamas svetainėje išsaugotas mokėjimo būdas, o jei banko patvirtinimo reikia, jį atliekate patys.
 
 **Kalendorius (2 min.):**
 1. Kompiuteryje atidarykite [calendar.google.com](https://calendar.google.com) → ⚙ → **Nustatymai**.
@@ -545,6 +579,25 @@ Atsakęs Jarvis dar **6 sekundes klausosi** (HUD rodo *Klausausi*), todėl pokal
 - „Ačiū“, „viskas“, „gerai“, „nieko“ pokalbį baigia iškart (be atsakymo, tik tylus signalas).
 - Jei nieko nesakote, Jarvis tyliai grįžta laukti „Jarvis“.
 - Trukmė: `JARVIS_FOLLOWUP_S` `.env` faile (`0` – išjungta). Telefone: ⚙ → **Pokalbis be pažadinimo**.
+
+### Pertraukimas kalbant
+
+Kol Jarvis kalba, jį galima pertraukti, nelaukiant, kol baigs:
+
+> „Jarvis, papasakok apie orus savaitei.“ → „Pirmadienį bus debesuota, antradienį…“ → **„Jarvis, užteks.“** → Jarvis nutyla.
+>
+> „…antradienį lis, trečiadienį…“ → **„Jarvis, o savaitgalį?“** → Jarvis nutyla ir atsako apie savaitgalį.
+
+- **„Jarvis, užteks“**, „Jarvis, gana“, „Jarvis, tylėk“, „Jarvis, ačiū“ – nutyla ir baigia pokalbį.
+- **„Jarvis, …“ su nauja komanda** – nutyla ir vykdo naują komandą; po atsakymo pokalbis tęsiasi kaip įprasta.
+- **Tik „Jarvis“** – nutyla, pyptelėja ir laukia komandos.
+- Pertraukti galima atsakymus ir priminimus. „Galvoju.“ ir gyvo vertimo nepertraukiama.
+- Kodėl reikia vardo: kompiuterio mikrofonas girdi ir patį Jarvį, todėl be vardo jis pertrauktų pats save.
+  Kad nepertrauktų televizorius, vardas tikrinamas dar kartą be Whisper užuominos (kaip ir pažadinant), o jei
+  Jarvio atsakyme pačiame yra žodis „Jarvis“, to atsakymo pertraukti negalima.
+- „Jarvis“ režime (vaizdo plokštė) kalbant Whisper kas ~0,8 s atpažįsta paskutines 3 s garso; „Hey Jarvis“
+  režime (procesorius) klausosi „Hey Jarvis“ modelis.
+- Išjungti: `JARVIS_BARGE_IN=0` `.env` faile.
 
 ### Reaguoja tik į jūsų balsą
 
