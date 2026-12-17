@@ -41,6 +41,11 @@ class Settings:
     vacuum_ip: str = ""
     vacuum_token: str = ""
     vacuum_name: str = "Siurbikas"
+    # Home Assistant (išmanieji namai: šviesos, šildymas, žaliuzės, spynos, kameros, durų skambutis)
+    ha_url: str = ""
+    ha_token: str = ""
+    ha_doorbell: str = ""
+    ha_door_camera: str = ""
     # LG televizorius (webOS arba senas NetCast)
     tv_ip: str = ""
     tv_mac: str = ""
@@ -128,6 +133,10 @@ def load_settings(env_file: Path | None = None) -> Settings:
         vacuum_ip=os.environ.get("JARVIS_VACUUM_IP", "").strip(),
         vacuum_token=os.environ.get("JARVIS_VACUUM_TOKEN", "").strip(),
         vacuum_name=os.environ.get("JARVIS_VACUUM_NAME", "Siurbikas").strip() or "Siurbikas",
+        ha_url=os.environ.get("JARVIS_HA_URL", "").strip(),
+        ha_token=os.environ.get("JARVIS_HA_TOKEN", "").strip(),
+        ha_doorbell=os.environ.get("JARVIS_HA_DOORBELL", "").strip(),
+        ha_door_camera=os.environ.get("JARVIS_HA_DOOR_CAMERA", "").strip(),
         tv_ip=os.environ.get("JARVIS_TV_IP", "").strip(),
         tv_mac=os.environ.get("JARVIS_TV_MAC", "").strip(),
         tv_key=os.environ.get("JARVIS_TV_KEY", "").strip(),
