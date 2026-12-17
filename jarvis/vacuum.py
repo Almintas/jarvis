@@ -40,6 +40,49 @@ class MiioError(Exception):
     pass
 
 
+class Unreachable(ToolError):
+    """Siurblys neatsako šiuo IP (gal maršrutizatorius jam davė kitą adresą)."""
+
+
+HELLO = bytes.fromhex("21310020" + "ff" * 28)
+REDISCOVER_EVERY_S = 10 * 60
+FOUND_FILE = "vacuum.json"  # data/: paskutinis rastas siurblio IP (kai jis pasikeičia)
+
+
+def hello_targets(ip: str) -> list[str]:
+    """Kur siųsti miio „hello“: transliacija ir visi to paties /24 tinklo adresai (Windows transliaciją
+    kartais siunčia ne į tą tinklo plokštę, todėl paklausiame ir kiekvieno adreso atskirai)."""
+    targets = ["255.255.255.255"]
+    parts = ip.strip().split(".")
+    if len(parts) == 4 and all(p.isdigit() for p in parts):
+        net = ".".join(parts[:3])
+        targets.append(f"{net}.255")
+        targets += [f"{net}.{i}" for i in range(1, 255)]
+    return targets
+
+
+def scan_hello(targets: list[str], timeout: float = 2.0) -> list[str]:
+    """IP adresai, iš kurių atėjo miio atsakymas į „hello“ (visi Xiaomi įrenginiai tinkle)."""
+    found: list[str] = []
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        for target in targets:
+            try:
+                s.sendto(HELLO, (target, PORT))
+            except OSError:
+                continue
+        end = time.monotonic() + timeout
+        while (left := end - time.monotonic()) > 0:
+            s.settimeout(left)
+            try:
+                data, (addr, _) = s.recvfrom(4096)
+            except (socket.timeout, OSError):
+                break
+            if data[:2] == b"\x21\x31" and addr not in found:
+                found.append(addr)
+    return found
+
+
 # ---------------- miio protokolas ----------------
 
 class Miio:
@@ -127,10 +170,10 @@ class Miio:
                 _, _, body = self.parse(raw)
             except socket.timeout as exc:
                 self._did = 0
-                raise ToolError("Siurblys neatsako. Ar jis įjungtas ir tame pačiame Wi-Fi tinkle, ar teisingas IP?") from exc
+                raise Unreachable("Siurblys neatsako. Ar jis įjungtas ir tame pačiame Wi-Fi tinkle?") from exc
             except OSError as exc:
                 self._did = 0
-                raise ToolError("Nepavyko susisiekti su siurbliu (tinklo klaida).") from exc
+                raise Unreachable("Nepavyko susisiekti su siurbliu (tinklo klaida).") from exc
             except MiioError as exc:
                 self._did = 0
                 raise ToolError(f"Siurblys atmetė komandą: {exc}.") from exc
@@ -255,6 +298,20 @@ class Vacuum:
         self.token = token.strip()
         self.name = name.strip() or "Siurblys"
         self.cache = Path(data_dir) / "vacuum_spec.json" if data_dir else None
+        # Maršrutizatorius gali duoti siurbliui kitą IP: tada Jarvis jį suranda pats ir įsimena čia
+        self.found_file = Path(data_dir) / FOUND_FILE if data_dir else None
+        self.scan = scan_hello
+        self.make_client = lambda ip: Miio(ip, self.token)
+        if self.ip and self.found_file is not None:
+            try:
+                saved = json.loads(self.found_file.read_text(encoding="utf-8"))
+                if saved.get("configured") == self.ip and saved.get("ip"):
+                    self.ip = str(saved["ip"])  # .env vis dar senas IP – naudojame vėliau rastą
+            except (OSError, ValueError, AttributeError):
+                pass
+        self._configured_ip = ip.strip()
+        self.clock = time.monotonic
+        self._searched_at = -1e9  # fono tikrinimas kas 5 min. neturi kas kartą skenuoti viso tinklo
         self.model = model.strip()
         self._client = client
         self.spec_fetch = spec_fetch or fetch_spec
@@ -270,8 +327,54 @@ class Vacuum:
         if not self.configured:
             raise ToolError(SETUP)
         if self._client is None:
-            self._client = Miio(self.ip, self.token)
+            self._client = self.make_client(self.ip)
         return self._client
+
+    def send(self, method: str, params: Any = None) -> Any:
+        """Kaip Miio.send, bet jei siurblys neatsako – suranda jį tinkle (naujas IP) ir bando dar kartą."""
+        try:
+            return self.client.send(method, params)
+        except Unreachable:
+            if not self.token or not self.rediscover():
+                raise
+        return self.client.send(method, params)
+
+    def rediscover(self) -> bool:
+        """Ieško siurblio tinkle: kuris Xiaomi įrenginys atsako mūsų tokenu. Rastą IP įsimena."""
+        if self.clock() - self._searched_at < REDISCOVER_EVERY_S:
+            return False
+        self._searched_at = self.clock()
+        log.info("Siurblys neatsako adresu %s – ieškau jo tinkle…", self.ip)
+        try:
+            candidates = self.scan(hello_targets(self.ip or self._configured_ip))
+        except OSError as exc:
+            log.warning("Nepavyko ieškoti siurblio tinkle: %s", exc)
+            return False
+        for ip in candidates:
+            if ip == self.ip:
+                continue
+            client = self.make_client(ip)
+            try:
+                info = client.send("miIO.info") or {}
+            except ToolError:
+                continue  # kitas Xiaomi įrenginys (kitas tokenas) arba neatsako
+            log.info("Siurblys rastas nauju adresu %s (buvo %s).", ip, self.ip)
+            self.ip, self._client = ip, client
+            self.model = self.model or str(info.get("model", ""))
+            self._remember()
+            return True
+        log.info("Siurblio tinkle nerasta (atsakė %d Xiaomi įrenginiai).", len(candidates))
+        return False
+
+    def _remember(self) -> None:
+        if self.found_file is None:
+            return
+        try:
+            self.found_file.parent.mkdir(parents=True, exist_ok=True)
+            self.found_file.write_text(json.dumps({"configured": self._configured_ip, "ip": self.ip}),
+                                       encoding="utf-8")
+        except OSError as exc:
+            log.warning("Nepavyko išsaugoti siurblio IP: %s", exc)
 
     @property
     def roborock(self) -> bool:
@@ -279,7 +382,7 @@ class Vacuum:
 
     def _model(self) -> str:
         if not self.model:
-            info = self.client.send("miIO.info") or {}
+            info = self.send("miIO.info") or {}
             self.model = str(info.get("model", ""))
         return self.model
 
@@ -317,14 +420,14 @@ class Vacuum:
 
     def _action(self, ids: tuple[int, int]) -> None:
         siid, aiid = ids
-        result = self.client.send("action", {"did": "jarvis", "siid": siid, "aiid": aiid, "in": []})
+        result = self.send("action", {"did": "jarvis", "siid": siid, "aiid": aiid, "in": []})
         code = result.get("code", 0) if isinstance(result, dict) else 0
         if code != 0:
             raise ToolError(f"Siurblys šios komandos nepriėmė (kodas {code}).")
 
     def _props(self, *ids: tuple[int, int]) -> list[Any]:
         params = [{"did": str(i), "siid": s, "piid": p} for i, (s, p) in enumerate(ids)]
-        result = self.client.send("get_properties", params) or []
+        result = self.send("get_properties", params) or []
         values: list[Any] = [None] * len(ids)
         for item in result:
             if item.get("code", 0) == 0 and str(item.get("did", "")).isdigit():
@@ -338,8 +441,8 @@ class Vacuum:
         if self.roborock:
             method = {"start": "app_start", "stop": "app_stop", "pause": "app_pause", "dock": "app_charge"}[action]
             if action == "dock":
-                self.client.send("app_stop")
-            self.client.send(method)
+                self.send("app_stop")
+            self.send(method)
         else:
             spec = self.spec()
             ids = {"start": spec.start, "stop": spec.stop or spec.pause, "pause": spec.pause or spec.stop,
@@ -365,7 +468,7 @@ class Vacuum:
     def state(self) -> tuple[str, Any]:
         """(būsena lietuviškai, baterija procentais arba None)."""
         if self.roborock:
-            st = (self.client.send("get_status") or [{}])[0]
+            st = (self.send("get_status") or [{}])[0]
             state = ROBOROCK_STATES.get(int(st.get("state", -1)), "nežinomos būsenos")
             battery = st.get("battery")
         else:

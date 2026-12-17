@@ -201,3 +201,45 @@ def test_status_lt_xiaomi_c108_names():
     assert status_lt("Go Charging") == "grįžta į bazę"
     assert status_lt("Charging") == "kraunasi bazėje"
     assert status_lt("Sweeping") == "valo"
+
+
+def test_vacuum_found_again_when_router_gives_new_ip(tmp_path):
+    """Logai: nuo gruodžio 16 d. siurblys nepasiekiamas 192.168.1.3 – maršrutizatorius davė kitą IP."""
+    import socket
+
+    from jarvis.vacuum import Unreachable, hello_targets
+
+    real = FakeDevice()
+    other = FakeDevice(token="ffeeddccbbaa99887766554433221100")  # kitas Xiaomi įrenginys (lemputė)
+
+    def dead(packet):
+        raise socket.timeout()
+
+    devices = {"192.168.1.3": dead, "192.168.1.7": other, "192.168.1.9": real}
+    scanned = []
+    v = Vacuum("192.168.1.3", DEVICE_TOKEN, "Siurbikas", tmp_path, spec_fetch=lambda m: parse_spec(SPEC))
+    v.make_client = lambda ip: Miio(ip, DEVICE_TOKEN, transport=devices[ip])
+    v.scan = lambda targets: scanned.append(targets) or ["192.168.1.7", "192.168.1.9"]
+
+    assert v.run("start") == "Siurbikas pradeda valyti."
+    assert v.ip == "192.168.1.9" and real.calls[-1][0] == "action"
+    assert "192.168.1.255" in scanned[0] and "192.168.1.254" in scanned[0]
+    assert v.export()["ip"] == "192.168.1.9"  # telefonas irgi gaus naują adresą
+
+    # perkrovus Jarvį naujas IP prisimenamas, nors .env vis dar senas
+    v2 = Vacuum("192.168.1.3", DEVICE_TOKEN, "Siurbikas", tmp_path)
+    assert v2.ip == "192.168.1.9"
+    # .env pakeitus ranka – galioja .env
+    assert Vacuum("192.168.1.20", DEVICE_TOKEN, "Siurbikas", tmp_path).ip == "192.168.1.20"
+
+    # niekur nerastas – aiški klaida, o tinklas skenuojamas ne dažniau nei kas 10 min.
+    v3 = Vacuum("192.168.1.30", DEVICE_TOKEN, "Siurbikas", tmp_path / "x", spec_fetch=lambda m: parse_spec(SPEC))
+    v3.make_client = lambda ip: Miio(ip, DEVICE_TOKEN, transport=dead)
+    calls = []
+    v3.scan = lambda t: calls.append(1) or []
+    with pytest.raises(Unreachable):
+        v3.run("start")
+    with pytest.raises(Unreachable):
+        v3.run("start")
+    assert len(calls) == 1
+    assert hello_targets("nėra") == ["255.255.255.255"]
