@@ -350,6 +350,9 @@ class Offer:
     question: str
     command: str
     at: float
+    # Iniciatyvos pasiūlymams (initiative.py): ką vykdyti po „taip“ (vietoj command) ir kam pranešti atsakymą
+    run: Callable[[], str] | None = None
+    on_answer: Callable[[bool], str | None] | None = None
 
 
 @dataclass
@@ -645,6 +648,18 @@ class Automations:
             self.offers = [o for o in self.offers if now - o.at <= OFFER_WINDOW_S] + [offer]
             return offer
 
+    def propose(self, source: str, question: str, run: Callable[[], str], kind: str = "suggestion",
+                on_answer: Callable[[bool], str | None] | None = None, command: str = "") -> Offer:
+        """Pasiūlymas ne iš taisyklės (pvz. iniciatyva: „Paprastai tokiu metu įjungi televizorių. Įjungti?“).
+        Atsakoma taip pat: balsu „taip“ / „ne“ arba telefono mygtukais."""
+        with self._lock:
+            now = self.clock()
+            offer = Offer(self._next_offer, source, question, command or question, now, run=run, on_answer=on_answer)
+            self._next_offer += 1
+            self.offers = [o for o in self.offers if now - o.at <= OFFER_WINDOW_S] + [offer]
+        self.announcer.add(question, kind=kind, offer=offer.offer_id)
+        return offer
+
     def pending_offer(self) -> Offer | None:
         now = self.clock()
         with self._lock:
@@ -662,13 +677,20 @@ class Automations:
                 return "Šis pasiūlymas jau nebegalioja."
             self.offers = [o for o in self.offers if o.offer_id != offer.offer_id]
         self._write("automation_offer", rule=offer.rule_id, accept=accept)
+        note = None
+        if offer.on_answer is not None:
+            try:
+                note = offer.on_answer(accept)
+            except Exception:
+                log.exception("Pasiūlymo %s atsakymo klaida", offer.rule_id)
         if not accept:
-            return "Gerai, nedarysiu."
+            return note or "Gerai, nedarysiu."
         try:
-            return self.execute(offer.command) or "Atlikta."
+            reply = (offer.run() if offer.run is not None else self.execute(offer.command)) or "Atlikta."
         except Exception as exc:
             log.exception("Pasiūlymo %s klaida", offer.rule_id)
             return f"Nepavyko „{offer.command}“: {exc}"
+        return f"{reply} {note}" if note else reply
 
     # ---- balso komandos ----
     def handle(self, text: str) -> str | None:

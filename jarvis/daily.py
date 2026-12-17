@@ -35,6 +35,14 @@ LIST_REMINDERS = {"kokie priminimai", "kokie mano priminimai", "kokius turiu pri
 CANCEL_VERBS = {"atsauk", "atsaukti", "istrink", "panaikink", "isjunk", "sustabdyk", "nutrauk"}
 MEMORY_LIST = {"ka apie mane zinai", "ka zinai apie mane", "ka prisimeni", "ka atsimeni", "ka esi isimines",
                "ka isiminei", "ka apie mane prisimeni"}
+# „ką žinai apie mano šeimą“, „kokie mano pomėgiai“ – tik tos rūšies faktai
+MEMORY_ABOUT = {
+    "person": {"ka zinai apie mano seima", "ka zinai apie mano zmones", "ka zinai apie mano artimuosius",
+               "ka prisimeni apie mano seima", "ka zinai apie mano draugus", "ka zinai apie mano artimus",
+               "kokius mano zmones zinai", "ka zinai apie mano giminaicius"},
+    "like": {"kokie mano pomegiai", "ka as megstu", "ka zinai apie mano pomegius", "ka megstu",
+             "kokius mano pomegius zinai", "kas man patinka"},
+}
 REMEMBER_VERBS = {"prisimink", "isimink", "atsimink", "isidemek", "prisiminkite", "isiminkite"}
 FORGET_VERBS = {"pamirsk", "pamirskite", "uzmirsk"}
 
@@ -140,7 +148,10 @@ class Daily:
             self.weather.tool(),
             *self.reminders.tools(),
             *self.memory.tools(),
-            tool("recall", "Ką Jarvis prisimena apie vartotoją.", {}, lambda a: self.memory.summary()),
+            tool("recall", "Ką Jarvis prisimena apie vartotoją: viską arba tik žmones (person), įpročius (habit), "
+                           "pomėgius (like).",
+                 {"about": {"type": "string", "enum": ["all", "person", "habit", "like", "other"]}},
+                 lambda a: self.memory.summary(str(a.get("about", "all")))),
             *(self.google.tools() if self.google is not None else []),
         ]
 
@@ -157,8 +168,11 @@ class Daily:
             return "clock", {"what": "date"}
         if _close(phrase, MORNING_PHRASES, 0.9):
             return "morning_summary", {}
+        for about, phrases in MEMORY_ABOUT.items():
+            if _close(phrase, phrases, 0.9):
+                return "recall", {"about": about}
         if _close(phrase, MEMORY_LIST):
-            return "recall", {}
+            return "recall", {"about": "all"}
 
         # Atmintis: „prisimink, kad mano mėgstama grupė Imagine Dragons“
         if words[0] in REMEMBER_VERBS and len(words) >= 2:

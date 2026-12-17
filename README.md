@@ -58,10 +58,31 @@ Kaip tai veikia ir kodėl saugu:
 | Orai | „koks oras“, „kokie orai rytoj“, „ar lis rytoj“, „koks oras Kaune“ |
 | Priminimai | „primink po 20 min išjungti orkaitę“, „primink 18:30 paskambinti mamai“, „primink rytoj nupirkti pieno“, „pažadink mane 7 ryto“ |
 | Laikmačiai | „laikmatis 5 minutėms“, „užvesk laikmatį 10 min“, „kokie mano priminimai“, „atšauk laikmatį“, „atšauk visus priminimus“ |
-| Atmintis | „prisimink, kad mėgstu Imagine Dragons“, „ką apie mane žinai“, „pamiršk Imagine Dragons“ |
+| Atmintis | „prisimink, kad mėgstu Imagine Dragons“, „prisimink, kad mama vardu Rasa, gimtadienis gegužės 3“, „ką apie mane žinai“, „ką žinai apie mano šeimą“, „kokie mano pomėgiai“, „pamiršk Imagine Dragons“ |
+| Įpročiai ir pasiūlymai | „kokie mano įpročiai“, „nesiūlyk to daugiau“, „išjunk pasiūlymus“, „įjunk pasiūlymus“ |
 | Rytinė santrauka | „labas rytas“ (data, orai, šiandienos priminimai) |
 
-- **Atmintis.** Jarvis visam laikui įsimena tai, ką paprašote (ar ką Claude nuspręs verta įsiminti), ir prisimena paskutinį pusvalandžio pokalbį, todėl supranta „paleisk jį dar kartą“. Saugoma `data/memory.json` jūsų kompiuteryje, į GitHub nekeliama.
+- **Atmintis.** Jarvis visam laikui įsimena tai, ką paprašote (ar ką Claude nuspręs verta įsiminti), ir prisimena paskutinį pusvalandžio pokalbį, todėl supranta „paleisk jį dar kartą“. Faktai skirstomi į **žmones** (šeima, draugai, vardai, gimtadieniai), **įpročius** („vakarais žiūri Žalgirį“), **pomėgius** („mėgsta Imagine Dragons“) ir kita, todėl galima paklausti „ką žinai apie mano šeimą“. Saugoma `data/memory.json` jūsų kompiuteryje, į GitHub nekeliama.
+
+### Iniciatyva: Jarvis pats pasiūlo
+
+Jarvis ne tik laukia komandų. Jis pats pasiūlo ar praneša, kai kas nors aktualu:
+
+| Kas | Pavyzdys |
+|---|---|
+| **Įpročiai.** Jarvis pastebi, ką darote reguliariai tuo pačiu metu (bent 3 dienas per 3 savaites, ±30 min.) | „Jau 19:31. Paprastai tokiu metu prašai „įjunk televizorių“. Padaryti?“ |
+| **Pomėgiai ir kalendorius.** Pomėgis iš atminties sutampa su įvykiu kalendoriuje | „Po 20 minučių prasideda Žalgiris – Rytas. Įjungti televizorių?“ |
+| **Gimtadieniai** iš atminties | „Rytoj gimtadienis: Mama vardu Rasa, gimtadienis gegužės 3.“ |
+| **Svarbūs laiškai.** Laiškas nuo žmogaus iš atminties arba su žodžiais „skubu“, „sąskaita“, „terminas“ | „Gavai svarbų laišką nuo Tomas: Dėl savaitgalio.“ |
+
+- Atsakyti galima balsu („taip“ / „ne“) arba telefono pranešimo mygtukais. Niekas nevykdoma be „taip“.
+- Siūlomi tik saugūs, lengvai atšaukiami veiksmai: televizorius, siurblys, programos, muzika, svetainės, rutinos. Garso keitimas ar kanalų perjungimas įpročiais nelaikomi, o tai, ką padarė automatizacija, neskaičiuojama.
+- Nesiūloma, jei šiandien tai jau padarėte, jei telefonas sako, kad esate ne namie, daugiau nei 4 kartus per dieną ar dažniau nei kas 20 min.
+- Du „ne“ iš eilės – tą įprotį Jarvis dvi savaites nesiūlo. „Nesiūlyk to daugiau“ – nebesiūlo visai. Tris kartus atsakius „taip“, Jarvis pasiūlo padaryti tai automatizacija („darbo dienomis 19:35 įjunk televizorių“).
+- **Rungtynės ir kiti renginiai** atpažįstami iš kalendoriaus: prenumeruokite komandos ar lygos tvarkaraštį Google kalendoriuje (arba įrašykite jo iCal adresą į `JARVIS_CALENDAR_ICS` per kablelį) ir pasakykite „prisimink, kad vakarais žiūriu Žalgirio rungtynes“. Pranešama likus `JARVIS_INTEREST_LEAD` minučių (numatyta 20). Televizorių pasiūlo, jei jis prijungtas, o pomėgis susijęs su žiūrėjimu (rungtynės, serialai, filmai).
+- **Svarbūs laiškai** tikrinami kas 5 min. net ir be `JARVIS_GMAIL_CHECK` (tada pranešama tik apie svarbius). `JARVIS_GMAIL_ANNOUNCE=important` – ir su `JARVIS_GMAIL_CHECK` pranešti tik apie svarbius.
+- Claude taip pat mato pastebėtus įpročius ir atmintį, todėl pokalbyje gali pats ką nors pasiūlyti, bet be prašymo nieko nedaro.
+- `JARVIS_INITIATIVE=0` arba „išjunk pasiūlymus“ – viską išjungia. Būsena saugoma `data/initiative.json`.
 - **Priminimai** saugomi `data/reminders.json` ir išlieka perkrovus serverį. Kai ateina laikas, balso klientas (`python -m jarvis.voice`) suskamba ir ištaria priminimą. Jei serveris tuo metu buvo išjungtas, priminimas pasakomas jį paleidus („Praleistas priminimas …“). Telefonas priminimus gali gauti per `GET /announcements?after=<id>`.
 - **Orai** iš [Open-Meteo](https://open-meteo.com) (nemokama, be rakto). Miestą nustato `JARVIS_CITY` (numatyta Vilnius).
 - **Rytinė santrauka** pasakoma paprašius, o nustačius `JARVIS_MORNING=08:00` – kasdien tuo metu automatiškai.
@@ -199,6 +220,7 @@ Jarvis praneša telefone (ir pasako balsu kompiuteryje), kai:
 |---|---|
 | Siurblys baigė valyti, įstrigo ar sustojo ne bazėje | Automatiškai, jei prijungtas siurblys |
 | Naujas laiškas | Automatiškai, jei `JARVIS_GMAIL_CHECK` > 0 |
+| Svarbus laiškas, gimtadienis, įpročio ar renginio pasiūlymas | Automatiškai (žr. „Iniciatyva“) |
 | Baigėsi siuntimas | „pranešk, kai baigsis siuntimas“ (Chrome, Edge, Firefox atsisiuntimai) |
 | Programa baigė darbą | „pranešk, kai Blender baigs darbą“, „pranešk, kai užsidarys Steam“ |
 | Ilga komanda baigėsi | `python -m jarvis.done npm run build` arba `python -m jarvis.done --name "Video eksportas" ffmpeg ...` |
@@ -298,7 +320,8 @@ jarvis/
   tools/launch_app.py  Įrankis launch_app ir leidžiamų programų sąrašas
   action_log.py        Veiksmų žurnalas (logs/actions.jsonl)
   daily.py             Laikas, orai, priminimai ir atmintis be AI (greitos komandos)
-  memory.py            Atmintis: faktai apie vartotoją ir paskutinis pokalbis (data/memory.json)
+  memory.py            Atmintis: faktai apie vartotoją (žmonės, įpročiai, pomėgiai) ir paskutinis pokalbis (data/memory.json)
+  initiative.py        Iniciatyva: pasiūlymai pagal įpročius, pomėgius ir kalendorių, gimtadieniai, svarbūs laiškai
   reminders.py         Priminimai ir laikmačiai (data/reminders.json), pranešimai balsu
   google.py            Google kalendorius (iCal) ir Gmail (IMAP), priminimai prieš susitikimus
   vacuum.py            Xiaomi siurblys robotas (miio tinkle, MIoT specifikacija)
@@ -639,7 +662,8 @@ Visos užklausos privalo turėti antraštę `Authorization: Bearer <JARVIS_TOKEN
 | `POST` | `/notify` | `{"text": "Build baigtas."}` → Jarvis pasako ir parodo telefone (`kind` nebūtina, numatyta `job`) |
 | `GET` | `/notes` | Užrašai ir sąrašai: `{"version": 3, "notes": [...], "lists": [{"name": "pirkinių", "items": [{"text": "pienas", "done": false}]}]}` |
 | `POST` | `/notes/ops` | Telefono pakeitimai: `{"ops": [{"op": "list_check", "list": "pirkinių", "text": "pienas", "done": true}]}` → nauja būsena |
-| `GET` | `/memory` | Ką Jarvis įsiminė apie vartotoją: `{"facts": ["Mėgsta Imagine Dragons"]}` (telefono AI juos žino ir be kompiuterio) |
+| `GET` | `/memory` | Ką Jarvis įsiminė apie vartotoją: `{"facts": ["Mėgsta Imagine Dragons"], "groups": {"person": [], "habit": [], "like": ["Mėgsta Imagine Dragons"], "other": []}}` (telefono AI juos žino ir be kompiuterio) |
+| `GET` | `/habits` | Pastebėti įpročiai ir ar Jarvis pats siūlo: `{"enabled": true, "habits": [{"phrase": "įjunk televizorių", "at": "19:35", "days": 5, "when": "workdays", "muted": false}]}` |
 | `POST` | `/memory` | Telefone be kompiuterio įsiminti ir pamiršti faktai: `{"add": [...], "forget": [...]}` → `{"facts": [...]}` |
 | `GET` | `/pc/health?what=all` | Kompiuterio būklė tekstu (`all`, `disk`, `temperature`, `battery`, `updates`) |
 | `POST` | `/home/vacuum`, `/home/tv` | Siurblys ar televizorius iš bet kur: `{"action": "start"}` (siurblys: `start`, `stop`, `pause`, `dock`, `status`; televizorius: `on`, `off`, `volume_up` ir kt., `value`, `amount`) → `{"ok": true, "text": "..."}` |

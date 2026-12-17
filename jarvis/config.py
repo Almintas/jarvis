@@ -37,6 +37,10 @@ class Settings:
     gmail_app_password: str = ""
     gmail_primary_only: bool = True
     gmail_check_min: int = 0
+    # Iniciatyva (jarvis/initiative.py): pats siūlo pagal įpročius, pomėgius ir kalendorių
+    initiative: bool = True
+    interest_lead_min: int = 20
+    gmail_important_only: bool = False  # JARVIS_GMAIL_ANNOUNCE=important – pranešti tik apie svarbius laiškus
     # Xiaomi siurblys robotas (miio tinkle)
     vacuum_ip: str = ""
     vacuum_token: str = ""
@@ -125,6 +129,9 @@ def load_settings(env_file: Path | None = None) -> Settings:
         gmail_app_password=os.environ.get("JARVIS_GMAIL_APP_PASSWORD", "").strip(),
         gmail_primary_only=os.environ.get("JARVIS_GMAIL_ALL", "").strip().lower() not in ("1", "true", "taip"),
         gmail_check_min=_int("JARVIS_GMAIL_CHECK", 0),
+        initiative=os.environ.get("JARVIS_INITIATIVE", "1").strip().lower() not in ("0", "false", "ne", "off"),
+        interest_lead_min=_int("JARVIS_INTEREST_LEAD", 20),
+        gmail_important_only=os.environ.get("JARVIS_GMAIL_ANNOUNCE", "").strip().lower() in ("important", "svarbus"),
         vacuum_ip=os.environ.get("JARVIS_VACUUM_IP", "").strip(),
         vacuum_token=os.environ.get("JARVIS_VACUUM_TOKEN", "").strip(),
         vacuum_name=os.environ.get("JARVIS_VACUUM_NAME", "Siurbikas").strip() or "Siurbikas",

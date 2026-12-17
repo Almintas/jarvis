@@ -28,6 +28,7 @@ from .faces import FaceId, Greeter
 from .files import FileFinder, default_roots
 from .google import Calendar, Gmail, Google
 from .guard import Guard, _camera_photos
+from .initiative import Initiative, mail_importance
 from .hud import HUD_FILE, STATES, StateHub, show_text_tool
 from .jobs import JobWatcher
 from .learned import LearnedCommands
@@ -317,8 +318,10 @@ def create_app(
             # Claude laikomas paleistas tarp komandų (~2,5 s greičiau); JARVIS_PRO_KEEP_ALIVE=0 – kaip anksčiau
             keep = os.environ.get("JARVIS_PRO_KEEP_ALIVE", "1").strip().lower() not in ("0", "ne", "false")
             brain = ProBrain(launcher, log, settings.model, toolbox, persistent=keep)
+    initiative: Initiative | None = None  # sukuriama žemiau (reikia automatizacijų)
     try:
-        brain.context = lambda: personality.context() + "\n\n" + daily.context() + "\n\n" + notes.context()
+        brain.context = lambda: (personality.context() + "\n\n" + daily.context() + "\n\n" + notes.context()
+                                 + ("\n\n" + initiative.context() if initiative is not None else ""))
         if hasattr(brain, "status"):
             brain.status = lambda text: hub.publish("thinking", text)
         if hasattr(brain, "activity"):
@@ -349,6 +352,29 @@ def create_app(
     for t in (backup.tool(), updates.tool()):
         toolbox.extra.setdefault(t.name, t)
     router.early += [updates, backup]
+
+    # Iniciatyva: pasiūlymai pagal įpročius („Paprastai tokiu metu įjungi televizorių. Įjungti?“), pomėgius ir
+    # kalendorių („Po 20 min. prasideda Žalgiris“), gimtadieniai iš atminties ir svarbūs laiškai
+    def run_offered_tool(name: str, args: dict, phrase: str) -> str:
+        from .brain import run_tool
+
+        result, is_error, entry = run_tool(toolbox, name, args)
+        entry["via"] = "initiative"
+        log.write("tool_call", request=phrase, **entry)
+        return f"Atsiprašau, {result}" if is_error else str(result)
+
+    initiative = Initiative(
+        data_dir, settings.log_file, daily.memory, propose=automations.propose, announcer=daily.announcer,
+        run_tool=run_offered_tool, now=daily.now, home=lambda: automations.presence.home,
+        calendar=daily.google.calendar if daily.google is not None else None,
+        tv_ready=lambda: bool(getattr(tv, "configured", False)), lead_min=settings.interest_lead_min,
+        enabled=settings.initiative, log=log,
+    )
+    toolbox.extra.setdefault("initiative", initiative.tool())
+    router.early.append(initiative)
+    if daily.google is not None:
+        daily.google.important = lambda m: mail_importance(daily.memory, m.sender, m.subject)
+        daily.google.important_only = settings.gmail_important_only
     if settings.review_at.lower() not in ("off", "0", "ne", "no"):
         from .review import CommandReview, parse_at
 
@@ -365,6 +391,7 @@ def create_app(
     health.start()
     guard.start()
     automations.start()
+    initiative.start()
     greeter.start()
     backup.start()
 
@@ -664,7 +691,12 @@ def create_app(
     @app.get("/memory")
     def get_memory() -> dict:
         """Ką Jarvis įsiminė apie vartotoją: telefonas šiuos faktus žino ir be kompiuterio."""
-        return {"facts": daily.memory.all_facts()}
+        return {"facts": daily.memory.all_facts(), "groups": daily.memory.grouped()}
+
+    @app.get("/habits")
+    def get_habits() -> dict:
+        """Pastebėti įpročiai ir ar Jarvis pats siūlo (iniciatyva)."""
+        return initiative.snapshot()
 
     @app.post("/memory")
     def post_memory(body: MemoryIn) -> dict:

@@ -36,6 +36,7 @@ GMAIL_SETUP = ("Gmail neprijungtas. Į .env failą įrašykite JARVIS_GMAIL_ADDR
                "(programos slaptažodį iš Google paskyros).")
 CALENDAR_CACHE_S = 5 * 60
 MAX_SPOKEN = 6
+IMPORTANT_CHECK_MIN = 5  # kas kiek minučių ieškoti svarbių laiškų, kai JARVIS_GMAIL_CHECK nenustatytas
 
 DAY_NAMES = {"today": "Šiandien", "tomorrow": "Rytoj", "day_after": "Poryt"}
 
@@ -406,6 +407,10 @@ class Google:
         self.mail_check_minutes = mail_check_minutes
         self.log = log_actions
         self._announced: set[str] = set()
+        # Svarbūs laiškai (initiative.py): laiškas -> priežastis arba None. Nustatytas – laiškai tikrinami ir kai
+        # JARVIS_GMAIL_CHECK=0 (kas IMPORTANT_CHECK_MIN), bet tada pranešama tik apie svarbius.
+        self.important: Callable[[Mail], str | None] | None = None
+        self.important_only = False
         self._last_mail_check: float | None = None  # None – dar netikrinta
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -493,13 +498,19 @@ class Google:
                 secs = (ev.start - self.calendar.now()).total_seconds()
                 where = f", {ev.location}" if ev.location else ""
                 self.announcer.add(f"{duration_after(secs).capitalize()} prasideda: {ev.title}{where}.", kind="calendar")
-        if self.gmail.configured and self.mail_check_minutes > 0:
+        every = self.mail_check_minutes or (IMPORTANT_CHECK_MIN if self.important is not None else 0)
+        if self.gmail.configured and every > 0:
+            only_important = self.important_only or not self.mail_check_minutes
             now = time.monotonic()
             # Ne „now - 0“: ką tik paleistame kompiuteryje time.monotonic() gali būti mažesnis už intervalą
-            if self._last_mail_check is None or now - self._last_mail_check >= self.mail_check_minutes * 60:
+            if self._last_mail_check is None or now - self._last_mail_check >= every * 60:
                 self._last_mail_check = now
                 for m in self.gmail.new_since_last():
-                    self.announcer.add(f"Naujas laiškas nuo {m.sender}: {m.subject}.", kind="mail")
+                    why = self.important(m) if self.important is not None else None
+                    if why:
+                        self.announcer.add(f"Gavai svarbų laišką nuo {m.sender}: {m.subject}.", kind="important_mail")
+                    elif not only_important:
+                        self.announcer.add(f"Naujas laiškas nuo {m.sender}: {m.subject}.", kind="mail")
 
     def start(self, interval: float = 30.0) -> None:
         if self._thread is not None or not self.configured:
