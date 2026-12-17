@@ -1,0 +1,10 @@
+.git
+.github
+android
+tests
+data
+logs
+models
+.env
+*.pyc
+__pycache__

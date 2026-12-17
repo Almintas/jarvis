@@ -78,6 +78,8 @@ class JarvisService : Service() {
     private var phoneSpeech: PhoneSpeech? = null
     // Ar kompiuterio serveris pasiekiamas (tikrinama paleidžiant ir kas 30 s)
     @Volatile private var laptopOnline = false
+    // Kompiuteris išjungtas, bet pasiekiamas Jarvio serveris debesyje (Prefs.cloudUrl): atsako jis
+    @Volatile private var cloudOnline = false
     private val monitor: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor()
     private var monitorTask: ScheduledFuture<*>? = null
     // Kompiuterio pranešimai telefone ir užrašų sinchronizavimas (kas 15 s, kai kompiuteris pasiekiamas)
@@ -215,17 +217,19 @@ class JarvisService : Service() {
     /** Parodo naujus kompiuterio pranešimus ir sinchronizuoja užrašus bei sąrašus. */
     private fun syncPhone() {
         AppUpdater.checkAsync(this)  // naujos programėlės versijos (kas 6 val., per GitHub)
-        if (!laptopOnline || !prefs.isConfigured) return
-        val api = JarvisApi(prefs.serverUrl, prefs.token)
-        reportStatus(api)
+        val cloud = !laptopOnline && cloudOnline
+        if (!(laptopOnline && prefs.isConfigured) && !cloud) return
+        // Be kompiuterio užrašai, atmintis ir priminimai sinchronizuojami su debesimi (o jis – su kompiuteriu)
+        val api = if (cloud) cloudApi() else JarvisApi(prefs.serverUrl, prefs.token)
+        if (!cloud) reportStatus(api)
         if (prefs.phoneAlerts) {
             try {
-                PhoneAlerts.poll(this, prefs, api)
+                PhoneAlerts.poll(this, prefs, api, cloud)
             } catch (e: Exception) {
                 Log.w(TAG, "alerts", e)
             }
         }
-        if (prefs.memoryAdd != "[]" || prefs.memoryForget != "[]") syncMemory()
+        if (prefs.memoryAdd != "[]" || prefs.memoryForget != "[]") syncMemory(api)
         if (PhoneNotes.pendingCount(prefs) > 0 || System.currentTimeMillis() - notesSyncedAt > NOTES_SYNC_MS) {
             try {
                 PhoneNotes.sync(prefs, api)
@@ -257,6 +261,7 @@ class JarvisService : Service() {
     private fun checkLaptop() {
         val online = prefs.isConfigured && runCatching { JarvisApi(prefs.serverUrl, prefs.token).health() }.isSuccess
         setLaptop(online)
+        checkCloud(online)
         if (online && System.currentTimeMillis() - homeSyncedAt > HOME_SYNC_MS) syncHome()
     }
 
@@ -274,10 +279,23 @@ class JarvisService : Service() {
         }
     }
 
+    private fun cloudApi() = JarvisApi(prefs.cloudUrl, prefs.token)
+
+    /** Kompiuteris išjungtas: ar pasiekiamas Jarvio serveris debesyje (tada į klausimus atsako jis). */
+    private fun checkCloud(laptop: Boolean) {
+        val online = !laptop && prefs.hasCloud && runCatching { cloudApi().health() }.isSuccess
+        if (online == cloudOnline) return
+        cloudOnline = online
+        if (online || !laptop) {
+            WakeLog.add(this, if (online) "Kompiuteris išjungtas: atsako Jarvis debesyje" else "Debesies serveris nepasiekiamas")
+        }
+        if (online) syncMemory(cloudApi())
+    }
+
     /** Ką Jarvis įsiminė apie vartotoją: kopija telefono AI ir telefone įsiminti faktai kompiuteriui. */
-    private fun syncMemory() {
+    private fun syncMemory(api: JarvisApi = JarvisApi(prefs.serverUrl, prefs.token)) {
         try {
-            PhoneMemory.sync(prefs, JarvisApi(prefs.serverUrl, prefs.token))
+            PhoneMemory.sync(prefs, api)
         } catch (e: Exception) {
             Log.w(TAG, "memory sync", e) // senas serveris be /memory – bandysime kitą kartą
         }
@@ -750,13 +768,28 @@ class JarvisService : Service() {
             say(reply, null)
             return prefs.followUp
         }
-        val reply = withFiller(null) { phoneBrain.answer(command) }
+        val reply = withFiller(null) { askCloud(command) ?: phoneBrain.answer(command) }
         JarvisStatus.update { it.copy(reply = reply, error = "") }
         if (prefs.speakReplies && reply.isNotBlank()) {
             setPhase(Phase.SPEAKING)
             speakOnPhone(reply)
         }
         return prefs.followUp
+    }
+
+    /**
+     * Kompiuteris išjungtas, bet veikia Jarvis debesyje: jis atsako su Claude, atmintimi, užrašais ir priminimais.
+     * null – debesies nėra ar jis neatsakė (tada atsako pats telefonas).
+     */
+    private fun askCloud(command: String): String? {
+        if (!cloudOnline) return null
+        return try {
+            cloudApi().command(command).reply.takeIf { it.isNotBlank() }
+        } catch (e: Exception) {
+            Log.w(TAG, "cloud", e)
+            if (isUnreachable(e)) cloudOnline = false
+            null
+        }
     }
 
     @Synchronized
