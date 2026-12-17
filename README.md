@@ -140,7 +140,7 @@ Jarvis siurblį valdo tiesiai namų Wi-Fi tinkle (Xiaomi miio protokolu), be deb
    ```
 5. Perkraukite serverį ir sakykite „Jarvis, kiek siurblio baterijos?“.
 
-- Kad IP nepasikeistų, maršrutizatoriaus nustatymuose siurbliui galima priskirti pastovų adresą (DHCP reservation). Jei Jarvis sako „Siurblys neatsako“, pirmiausia patikrinkite IP.
+- Jei maršrutizatorius siurbliui duoda kitą IP, Jarvis jį suranda pats: paklausia visų Xiaomi įrenginių tinkle (UDP 54321), kuris atsako jūsų tokenu, ir naują adresą įsimena `data/vacuum.json` (ieško ne dažniau kaip kas 10 min.). Kad to visai nereikėtų, maršrutizatoriuje siurbliui galima priskirti pastovų adresą (DHCP reservation).
 - Tokenas pasikeičia tik iš naujo susiejus siurblį su Xiaomi Home programėle. Tada jį ištraukite dar kartą.
 - Slaptažodis naudojamas tik jūsų kompiuteryje veikiančiame įrankyje, Jarvis jo nežino ir nesaugo.
 
