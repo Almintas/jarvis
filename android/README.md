@@ -61,6 +61,10 @@ Su Gemini ar Claude raktu AI pats naudoja telefono veiksmus kaip įrankius, tod�
 
 Kai kompiuteris įjungtas, priminimus, kalendorių, muziką ir atmintį tvarko jis; telefone jie vykdomi pasakius „telefone“ („kiek telefono baterijos“, „paleisk telefone Spotify Queen“). Accessibility leidimo nereikia: muzika valdoma medijos mygtukais, programos atidaromos įprastai.
 
+### Jarvis debesyje
+
+Jei paleistas Jarvio serveris debesyje ([README „Serveris debesyje“](../README.md#serveris-debesyje-veikia-išjungus-kompiuterį)), nustatymuose įrašykite jo adresą laukelyje **Jarvis debesyje**. Kai kompiuteris išjungtas, į klausimus atsako debesis (Claude su ta pačia atmintimi), užrašai ir atmintis sinchronizuojami su juo, o jo priminimai ateina kaip pranešimai. Pažadinimas tada „Hey Jarvis“ telefone, kalbą atpažįsta telefonas. Siurblys, televizorius ir telefono komandos veikia kaip ir be kompiuterio. Debesiui neatsakius atsako pats telefonas (Gemini ar Claude raktas).
+
 ## Telefono valdymas balsu
 
 Veikia ir kai kompiuteris įjungtas, ir be jo, nemokamai (be jokio AI rakto): komandas atpažįsta pats telefonas.

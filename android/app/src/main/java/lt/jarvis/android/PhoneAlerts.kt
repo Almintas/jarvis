@@ -34,21 +34,26 @@ object PhoneAlerts {
 
     fun title(kind: String): String = TITLES[kind] ?: "Jarvis"
 
-    /** Paima naujus pranešimus ir juos parodo. Kviečiama kas ~15 s, kai kompiuteris pasiekiamas. */
-    fun poll(context: Context, prefs: Prefs, api: JarvisApi) {
-        val after = prefs.lastAlertId
+    /**
+     * Paima naujus pranešimus ir juos parodo. Kviečiama kas ~15 s, kai kompiuteris (ar debesis) pasiekiamas.
+     * @param cloud pranešimai iš debesies serverio (kai kompiuteris išjungtas): jų numeracija atskira. */
+    fun poll(context: Context, prefs: Prefs, api: JarvisApi, cloud: Boolean = false) {
+        fun setLast(v: Long) {
+            if (cloud) prefs.lastCloudAlertId = v else prefs.lastAlertId = v
+        }
+        val after = if (cloud) prefs.lastCloudAlertId else prefs.lastAlertId
         var data = api.announcements(maxOf(after, 0L))
         val serverLast = data.optLong("last_id")
         if (after < 0) {
             // Pirmą kartą seni pranešimai nerodomi
-            prefs.lastAlertId = serverLast
+            setLast(serverLast)
             return
         }
         // Serveris persikrovė ir numeruoja iš naujo: imame viską nuo pradžių
         if (after > serverLast) data = api.announcements(0)
         val arr = data.optJSONArray("items") ?: org.json.JSONArray()
         val items = (0 until arr.length()).map { arr.getJSONObject(it) }
-        prefs.lastAlertId = maxOf(serverLast, items.maxOfOrNull { it.optLong("id") } ?: 0L)
+        setLast(maxOf(serverLast, items.maxOfOrNull { it.optLong("id") } ?: 0L))
         for (item in items) show(context, api, item)
     }
 

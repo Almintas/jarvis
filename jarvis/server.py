@@ -146,6 +146,12 @@ class HomeIn(BaseModel):
     amount: int = Field(default=0, ge=0, le=100)
 
 
+class SyncIn(BaseModel):
+    # Kompiuterio atmintis, užrašai ir priminimai; if_hash – būsenos parašas iš /sync/pull
+    state: dict
+    if_hash: str = Field(max_length=64)
+
+
 class StateIn(BaseModel):
     state: str = Field(pattern="^(" + "|".join(STATES) + ")$")
     text: str = Field(default="", max_length=2000)
@@ -264,6 +270,16 @@ def create_app(
     home: HomeAssistant | None = None,
 ) -> FastAPI:
     hub = hub or StateHub()
+    # Debesies serveris (JARVIS_ROLE=cloud): veikia ir išjungus kompiuterį, bet kompiuterio valdyti negali
+    in_cloud = settings.role == "cloud"
+    if in_cloud and launcher is None:
+        from .cloud import offline_launcher
+
+        launcher = offline_launcher(load_allowlist(settings.apps_file))
+    if in_cloud and toolbox is None:
+        from .tools.chrome import load_sites
+
+        toolbox = Toolbox(launcher, [], load_sites(settings.sites_file))
     doing = Activity()  # ką Jarvis dabar daro (balsu sakoma, kol laukiama atsakymo)
     dup_guard = DuplicateGuard()
     voice = voice or VoiceService()
@@ -310,9 +326,16 @@ def create_app(
     phone = phone or Phone(data_dir / "phone.json", daily.announcer)
     # Home Assistant: šviesos, šildymas, žaliuzės, spynos, kameros („įjunk šviesą virtuvėje“, „šildymas 21“)
     home = home or HomeAssistant(settings.ha_url, settings.ha_token, data_dir)
-    for t in (vacuum.tool(), tv.tool(), health.tool(), guard.tool(), phone.tool(), home.tool()):
-        toolbox.extra.setdefault(t.name, t)
-    router.home = [vacuum, tv, guard, health, home]
+    # Debesyje siurblio, televizoriaus ir kompiuterio nepasiekiame: juos valdo kompiuteris arba telefonas namie.
+    # Home Assistant debesyje veikia, jei jo adresas pasiekiamas iš interneto (pvz. Nabu Casa).
+    if in_cloud:
+        for t in (phone.tool(), home.tool()):
+            toolbox.extra.setdefault(t.name, t)
+        router.home = [home]
+    else:
+        for t in (vacuum.tool(), tv.tool(), health.tool(), guard.tool(), phone.tool(), home.tool()):
+            toolbox.extra.setdefault(t.name, t)
+        router.home = [vacuum, tv, guard, health, home]
     from .clarify import Clarifier
 
     # Pasitikslinimai: „Kompiuteryje ar televizoriuje?“ (tik jei televizorius nustatytas), „Ar norėjai ...?“
@@ -330,8 +353,9 @@ def create_app(
     personality = personality or Personality(settings.humor, settings.owner_name)
     router.personality = personality
     faces = faces or FaceId(data_dir, log=log, camera_index=settings.camera_index)
-    toolbox.extra.setdefault("face_id", faces.tool())
-    router.early.append(faces)
+    if not in_cloud:
+        toolbox.extra.setdefault("face_id", faces.tool())
+        router.early.append(faces)
     # Mokymasis: kreivai išgirstos komandos, kurias Claude du kartus vienodai suprato, vykdomos iškart
     learned = LearnedCommands(data_dir / "learned_commands.json", log)
     toolbox.extra.setdefault("learned_commands", learned.tool())
@@ -356,9 +380,14 @@ def create_app(
             # Claude laikomas paleistas tarp komandų (~2,5 s greičiau); JARVIS_PRO_KEEP_ALIVE=0 – kaip anksčiau
             keep = os.environ.get("JARVIS_PRO_KEEP_ALIVE", "1").strip().lower() not in ("0", "ne", "false")
             brain = ProBrain(launcher, log, settings.model, toolbox, persistent=keep)
+    cloud_note = ""
+    if in_cloud:
+        from .cloud import CLOUD_CONTEXT
+
+        cloud_note = CLOUD_CONTEXT + "\n\n"
     try:
-        brain.context = lambda: (personality.context() + "\n\n" + daily.context() + "\n\n" + errands.context()
-                                 + "\n\n" + notes.context())
+        brain.context = lambda: (cloud_note + personality.context() + "\n\n" + daily.context() + "\n\n"
+                                 + errands.context() + "\n\n" + notes.context())
         if hasattr(brain, "status"):
             brain.status = lambda text: hub.publish("thinking", text)
         if hasattr(brain, "activity"):
@@ -380,15 +409,17 @@ def create_app(
         leave_delay_s=settings.leave_after_min * 60,
     )
     automations.execute = run_automation_command
-    router.automations = automations
-    toolbox.extra.setdefault("automation", automations.tool())
+    if not in_cloud:  # automatizacijos (išėjimas iš namų, laikas) gyvena kompiuteryje
+        router.automations = automations
+        toolbox.extra.setdefault("automation", automations.tool())
     # Atsarginės kopijos („padaryk atsarginę kopiją“) ir paties Jarvio atnaujinimas („Jarvis, atsinaujink“)
     backup = backup or Backup(data_dir, settings.backup_password, settings.backup_repo, settings.backup_token,
                               settings.backup_dir, settings.backup_hours, announcer=daily.announcer, log_=log)
     updates = updates or UpdateCommands(Updater(data_dir))
-    for t in (backup.tool(), updates.tool()):
-        toolbox.extra.setdefault(t.name, t)
-    router.early += [updates, backup]
+    if not in_cloud:  # debesies serverį atnaujina platforma (naujas Docker vaizdas), ne „Jarvis, atsinaujink“
+        for t in (backup.tool(), updates.tool()):
+            toolbox.extra.setdefault(t.name, t)
+        router.early += [updates, backup]
     if settings.review_at.lower() not in ("off", "0", "ne", "no"):
         from .review import CommandReview, parse_at
 
@@ -397,17 +428,31 @@ def create_app(
         review = CommandReview(settings.log_file, data_dir / "command_review", daily.announcer,
                                parse_at(settings.review_at), daily.now, learned=learned, recognize=router.recognize)
         daily.scheduler.extra.append(review.tick)
+    cloud_hub = None
+    if in_cloud:
+        from .cloud import CloudHub
+
+        # Kol kompiuteris įjungtas, priminimus sako jis; debesis juos siunčia telefonui tik be kompiuterio
+        cloud_hub = CloudHub(data_dir, daily.memory, notes, daily.reminders)
+        cloud_hub.silence_while_pc_online(daily)
+    elif settings.cloud_url:
+        from .cloud import CloudSync
+
+        # Kompiuteris kas minutę pasiima debesyje padarytus pakeitimus ir nusiunčia savo atmintį, užrašus, priminimus
+        CloudSync(settings.cloud_url, settings.cloud_token, daily.memory, notes, daily.reminders, log).start()
     daily.scheduler.start()
-    vacuum_watch.start()
-    doorbell.start()
-    jobs.start()
+    doorbell.start()  # Home Assistant durų skambutis (debesyje – jei HA pasiekiamas iš interneto)
     if daily.google is not None:
         daily.google.start()
-    health.start()
-    guard.start()
-    automations.start()
-    greeter.start()
-    backup.start()
+    if not in_cloud:
+        # Kompiuterio darbai: debesyje nėra nei siurblio tinklo, nei kameros, nei Windows
+        vacuum_watch.start()
+        jobs.start()
+        health.start()
+        guard.start()
+        automations.start()
+        greeter.start()
+        backup.start()
 
     # Jokių /docs ar /openapi.json: serveris neatskleidžia savo struktūros be slaptažodžio
     app = FastAPI(title="Jarvis", docs_url=None, redoc_url=None, openapi_url=None)
@@ -458,6 +503,17 @@ def create_app(
     @app.get("/health")
     def health_check() -> dict:
         return {"status": "ok"}
+
+    if cloud_hub is not None:
+        @app.get("/sync/pull")
+        def sync_pull() -> dict:
+            return cloud_hub.pull()
+
+        @app.post("/sync/push")
+        def sync_push(body: SyncIn) -> dict:
+            if not cloud_hub.push(body.state, body.if_hash):
+                raise HTTPException(status.HTTP_409_CONFLICT, "Debesyje yra naujų pakeitimų: pirma /sync/pull")
+            return {"ok": True}
 
     def run_command(text: str, b, announce: bool = True) -> CommandOut:
         """announce=False – kompiuterio balso klientas pats praneš „kalbu“, kai garsas tikrai prasidės

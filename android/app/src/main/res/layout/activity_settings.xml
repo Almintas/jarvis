@@ -65,6 +65,20 @@
             android:importantForAutofill="no"
             android:inputType="textPassword" />
 
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:text="Jarvis debesyje (nebūtina): atsako, kai kompiuteris išjungtas" />
+
+        <EditText
+            android:id="@+id/cloudUrl"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="https://jarvis.up.railway.app"
+            android:importantForAutofill="no"
+            android:inputType="textUri" />
+
         <Button
             android:id="@+id/save"
             android:layout_width="match_parent"
