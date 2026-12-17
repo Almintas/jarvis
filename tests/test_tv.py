@@ -292,7 +292,7 @@ def test_home_devices_export(tmp_path):
     r = c.get("/home/devices", headers={"Authorization": f"Bearer {TOKEN}"})
     data = r.json()
     assert data["tv"] == {"ip": "192.168.1.60", "mac": "A8:23:FE:12:34:56", "kind": "webos",
-                          "client_key": "KEY123", "netcast_key": "", "youtube_accounts": [],
+                          "client_key": "KEY123", "netcast_key": "", "youtube_accounts": [], "youtube_account": 1,
                           "go3_app": "", "go3_profiles": [], "go3_channels": []}
     assert data["vacuum"]["token"] == DEVICE_TOKEN and data["vacuum"]["model"] == "xiaomi.vacuum.c102gl"
     assert data["vacuum"]["spec"]["start"] == [2, 1] and data["vacuum"]["spec"]["dock"] == [3, 1]
@@ -479,3 +479,34 @@ def test_server_routes_go3_to_tv(tmp_path):
     r = c.post("/command", json={"text": "Jarvis, įjunk Go3"}, headers=auth)
     assert r.json()["reply"] == "Atidarau Go3 televizoriuje."
     assert LgTv().match("atidaryk Go3 telefone") is None
+
+
+def test_youtube_video_after_tv_wakes_picks_profile_first(tmp_path):
+    """„Įjunk televizorių ir paleisk Samoškos video“: YouTube atsidaro su „Kas žiūri?“, video pasimesdavo."""
+    fake = FakeTv(foreground="com.webos.app.livetv")
+    tv, fake, _ = make_tv(tmp_path, fake, accounts="Almintas, Ingrida")
+    assert tv.run("youtube", "Samoškos naujausias") == "Paleidžiu YouTube televizoriuje: Samoškos naujausias."
+    launches = [m["payload"] for m in fake.sent if m.get("uri") == "ssap://system.launcher/launch"]
+    assert launches[0] == {"id": "youtube.leanback.v4"} and launches[-1]["contentId"] == "dQw4w9WgXcQ"
+    assert fake.pressed == ["LEFT"] * 4 + ["ENTER"]  # pirma paskyra
+
+    # paskutinį kartą pasirinkta Ingrida – „Kas žiūri?“ renkasi ją
+    fake.foreground = "youtube.leanback.v4"
+    tv.run("youtube_account", "Ingridos")
+    fake.foreground, fake.pressed = "com.webos.app.livetv", []
+    tv.run("youtube", "Believer")
+    assert fake.pressed == ["LEFT"] * 4 + ["RIGHT", "ENTER"]
+
+    # YouTube jau atidarytas – profilio nebeklausia, video iškart
+    fake.foreground, fake.pressed = "youtube.leanback.v4", []
+    tv.run("youtube", "Believer")
+    assert fake.pressed == []
+
+
+def test_go3_channel_uses_last_chosen_profile(tmp_path):
+    fake = FakeTv(foreground="lt.go3.tv")
+    tv, fake, _ = make_tv(tmp_path, fake, **GO3)
+    tv.run("go3_profile", "antrą")
+    fake.foreground, fake.pressed = "com.webos.app.livetv", []
+    tv.run("go3_channel", "LNK")
+    assert fake.pressed == ["LEFT"] * 5 + ["RIGHT", "ENTER", "2"]

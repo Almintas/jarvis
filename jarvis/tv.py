@@ -310,6 +310,7 @@ WAKE_FAILED = ("Siunčiau įjungimo signalą, bet televizorius neatsibudo. Telev
                "„Įjungti per Wi-Fi“ (Bendrieji → Įrenginiai → TV valdymas; senesniuose – „Mobile TV On“) "
                "ir pabandykite dar kartą.")
 PICKER_WAIT = 7.0  # kiek sekundžių laukti, kol atsidarys YouTube „Kas žiūri?“ langas
+PROFILE_SETTLE = 3.0  # po paskyros pasirinkimo, kol YouTube pasiruoš priimti nuorodą į video
 GO3_WAIT = 10.0  # Go3 kraunasi lėčiau: kiek laukti, kol atsiras profilių langas
 GO3_HOME_WAIT = 6.0  # po profilio pasirinkimo, kol Go3 pradės rodyti tiesioginę TV
 # Skaičiai žodžiais kanalų pavadinimuose: „TV trys“ -> tv3
@@ -522,6 +523,13 @@ class LgTv:
         if action == "youtube":
             video = self.find_video(value) if value else None
             payload: dict[str, Any] = {"id": APPS["youtube"][0]}
+            if video and self.accounts and self._foreground() != APPS["youtube"][0]:
+                # YouTube dar neatidarytas: pirmiausia rodo „Kas žiūri?“, o ten nuoroda į video pasimeta.
+                # Atidarome YouTube, pasirenkame paskyrą (paskutinę naudotą arba pirmą) ir tik tada leidžiame video.
+                self.webos.requests([("ssap://system.launcher/launch", {"id": APPS["youtube"][0]})])
+                self.webos.sleep(PICKER_WAIT)
+                self._press_profile(self._last("youtube_account"), 4)
+                self.webos.sleep(PROFILE_SETTLE)
             if video:
                 payload["contentId"] = video
                 payload["params"] = {"contentTarget": f"v={video}"}
@@ -572,7 +580,8 @@ class LgTv:
         self._go3_open(restart=True)
         self.webos.sleep(GO3_WAIT)
         # Profilių eilė: pirma į patį kairį kraštą, tada į reikiamą profilį ir patvirtinti
-        self.webos.buttons(["LEFT"] * 5 + ["RIGHT"] * (index - 1) + ["ENTER"])
+        self._press_profile(index, 5)
+        self.webos._save(go3_profile=index)  # „Go3 LNK“ vėliau pasirinks tą patį profilį
         if index <= len(self.go3_profiles):
             return f"Įjungiu Go3, profilis „{self.go3_profiles[index - 1]}“."
         return f"Įjungiu Go3, {index}-as profilis."
@@ -614,12 +623,25 @@ class LgTv:
         if self._go3_open(restart=False):
             self.webos.sleep(GO3_WAIT)
             if self.go3_profiles:
-                self.webos.buttons(["ENTER"])  # profilių langas: pirmas (paryškintas) profilis
+                # profilių langas: paskutinį kartą pasirinktas profilis (arba pirmas)
+                last = self._last("go3_profile")
+                if last > 1:
+                    self._press_profile(last, 5)
+                else:
+                    self.webos.buttons(["ENTER"])
                 self.webos.sleep(GO3_HOME_WAIT)
         # Tiesioginėje TV kanalą perjungia pultelio skaičių mygtukai
         self.webos.buttons(list(str(number)), gap=0.25)
         name = self.go3_channels[number - 1] if number <= len(self.go3_channels) else ""
         return f"Go3 perjungiu į {name}." if name else f"Go3 perjungiu į {number} kanalą."
+
+    def _press_profile(self, index: int, left: int) -> None:
+        """Profilių eilėje: į patį kairį kraštą, tada į `index`-ą (nuo 1) ir patvirtinti."""
+        self.webos.buttons(["LEFT"] * left + ["RIGHT"] * (max(1, index) - 1) + ["ENTER"])
+
+    def _last(self, key: str) -> int:
+        value = self.webos._state().get(key, 1)
+        return value if isinstance(value, int) and 0 < value < 10 else 1
 
     def account_index(self, value: str, names: list[str] | None = None) -> int | None:
         """„Ingrida“, „Ingridos“, „antrą“, „2“ -> paskyros eilės numeris (nuo 1) arba None."""
@@ -653,7 +675,8 @@ class LgTv:
             self.webos.requests([("ssap://system.launcher/launch", {"id": APPS["youtube"][0]})])
             self.webos.sleep(PICKER_WAIT)
         # Pirma į patį kairį kraštą, tada į reikiamą paskyrą ir patvirtinti
-        self.webos.buttons(["LEFT"] * 4 + ["RIGHT"] * (index - 1) + ["ENTER"])
+        self._press_profile(index, 4)
+        self.webos._save(youtube_account=index)  # kitą kartą „Kas žiūri?“ pasirenkama ta pati paskyra
         if index <= len(self.accounts):
             return f"Renkuosi YouTube paskyrą „{self.accounts[index - 1]}“."
         return f"Renkuosi {index}-ą YouTube paskyrą."
@@ -681,6 +704,7 @@ class LgTv:
                 "client_key": self.webos._state().get("client_key", ""), "netcast_key": self.netcast.key,
                 # telefonas be kompiuterio irgi gali pasirinkti YouTube paskyrą („pasirink Ingridos paskyrą“)
                 "youtube_accounts": list(self.accounts),
+                "youtube_account": self._last("youtube_account"),  # kurią paskyrą rinktis „Kas žiūri?“ lange
                 # Go3: programėlės ID televizoriuje, profiliai ir kanalai – kad telefonas mokėtų tą patį
                 "go3_app": self.webos._state().get("go3_app", ""), "go3_profiles": list(self.go3_profiles),
                 "go3_channels": list(self.go3_channels)}
