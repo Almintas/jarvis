@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import base64
 import io
+import json
 import logging
 import time
 import wave
@@ -157,6 +158,8 @@ def _wav_to_mp3(data: bytes) -> bytes:
 # 429: per daug užklausų per minutę arba baigėsi mokėjimo kreditas. Kurį laiką kalbame atsarginiu balsu,
 # kad kiekvienas atsakymas nelauktų Gemini atsisakymo, ir netrukus bandome vėl.
 QUOTA_PAUSE_S = 10 * 60
+PAUSE_FILE = "gemini_pause.json"  # cache/tts/: iki kada kuris modelis ilsisi (išlieka po perkrovimo)
+PERSIST_MIN_S = 15 * 60  # išsaugomos tik ilgos (dienos limito) pauzės
 
 
 # Kai baigiasi vieno modelio limitas, tas pats balsas (pvz. Charon) įgarsinamas kitu modeliu: kiekvienas
@@ -218,6 +221,11 @@ class GeminiTTS(EdgeTTS):
         self._http = http or httpx.Client(timeout=25.0 if self.legacy else 12.0)
         self.clock = time.monotonic
         self._paused_until = 0.0  # gavus 429 kurį laiką Gemini nebeklausiame
+        # Dienos limitas galioja ir po Jarvio perkrovimo (atnaujinimai jį perkrauna kelis kartus per vakarą):
+        # pauzė išsaugoma diske, kad po kiekvieno paleidimo nereikėtų vėl laukti Gemini atsisakymo
+        self.wall = time.time
+        self._pause_file = Path(cache_dir) / PAUSE_FILE if cache_dir is not None else None
+        self._wall_until = float(self._read_pauses().get(self.model, 0.0))
 
     @property
     def legacy(self) -> bool:
@@ -262,7 +270,28 @@ class GeminiTTS(EdgeTTS):
 
     @property
     def paused(self) -> bool:
-        return self.clock() < self._paused_until
+        return self.clock() < self._paused_until or self.wall() < self._wall_until
+
+    def _read_pauses(self) -> dict:
+        if self._pause_file is None:
+            return {}
+        try:
+            data = json.loads(self._pause_file.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def _save_pause(self, seconds: float) -> None:
+        if self._pause_file is None or seconds < PERSIST_MIN_S:
+            return  # trumpa (per minutę) pauzė po perkrovimo nebeaktuali
+        self._wall_until = self.wall() + seconds
+        data = {m: t for m, t in self._read_pauses().items() if isinstance(t, (int, float)) and t > self.wall()}
+        data[self.model] = self._wall_until
+        try:
+            self._pause_file.parent.mkdir(parents=True, exist_ok=True)
+            self._pause_file.write_text(json.dumps(data), encoding="utf-8")
+        except OSError as exc:
+            log.warning("Nepavyko išsaugoti Gemini pauzės: %s", exc)
 
     def cached(self, text: str) -> bytes | None:
         """Įrašas talpykloje, įgarsintas tuo pačiu balsu bet kuriuo modeliu (flash, lite, 3.1, pro): kai vieno
@@ -296,6 +325,7 @@ class GeminiTTS(EdgeTTS):
                 # „retry in 32s“ (per minutę) – trumpai; „retry in 12h41m“ (per dieną) – ilgai
                 pause = retry_after_s(exc) or QUOTA_PAUSE_S
                 self._paused_until = self.clock() + pause
+                self._save_pause(pause)
                 spare = isinstance(self.fallback, GeminiTTS)
                 log.warning("Gemini balsas (%s) atsisakė (%s) – %d s kalbu %s", self.model, exc, pause,
                             f"tuo pačiu balsu per {self.fallback.model}" if spare else "atsarginiu balsu")

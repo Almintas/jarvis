@@ -326,3 +326,22 @@ def test_warm_respects_limit_and_stops_when_gemini_is_paused(tmp_path):
     tts = GeminiTTS("k", cache_dir=tmp_path / "g", fallback=fallback, http=client(handler), apply_fx=lambda d: d)
     assert tts.warm(["Pirma.", "Antra.", "Trečia."]) == 1  # po pirmo 429 ruošimas sustoja
     assert len(calls) == 1 and tts.paused
+
+
+def test_daily_limit_pause_survives_restart(tmp_path):
+    """Logai: po kiekvieno atnaujinimo (perkrovimo) pirmas atsakymas vėl laukdavo Gemini 429."""
+    calls = []
+
+    def handler(request):
+        calls.append(1)
+        return httpx.Response(429, json={"error": {"message": "limit: 100 requests per day. Please retry in 5h"}})
+
+    edge = EdgeTTS(cache_dir=None, fetch=lambda t, v=None: b"edge")
+    first = GeminiTTS("k", cache_dir=tmp_path, fallback=edge, http=client(handler), apply_fx=lambda d: d)
+    assert first.synthesize("Labas") == b"edge" and len(calls) == 1
+    again = GeminiTTS("k", cache_dir=tmp_path, fallback=edge, http=client(handler), apply_fx=lambda d: d)
+    assert again.paused and again.synthesize("Kitas") == b"edge" and len(calls) == 1
+    lite = GeminiTTS("k", model="lite", cache_dir=tmp_path, fallback=edge, http=client(handler), apply_fx=lambda d: d)
+    assert not lite.paused  # kitas modelis turi savo limitą
+    again.wall = lambda: 10 ** 12  # po 5 val.
+    assert not again.paused

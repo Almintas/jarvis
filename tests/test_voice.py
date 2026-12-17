@@ -763,3 +763,27 @@ def test_loud_short_phrase_is_levelled_and_thinking_is_quieter():
     assert abs(rms(level(loud, THINKING_GAIN)) - TARGET_RMS * THINKING_GAIN) < 0.01
     assert np.abs(level(loud).astype(np.int32)).max() < 0.95 * 32768
     assert level(np.zeros(100, dtype=np.int16)).max() == 0
+
+
+def test_whisper_drifting_into_icelandic_is_retried_in_lithuanian():
+    from jarvis.voice.stt import WhisperSTT, foreign_letters
+
+    class Seg:
+        def __init__(self, text):
+            self.text, self.no_speech_prob = text, 0.0
+
+    class W:
+        def __init__(self):
+            self.prompts = []
+
+        def transcribe(self, samples, **kw):
+            self.prompts.append(kw["initial_prompt"])
+            if len(self.prompts) % 2:
+                return [Seg("Kokia sem atögi er að kompjútoru að práva.")], None
+            return [Seg("Kokia programa atidaryta kompiuteryje dešinėje?")], None
+
+    w = W()
+    stt = WhisperSTT("m", "cpu", "int8", loader=lambda m, d, c: w)
+    assert stt.transcribe(np.ones(16000, dtype=np.int16)) == "Kokia programa atidaryta kompiuteryje dešinėje?"
+    assert len(w.prompts) == 2
+    assert foreign_letters("Įjunk televizorių ir YouTube") == 0
