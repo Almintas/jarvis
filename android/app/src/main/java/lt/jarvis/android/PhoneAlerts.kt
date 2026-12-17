@@ -23,6 +23,8 @@ object PhoneAlerts {
         "reminder" to "Priminimas",
         "calendar" to "Kalendorius",
         "mail" to "Naujas laiškas",
+        "important_mail" to "Svarbus laiškas",
+        "suggestion" to "Jarvis siūlo",
         "vacuum" to "Siurblys",
         "job" to "Darbas baigtas",
         "morning" to "Rytinė santrauka",

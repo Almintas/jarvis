@@ -37,6 +37,10 @@ class Settings:
     gmail_app_password: str = ""
     gmail_primary_only: bool = True
     gmail_check_min: int = 0
+    # Iniciatyva (jarvis/initiative.py): pats siūlo pagal įpročius, pomėgius ir kalendorių
+    initiative: bool = True
+    interest_lead_min: int = 20
+    gmail_important_only: bool = False  # JARVIS_GMAIL_ANNOUNCE=important – pranešti tik apie svarbius laiškus
     # Įvykių kūrimas kalendoriuje per jūsų Google Apps Script (config/google_calendar_script.gs)
     calendar_script_url: str = ""
     calendar_script_key: str = ""
@@ -152,6 +156,9 @@ def load_settings(env_file: Path | None = None) -> Settings:
         gmail_app_password=os.environ.get("JARVIS_GMAIL_APP_PASSWORD", "").strip(),
         gmail_primary_only=os.environ.get("JARVIS_GMAIL_ALL", "").strip().lower() not in ("1", "true", "taip"),
         gmail_check_min=_int("JARVIS_GMAIL_CHECK", 0),
+        initiative=os.environ.get("JARVIS_INITIATIVE", "1").strip().lower() not in ("0", "false", "ne", "off"),
+        interest_lead_min=_int("JARVIS_INTEREST_LEAD", 20),
+        gmail_important_only=os.environ.get("JARVIS_GMAIL_ANNOUNCE", "").strip().lower() in ("important", "svarbus"),
         calendar_script_url=os.environ.get("JARVIS_CALENDAR_SCRIPT_URL", "").strip(),
         calendar_script_key=os.environ.get("JARVIS_CALENDAR_SCRIPT_KEY", "").strip(),
         vacuum_ip=os.environ.get("JARVIS_VACUUM_IP", "").strip(),
