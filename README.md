@@ -544,6 +544,25 @@ Atsakęs Jarvis dar **6 sekundes klausosi** (HUD rodo *Klausausi*), todėl pokal
 - Jei nieko nesakote, Jarvis tyliai grįžta laukti „Jarvis“.
 - Trukmė: `JARVIS_FOLLOWUP_S` `.env` faile (`0` – išjungta). Telefone: ⚙ → **Pokalbis be pažadinimo**.
 
+### Pertraukimas kalbant
+
+Kol Jarvis kalba, jį galima pertraukti, nelaukiant, kol baigs:
+
+> „Jarvis, papasakok apie orus savaitei.“ → „Pirmadienį bus debesuota, antradienį…“ → **„Jarvis, užteks.“** → Jarvis nutyla.
+>
+> „…antradienį lis, trečiadienį…“ → **„Jarvis, o savaitgalį?“** → Jarvis nutyla ir atsako apie savaitgalį.
+
+- **„Jarvis, užteks“**, „Jarvis, gana“, „Jarvis, tylėk“, „Jarvis, ačiū“ – nutyla ir baigia pokalbį.
+- **„Jarvis, …“ su nauja komanda** – nutyla ir vykdo naują komandą; po atsakymo pokalbis tęsiasi kaip įprasta.
+- **Tik „Jarvis“** – nutyla, pyptelėja ir laukia komandos.
+- Pertraukti galima atsakymus ir priminimus. „Galvoju.“ ir gyvo vertimo nepertraukiama.
+- Kodėl reikia vardo: kompiuterio mikrofonas girdi ir patį Jarvį, todėl be vardo jis pertrauktų pats save.
+  Kad nepertrauktų televizorius, vardas tikrinamas dar kartą be Whisper užuominos (kaip ir pažadinant), o jei
+  Jarvio atsakyme pačiame yra žodis „Jarvis“, to atsakymo pertraukti negalima.
+- „Jarvis“ režime (vaizdo plokštė) kalbant Whisper kas ~0,8 s atpažįsta paskutines 3 s garso; „Hey Jarvis“
+  režime (procesorius) klausosi „Hey Jarvis“ modelis.
+- Išjungti: `JARVIS_BARGE_IN=0` `.env` faile.
+
 ### Reaguoja tik į jūsų balsą
 
 Įrašykite savo balsą vieną kartą (~1 min.: perskaitote 6 sakinius):
