@@ -808,3 +808,17 @@ def test_shouted_first_syllable_is_tamed():
     calm = (0.3 * np.sin(2 * np.pi * 200 * t) * 32767).astype(np.int16)
     out = level(calm).astype(np.float32) / 32768
     assert abs(rms(out[8000:20000]) - rms(out[2000:6000])) < 0.005
+
+
+def test_segmenter_learns_constant_background_noise():
+    """Įsijungęs televizorius: pirma frazė nukertama ties riba, bet tada triukšmo lygis pakeliamas, ir
+    tolesnis triukšmas nebelaikomas kalba, o garsesnis balsas – laikomas."""
+    t = np.arange(FRAME) / 16000
+    tv = [(800 * np.sin(2 * np.pi * 300 * t)).astype(np.int16) for _ in range(400)]
+    seg = Segmenter(silence_ms=400, max_s=3.0)
+    outs = [seg.feed(f) for f in tv]
+    assert sum(o is not None for o in outs) == 1  # tik pirmoji „frazė“, toliau – tyla
+    assert seg.noise >= 500  # sinusas 800 -> RMS ~565
+    voice = [(6000 * np.sin(2 * np.pi * 200 * t)).astype(np.int16) for _ in range(20)]
+    outs = [seg.feed(f) for f in voice + tv[:30]]
+    assert sum(o is not None for o in outs) == 1

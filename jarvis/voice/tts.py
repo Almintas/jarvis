@@ -111,6 +111,13 @@ class EdgeTTS:
         """Ar balsas šiuo metu laikinai nenaudojamas (Gemini limitas). Edge – niekada."""
         return False
 
+    def warm_cached(self, phrase: str) -> bytes | None:
+        """Ar frazė jau paruošta (warm jos nebeįgarsina)."""
+        return self.cached(phrase)
+
+    def warm_one(self, phrase: str) -> None:
+        self.synthesize(phrase)
+
     def warm(self, phrases, pause_s: float = 0.0, sleep=time.sleep, limit: int | None = None) -> int:
         """Iš anksto įgarsina dažnas frazes (klaidos nutylimos – pvz. nėra interneto). Jau įgarsintos
         praleidžiamos; po kiekvienos naujos – `pause_s` pertrauka (Gemini leidžia ~10 užklausų per minutę).
@@ -120,12 +127,12 @@ class EdgeTTS:
         for phrase in dict.fromkeys(phrases):
             if limit is not None and made >= limit:
                 break
-            if self.cached(phrase) is not None:
+            if self.warm_cached(phrase) is not None:
                 continue
             if self.paused:
                 break
             try:
-                self.synthesize(phrase)
+                self.warm_one(phrase)
             except Exception as exc:
                 log.warning("Nepavyko iš anksto įgarsinti „%s“: %s", phrase, exc)
                 return made

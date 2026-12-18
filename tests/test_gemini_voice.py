@@ -345,3 +345,20 @@ def test_daily_limit_pause_survives_restart(tmp_path):
     assert not lite.paused  # kitas modelis turi savo limitą
     again.wall = lambda: 10 ** 12  # po 5 val.
     assert not again.paused
+
+
+def test_warm_rerecords_phrase_made_by_spare_model(tmp_path):
+    """„Galvoju.“ įgarsintas lite modeliu (kol flash ilsėjosi) skamba kitaip – warm perįgarsina jį flash."""
+    asked = []
+
+    def handler(request):
+        asked.append(json.loads(request.content)["model"])
+        return httpx.Response(200, json={"outputs": [{"type": "audio", "data": "UklGRg==", "mime_type": "audio/wav"}]})
+
+    lite = GeminiTTS("k", model="lite", cache_dir=tmp_path, http=client(handler), apply_fx=lambda d: d, fx=True)
+    flash = GeminiTTS("k", cache_dir=tmp_path, http=client(handler), apply_fx=lambda d: d, fx=True)
+    lite.synthesize("Galvoju.")
+    assert flash.cached("Galvoju.") is not None and flash.own_cached("Galvoju.") is None
+    assert flash.warm(["Galvoju."]) == 1 and asked[-1] == "gemini-3.8-flash-tts"
+    assert flash.own_cached("Galvoju.") is not None
+    assert flash.warm(["Galvoju."]) == 0  # antrą kartą nebereikia

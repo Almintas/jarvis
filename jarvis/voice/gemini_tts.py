@@ -373,10 +373,29 @@ class GeminiTTS(EdgeTTS):
                     continue
         return None
 
-    def synthesize(self, text: str, lang: str | None = None) -> bytes:
+    def own_cached(self, text: str) -> bytes | None:
+        """Įrašas, įgarsintas būtent šiuo (pagrindiniu) modeliu."""
+        path = self._cache_path(self.prepare(text))
+        if path is not None and path.is_file():
+            try:
+                return path.read_bytes()
+            except OSError:
+                return None
+        return None
+
+    # Dažnos frazės („Galvoju.“) iš anksto įgarsinamos pagrindiniu modeliu. Jei kol buvo pasiektas dienos limitas
+    # jos buvo įgarsintos atsarginiu (lite) modeliu, toks įrašas skamba kitaip (garsiau, su kitu akcentu) –
+    # todėl warm jį perįgarsina pagrindiniu, o iki tol groja esamas.
+    def warm_cached(self, phrase: str) -> bytes | None:
+        return self.own_cached(phrase)
+
+    def warm_one(self, phrase: str) -> None:
+        self.synthesize(phrase, fresh=True)
+
+    def synthesize(self, text: str, lang: str | None = None, fresh: bool = False) -> bytes:
         if lang and lang not in ("lt", self.lang) and self.fallback is not None:
             return self.fallback.synthesize(text, lang)  # vertimas – tos kalbos Edge balsu
-        cached = self.cached(text)
+        cached = self.own_cached(text) if fresh else self.cached(text)
         if cached is not None:
             return cached  # jau įgarsinta tuo pačiu balsu (bet kuriuo modeliu) – nauja užklausa nereikalinga
         if self.fallback is not None and self.paused:

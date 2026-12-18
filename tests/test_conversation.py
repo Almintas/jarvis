@@ -432,3 +432,22 @@ def test_conversation_settings(monkeypatch, tmp_path):
     monkeypatch.setenv("JARVIS_SPEAKER_CHECK", "0")
     vs = load_voice_settings(tmp_path / "nera.env")
     assert vs.followup_s == 0 and vs.speaker_check is False and vs.voiceprint.name == "voiceprint.npy"
+
+
+def test_long_noisy_phrase_checks_parts_of_it(tmp_path):
+    """Televizorius fone „praskiedžia“ jūsų balsą ilgoje frazėje – tikrinamos ir atskiros jos dalys."""
+    from jarvis.voice.speaker import SAMPLE_RATE
+
+    class PartCheck(SpeakerCheck):
+        def score(self, audio):  # „savininko“ mėginiai = 1000
+            return 0.7 * float(np.mean(audio == 1000))
+
+    check = PartCheck(tmp_path / "v.npy", 0.45, extractor=FakeExtractor())
+    np.save(tmp_path / "v.npy", np.ones(8, dtype=np.float32))
+    owner = np.full(6 * SAMPLE_RATE, 1000, dtype=np.int16)
+    tv = np.full(6 * SAMPLE_RATE, 7, dtype=np.int16)
+    assert check.is_owner(np.concatenate([owner, tv]))  # visa frazė 0,35, bet pirma pusė 0,7
+    assert not check.is_owner(np.concatenate([tv, tv]))  # vien televizorius – ne
+    # visai nepanaši frazė dalimis nebetikrinama (kad televizorius nepraeitų per atsitiktinę dalį)
+    little = np.concatenate([np.full(2 * SAMPLE_RATE, 1000, dtype=np.int16), np.full(10 * SAMPLE_RATE, 7, dtype=np.int16)])
+    assert not check.is_owner(little)
