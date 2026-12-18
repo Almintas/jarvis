@@ -59,7 +59,9 @@ STILL_THINKING = "Vis dar galvoju."
 # Garsumo suvienodinimas: Gemini trumpas frazes („Galvoju.“) dažnai įgarsina daug garsiau nei ilgus sakinius.
 # Kiekvienas įrašas suvedamas į tą patį vidutinį garsumą (RMS), o „galvoju“ / „ieškau“ – dar tyliau, fone.
 TARGET_RMS = 0.08  # ~-22 dBFS: įprastas kalbos garsumas
-THINKING_GAIN = 0.6  # „Galvoju.“, „Ieškau internete.“ – tyliau už atsakymą
+THINKING_GAIN = 0.5  # „Galvoju.“, „Ieškau internete.“ – tyliau už atsakymą
+BURST_WINDOW = 1440  # 60 ms (24 kHz): tiek trunka šūktelėtas skiemuo
+BURST_CAP = 1.3  # garsiausia frazės vieta ne daugiau kaip 1,3 karto garsesnė už įprastą jos lygį
 MAX_BOOST = 2.0  # tylaus įrašo per daug nestipriname (kad neiškiltų triukšmas)
 ACTIVITY_POLL_S = 0.7  # kaip dažnai klausti serverio, ką jis daro
 ACTIVITY_GAP_S = 2.5  # ne dažniau nei tiek sekundžių sakyti naują veiksmą
@@ -694,6 +696,26 @@ def level_factor(samples: np.ndarray, gain: float = 1.0) -> float:
     return min(MAX_BOOST, TARGET_RMS * gain / rms) if rms > 0 else 1.0
 
 
+def tame_bursts(x: np.ndarray, window: int = 0) -> np.ndarray:
+    """Gemini kartais pirmą skiemenį ištaria su šūksniu („GAL-voju“): vidutinis garsumas toks pat, bet ausiai
+    frazė skamba garsiai. Švelnus kompresorius: kur trumpas langas garsesnis nei BURST_CAP × įprastas
+    (mediana) kalbos lygis, ten tas langas patylinamas iki šios ribos. Ramios kalbos nekeičia."""
+    window = window or BURST_WINDOW
+    if x.size < window * 3:
+        return x
+    power = np.convolve(x.astype(np.float64) ** 2, np.ones(window) / window, mode="same")
+    env = np.sqrt(power)
+    speech = env[env > 0.02]
+    if speech.size == 0:
+        return x
+    cap = float(np.median(speech)) * BURST_CAP
+    gain = np.minimum(1.0, cap / np.maximum(env, 1e-9))
+    if gain.min() >= 0.999:
+        return x
+    gain = np.convolve(gain, np.ones(window) / window, mode="same")  # be spragtelėjimų
+    return (x * gain).astype(np.float32)
+
+
 def level(samples: np.ndarray, gain: float = 1.0) -> np.ndarray:
     """Suvienodina garsumą: kalbos dalies RMS -> TARGET_RMS × gain, be perkrovos (smailės ≤ 0,95)."""
     if samples.size == 0 or samples.dtype != np.int16:
@@ -701,7 +723,8 @@ def level(samples: np.ndarray, gain: float = 1.0) -> np.ndarray:
     x = samples.astype(np.float32) / 32768.0
     if not (np.abs(x) > 0.01).any():
         return samples
-    factor = level_factor(samples, gain)
+    x = tame_bursts(x)
+    factor = level_factor((x * 32768.0).astype(np.int16), gain)
     peak = float(np.max(np.abs(x))) * factor
     if peak > 0.95:
         factor *= 0.95 / peak

@@ -787,3 +787,24 @@ def test_whisper_drifting_into_icelandic_is_retried_in_lithuanian():
     assert stt.transcribe(np.ones(16000, dtype=np.int16)) == "Kokia programa atidaryta kompiuteryje dešinėje?"
     assert len(w.prompts) == 2
     assert foreign_letters("Įjunk televizorių ir YouTube") == 0
+
+
+def test_shouted_first_syllable_is_tamed():
+    """„GAL-voju“: pirmas skiemuo šūktelėtas – po suvienodinimo jis nebegarsesnis už likusią frazę daugiau nei ~1,3 karto."""
+    from jarvis.voice.assistant import THINKING_GAIN, level
+
+    rate = 24000
+    t = np.arange(rate) / rate
+    env = np.where(t < 0.2, 0.6, 0.3)  # pradžia dvigubai garsesnė
+    phrase = (env * np.sin(2 * np.pi * 200 * t) * 32767).astype(np.int16)
+    y = level(phrase, THINKING_GAIN).astype(np.float32) / 32768
+
+    def rms(a):
+        return float(np.sqrt(np.mean(a ** 2)))
+
+    head, tail = rms(y[1000:4000]), rms(y[8000:20000])
+    assert head / tail < 1.4
+    # ramios kalbos (be šūksnio) kompresorius nekeičia
+    calm = (0.3 * np.sin(2 * np.pi * 200 * t) * 32767).astype(np.int16)
+    out = level(calm).astype(np.float32) / 32768
+    assert abs(rms(out[8000:20000]) - rms(out[2000:6000])) < 0.005
