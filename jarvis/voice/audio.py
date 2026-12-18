@@ -81,6 +81,10 @@ class Endpointer:
         return np.concatenate(self.frames)
 
 
+NOISE_PERCENTILE = 20  # nuolatinio triukšmo lygis – tyliausios 20 % ilgos frazės vietų
+NOISE_MAX = 1200.0  # int16 RMS: aukščiau triukšmo lygio nekeliame, kad balsas vis dar būtų girdimas
+
+
 class Segmenter:
     """Nuolat klausosi ir išskiria atskiras frazes (kalba iki tylos) – pažadinimui žodžiu „Jarvis“."""
 
@@ -108,6 +112,16 @@ class Segmenter:
     def active(self) -> bool:
         return bool(self._frames)
 
+    def _adapt_noise(self) -> None:
+        """Frazė truko iki ribos be jokios pauzės: tai nuolatinis triukšmas (televizorius, ventiliatorius), ne kalba.
+        Triukšmo lygis matuojamas tik tyloje, todėl įsijungus triukšmui slenkstis likdavo per žemas – Jarvis be
+        perstojo „girdėdavo“ 12 s frazes, o jūsų žodžiai susimaišydavo su triukšmu ir balso patikra jų neatpažindavo.
+        Dabar triukšmo lygis pakeliamas iki tyliausių šios frazės vietų."""
+        levels = [rms(f) for f in self._frames]
+        floor = float(np.percentile(levels, NOISE_PERCENTILE)) if levels else 0.0
+        if floor > self.noise:
+            self.noise = min(floor, NOISE_MAX)
+
     def feed(self, frame: np.ndarray) -> np.ndarray | None:
         """Grąžina visą frazę, kai ji baigiasi; kitaip None."""
         loud = rms(frame) >= self.threshold
@@ -125,6 +139,8 @@ class Segmenter:
         else:
             self._quiet_ms += FRAME_MS
         if self._quiet_ms >= self.silence_ms or len(self._frames) >= self.max_frames:
+            if self._quiet_ms < self.silence_ms:
+                self._adapt_noise()
             audio, speech = np.concatenate(self._frames), self._speech
             self.reset()
             return audio if speech >= self.min_speech_frames else None

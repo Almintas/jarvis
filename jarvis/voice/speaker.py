@@ -26,6 +26,8 @@ MODEL_PATH = ROOT / "models" / MODEL_NAME
 # Trumpos frazės („taip“, „ačiū“) duoda netikslesnį atspaudą, todėl joms slenkstis švelnesnis
 SHORT_S = 1.5
 SHORT_MARGIN = 0.08
+WINDOW_S = 3.0  # ilga frazė tikrinama ir tokio ilgio dalimis
+WINDOW_MARGIN = 0.15  # tik jei visa frazė ne daug žemiau ribos (kad televizorius nepraeitų)
 MIN_S = 0.4  # trumpiau nei tai – neįmanoma spręsti, praleidžiama
 
 
@@ -111,8 +113,25 @@ class SpeakerCheck:
             return True
         limit = self.threshold - (SHORT_MARGIN if audio.size < SHORT_S * SAMPLE_RATE else 0.0)
         ok = score >= limit
+        if not ok and score >= limit - WINDOW_MARGIN and audio.size >= 2 * WINDOW_S * SAMPLE_RATE:
+            # Ilgoje frazėje su triukšmu (televizorius) jūsų balsas „praskiedžiamas“: tikriname ir atskiras jos dalis
+            best = self.best_window(audio)
+            if best >= limit:
+                log.info("Balsas: visa frazė %.2f, bet jos dalis %.2f (riba %.2f) – savininkas", score, best, limit)
+                return True
         log.info("Balsas: %.2f (riba %.2f) – %s", score, limit, "savininkas" if ok else "ne savininkas, ignoruoju")
         return ok
+
+    def best_window(self, audio: np.ndarray) -> float:
+        """Geriausias panašumas tarp WINDOW_S ilgio frazės dalių (kas pusę lango)."""
+        size, hop = int(WINDOW_S * SAMPLE_RATE), int(WINDOW_S * SAMPLE_RATE / 2)
+        best = -1.0
+        for start in range(0, max(1, audio.size - size + 1), hop):
+            try:
+                best = max(best, self.score(audio[start:start + size]))
+            except Exception:
+                break
+        return best
 
     def enroll(self, recordings: list[np.ndarray]) -> np.ndarray:
         """Iš kelių įrašų sudaro ir išsaugo savininko atspaudą."""
