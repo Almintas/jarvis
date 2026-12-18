@@ -119,6 +119,17 @@ class Segmenter:
     def active(self) -> bool:
         return bool(self._frames)
 
+    @property
+    def duration_s(self) -> float:
+        """Kiek sekundžių jau trunka dabartinė (dar nebaigta) frazė."""
+        return len(self._frames) * FRAME_MS / 1000
+
+    def peek(self) -> np.ndarray:
+        """Dabartinės frazės pradžia (frazė nebaigiama ir nenutraukiama)."""
+        if not self._frames:
+            return np.zeros(0, dtype=np.int16)
+        return np.concatenate(self._frames)
+
     def _adapt_noise(self) -> None:
         """Frazė truko iki ribos be jokios pauzės: tai nuolatinis triukšmas (televizorius, ventiliatorius), ne kalba.
         Triukšmo lygis matuojamas tik tyloje, todėl įsijungus triukšmui slenkstis likdavo per žemas – Jarvis be

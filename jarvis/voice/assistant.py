@@ -84,6 +84,9 @@ PARALLEL_TTS = 2  # kiek sakinių įgarsinti vienu metu (Gemini leidžia ~10 už
 REST_CHUNK_CHARS = 320
 # Srautinis įgarsinimas: groti pradedama, kai susikaupia tiek garso (kad nenutrūktų, jei tinklas stabtels)
 STREAM_PREBUFFER_S = 0.4
+# Kai frazė trunka tiek sekundžių, jos pradžia atpažįstama iš anksto: jei ji prasideda „Jarvis“, HUD iškart
+# rodo „klausausi“ (kitaip, kol žmogus kalba ir frazė atpažįstama, HUD rodydavo „pasiruošęs“).
+EARLY_WAKE_S = 1.3
 SPOKEN_CHARS_PER_S = 12.5  # apytikslis kalbėjimo greitis (HUD trukmei, kol tikra dar nežinoma)
 
 
@@ -174,6 +177,8 @@ class VoiceAssistant:
         self.barge = barge
         self._interrupted = False
         self._barge_audio: np.ndarray | None = None
+        self._early_checked = False  # dabartinės frazės pradžia jau patikrinta
+        self._early_listening = False  # dabartinė frazė prasideda „Jarvis“ – HUD rodo „klausausi“
 
     def _owner(self, audio: np.ndarray) -> bool:
         return self.verifier is None or self.verifier.is_owner(audio)
@@ -265,7 +270,44 @@ class VoiceAssistant:
         """Režimas „name“: apdoroja vieną kadrą; kai baigiasi frazė, tikrina, ar ji prasideda „Jarvis“."""
         audio = self.segmenter.feed(self.mic.read())
         if audio is None:
+            self._early_wake()
             return False
+        heard = self._early_listening
+        self._early_checked = self._early_listening = False
+        if heard:
+            self.api.state("thinking")  # žmogus baigė kalbėti – atpažįstame visą frazę
+        handled = self._name_phrase(audio)
+        if heard and not handled:
+            self.api.state("idle")
+        return handled
+
+    def _early_wake(self) -> None:
+        """Kol žmogus dar kalba: frazei užtrukus EARLY_WAKE_S, atpažįsta jos pradžią. Jei tai „Jarvis, …“ –
+        HUD iškart rodo „klausausi“, kad būtų aišku, jog Jarvis girdi (anksčiau – tik po visos frazės)."""
+        seg = self.segmenter
+        if not seg.active:
+            if self._early_listening:  # frazė atmesta (pvz. vien triukšmas)
+                self.api.state("idle")
+            self._early_checked = self._early_listening = False
+            return
+        if self._early_checked or seg.duration_s < EARLY_WAKE_S:
+            return
+        self._early_checked = True
+        audio = seg.peek()
+        if not self._owner(audio):  # svetimas balsas – HUD neliečiame
+            return
+        try:
+            text = self.stt.transcribe(audio)
+        except Exception:
+            log.debug("Nepavyko atpažinti frazės pradžios", exc_info=True)
+            return
+        if text and split_wake(text) is not None:
+            log.info("Girdžiu „Jarvis“ (%s…) – klausausi iki galo", text)
+            self._early_listening = True
+            self.api.state("listening")
+
+    def _name_phrase(self, audio: np.ndarray) -> bool:
+        """Visa frazė režime „name“. True – ji buvo skirta Jarvis ir įvykdyta."""
         quiet = False
         if not self._owner(audio):  # televizorius ar svečias – net neatpažįstame
             if not self._near_owner():
