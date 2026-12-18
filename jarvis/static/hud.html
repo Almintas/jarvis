@@ -127,7 +127,7 @@
   .car { display: flex; align-items: center; gap: 12px; }
   /* Tikra mašina (data/car.png): hologramos kaukė, spalva ir švytėjimas – pagal HUD būseną */
   .carimg { position: relative; margin: -2px 0 6px; filter: drop-shadow(0 0 6px color-mix(in srgb, var(--accent) 70%, transparent)); }
-  .carimg i { display: block; width: 100%; aspect-ratio: var(--car-ar, 2.88); background: var(--accent);
+  .carimg i { display: block; width: 100%; aspect-ratio: var(--car-ar, 2.88); max-height: 135px; background: var(--accent);
     -webkit-mask: var(--car-img) center / contain no-repeat; mask: var(--car-img) center / contain no-repeat; position: relative; overflow: hidden; }
   .carimg i::after { content: ""; position: absolute; inset: 0; background: linear-gradient(100deg, transparent 40%, rgba(255, 255, 255, .55) 50%, transparent 60%);
     transform: translateX(-100%); animation: carScan 6s ease-in-out infinite; }
