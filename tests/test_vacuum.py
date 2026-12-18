@@ -243,3 +243,40 @@ def test_vacuum_found_again_when_router_gives_new_ip(tmp_path):
         v3.run("start")
     assert len(calls) == 1
     assert hello_targets("nėra") == ["255.255.255.255"]
+
+
+def test_scan_keeps_listening_after_windows_port_unreachable(monkeypatch):
+    """Windows: atsakymas „port unreachable“ iš kito adreso meta ConnectionResetError – paieška neturi nutrūkti."""
+    import socket as socket_mod
+
+    from jarvis import vacuum as vac
+
+    class FakeSocket:
+        def __init__(self, *a):
+            self.replies = [ConnectionResetError(10054, "reset"), (b"\x21\x31" + b"\0" * 30, ("192.168.1.2", 54321))]
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def setsockopt(self, *a):
+            pass
+
+        def sendto(self, data, addr):
+            pass
+
+        def settimeout(self, t):
+            pass
+
+        def recvfrom(self, n):
+            if not self.replies:
+                raise socket_mod.timeout()
+            r = self.replies.pop(0)
+            if isinstance(r, Exception):
+                raise r
+            return r
+
+    monkeypatch.setattr(vac.socket, "socket", FakeSocket)
+    assert vac.scan_hello(["192.168.1.255"], timeout=1.0) == ["192.168.1.2"]
