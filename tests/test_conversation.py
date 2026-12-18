@@ -337,6 +337,71 @@ def test_follow_up_ignores_other_voices():
     assert a.stt.calls == 1  # svetimo balso net neatpažinome
 
 
+class PlainSTT(SeqSTT):
+    """SeqSTT + atpažinimas be užuominų (kaip WhisperSTT.transcribe_unprompted)."""
+
+    def __init__(self, *texts, plain=()):
+        super().__init__(*texts)
+        self.plain = list(plain)
+
+    def transcribe_unprompted(self, audio):
+        return self.plain.pop(0) if self.plain else ""
+
+
+class NearOwner(Owner):
+    """Balsas žemiau ribos, bet netoli jos (tyliai kalbantis savininkas)."""
+
+    def __init__(self, *answers, near=True):
+        super().__init__(*answers)
+        self.near = near
+
+    def near_owner(self):
+        return self.near
+
+
+def test_quiet_owner_with_clear_wake_word_is_heard():
+    stt = PlainSTT("Jarvis, paleisk siurblį", plain=["Džiarvis, paleisk siurblį"])
+    a = assistant(loud(5) + quiet(30), stt, verifier=NearOwner(False))
+    while a.mic.frames:
+        a.step_name()
+    assert a.api.commands == ["paleisk siurblį"]
+
+
+def test_quiet_voice_without_real_wake_word_is_ignored():
+    # Užuomina „pasufleravo“ „Jarvis“, bet be jos girdisi tik televizoriaus tekstas
+    stt = PlainSTT("Jarvis, šiandien žinios", plain=["šiandien vakaro žinios"])
+    a = assistant(loud(5) + quiet(30), stt, verifier=NearOwner(False))
+    while a.mic.frames:
+        a.step_name()
+    assert a.api.commands == []
+
+
+def test_far_from_owner_voice_is_not_even_transcribed():
+    stt = PlainSTT("Jarvis, paleisk Raid")
+    a = assistant(loud(5) + quiet(30), stt, verifier=NearOwner(False, near=False))
+    while a.mic.frames:
+        a.step_name()
+    assert a.api.commands == [] and stt.calls == 0
+
+
+def test_follow_up_drops_wake_word_misheard_as_hint_name():
+    frames = loud(5) + quiet(10) + loud(5) + quiet(40)
+    stt = PlainSTT("Jarvis, paleisk siurblį", "Žalgiris pati lik iki 50", plain=["Džiarvis, patildyk iki 50"])
+    a = assistant(frames, stt)
+    while a.mic.frames:
+        a.step_name()
+    assert a.api.commands == ["paleisk siurblį", "pati lik iki 50"]
+
+
+def test_follow_up_keeps_real_question_about_zalgiris():
+    frames = loud(5) + quiet(10) + loud(5) + quiet(40)
+    stt = PlainSTT("Jarvis, koks oras?", "Žalgiris su kuo žais?", plain=["Žalgiris su kuo žais"])
+    a = assistant(frames, stt)
+    while a.mic.frames:
+        a.step_name()
+    assert a.api.commands == ["koks oras?", "Žalgiris su kuo žais?"]
+
+
 def test_name_mode_ignores_tv_voice():
     a = assistant(loud(5) + quiet(30), SeqSTT("Jarvis, paleisk Raid"), verifier=Owner(False))
     while a.mic.frames:
@@ -415,6 +480,17 @@ def test_speaker_check_accepts_owner_rejects_others(tmp_path):
     assert check.is_owner(tone(205)) and not check.is_owner(tone(900))
     assert check.is_owner(tone(900, 0.2))  # per trumpa spręsti
     assert SpeakerCheck(tmp_path / "voiceprint.npy", 0.5, enabled=False, extractor=FakeExtractor()).is_owner(tone(900))
+
+
+def test_speaker_check_tells_how_far_below_limit(tmp_path):
+    check = SpeakerCheck(tmp_path / "voiceprint.npy", 0.5, extractor=FakeExtractor())
+    check.enroll([tone(200), tone(210)])
+    assert check.is_owner(tone(205)) and not check.near_owner()
+    assert not check.is_owner(tone(900)) and check.last_gap > 0
+    check.last_gap = 0.1
+    assert check.near_owner()
+    check.last_gap = 0.4
+    assert not check.near_owner()
 
 
 def test_speaker_check_survives_model_errors(tmp_path):

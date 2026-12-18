@@ -29,6 +29,10 @@ SHORT_MARGIN = 0.08
 WINDOW_S = 3.0  # ilga frazė tikrinama ir tokio ilgio dalimis
 WINDOW_MARGIN = 0.15  # tik jei visa frazė ne daug žemiau ribos (kad televizorius nepraeitų)
 MIN_S = 0.4  # trumpiau nei tai – neįmanoma spręsti, praleidžiama
+# Tyliai kalbant balso atspaudas prastesnis: logai rodė savininką su 0,15–0,40 prie ribos 0,45, ir frazė
+# „Jarvis, …“ dingdavo be žodžio. Tokia frazė dar atpažįstama, bet priimama tik jei joje aiškiai
+# pasakytas „Jarvis“ (televizorius jo beveik niekada nesako). Žr. assistant.step_name.
+RESCUE_MARGIN = 0.25
 
 
 def _download(path: Path) -> None:
@@ -62,6 +66,7 @@ class SpeakerCheck:
         self._extractor = extractor
         self._lock = threading.Lock()
         self._print: np.ndarray | None = None
+        self.last_gap = 0.0  # kiek paskutinė patikrinta frazė buvo žemiau ribos (0 – praėjo)
         self._mtime = 0.0
 
     # ---- atspaudas ----
@@ -103,7 +108,12 @@ class SpeakerCheck:
             return 1.0
         return float(np.dot(self.embed(audio), voiceprint))
 
+    def near_owner(self) -> bool:
+        """Ar ką tik atmesta frazė buvo netoli ribos (tyliai kalbantis savininkas, ne aiškiai kitas balsas)."""
+        return 0.0 < self.last_gap <= RESCUE_MARGIN
+
     def is_owner(self, audio: np.ndarray) -> bool:
+        self.last_gap = 0.0
         if not self.active or audio.size < MIN_S * SAMPLE_RATE:
             return True
         try:
@@ -119,6 +129,8 @@ class SpeakerCheck:
             if best >= limit:
                 log.info("Balsas: visa frazė %.2f, bet jos dalis %.2f (riba %.2f) – savininkas", score, best, limit)
                 return True
+        if not ok:
+            self.last_gap = limit - score
         log.info("Balsas: %.2f (riba %.2f) – %s", score, limit, "savininkas" if ok else "ne savininkas, ignoruoju")
         return ok
 

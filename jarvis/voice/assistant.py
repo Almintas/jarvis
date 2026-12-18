@@ -33,6 +33,7 @@ from .bargein import after_wake
 from .client import Answer, ServerError
 from .fx import LiveFx
 from .gemini_tts import STREAM_RATE
+from .stt import NAMES as STT_NAMES
 
 log = logging.getLogger("jarvis.voice")
 
@@ -114,6 +115,11 @@ def sounds_like_wake(text: str) -> bool:
     return any(_plain(w) in WAKE_NAMES or _WAKE_LIKE.search(_plain(w)) for w in text.split()[:3])
 
 
+# Whisper užuominoje (stt.NAMES) esantys vardai. Tęsinyje „Jarvis, paleisk siurblį“ Whisper vardą „Jarvis“
+# kartais užrašo panašiu užuominos žodžiu: logai „Žalgiris paliais kvės suurblį“, „Žalgiris pati lik iki 50“.
+HINT_NAMES = {_plain(w) for w in STT_NAMES.split()}
+
+
 def has_words(text: str) -> bool:
     return any(c.isalnum() for c in text)
 
@@ -171,6 +177,36 @@ class VoiceAssistant:
 
     def _owner(self, audio: np.ndarray) -> bool:
         return self.verifier is None or self.verifier.is_owner(audio)
+
+    def _near_owner(self) -> bool:
+        near = getattr(self.verifier, "near_owner", None)
+        return bool(near and near())
+
+    def _wake_without_hint(self, audio: np.ndarray) -> str | None:
+        """Atpažįsta frazę be užuominų (be „Jarvis“ ir vardų). None – jei taip negalima."""
+        check = getattr(self.stt, "transcribe_unprompted", None)
+        if check is None:
+            return None
+        try:
+            return check(audio)
+        except Exception:
+            log.exception("Nepavyko atpažinti frazės be užuominos")
+            return None
+
+    def _drop_misheard_wake(self, text: str, audio: np.ndarray) -> str:
+        """Tęsinys „Žalgiris paleisk siurblį“: jei be užuominos girdisi „Jarvis“, o ne tas vardas – vardą
+        išmetame. Tikras klausimas „Žalgiris žais su kuo?“ be užuominos lieka „Žalgiris“ ir nekeičiamas."""
+        words = text.split()
+        if len(words) < 2 or _plain(words[0]) not in HINT_NAMES:
+            return text
+        plain = self._wake_without_hint(audio)
+        if not plain:
+            return text
+        head = plain.split()[:2]
+        if sounds_like_wake(" ".join(head)) and _plain(words[0]) not in {_plain(w) for w in head}:
+            log.info("„%s“ buvo „Jarvis“ (be užuominos: %s)", words[0], plain)
+            return re.sub(r"^[\s,.!?;:–-]+", "", " ".join(words[1:])).strip()
+        return text
 
     # ---- pažadinimas ----
     def run(self, mode: str = "hey") -> None:
@@ -230,8 +266,11 @@ class VoiceAssistant:
         audio = self.segmenter.feed(self.mic.read())
         if audio is None:
             return False
+        quiet = False
         if not self._owner(audio):  # televizorius ar svečias – net neatpažįstame
-            return False
+            if not self._near_owner():
+                return False
+            quiet = True  # tyliai kalbantis savininkas? Priimsime tik su aiškiu „Jarvis“
         started = time.monotonic()
         try:
             text = self.stt.transcribe(audio)
@@ -243,6 +282,13 @@ class VoiceAssistant:
             if text:
                 log.debug("Ne man (%.1f s): %s", time.monotonic() - started, text)
             return False
+        if quiet:
+            # Užuomina „Pokalbis su asistentu Jarvis“ triukšme gali „pasufleruoti“ vardą: tikriname be jos
+            plain = self._wake_without_hint(audio)
+            if plain is None or not sounds_like_wake(plain):
+                log.info("Balsas žemiau ribos ir „Jarvis“ neaiškus – ignoruoju: %s", text)
+                return False
+            log.info("Balsas žemiau ribos, bet aiškiai pasakyta „Jarvis“ – klausau")
         log.info("Išgirdau per %.1f s: %s", time.monotonic() - started, text)
         if has_words(command):
             self.handle_text(self.complete(command))  # „Jarvis, paleisk Raid“ – iškart vykdome
@@ -437,6 +483,8 @@ class VoiceAssistant:
         command = split_wake(text)  # „Jarvis, o rytoj?“ – vardas nebūtinas, bet netrukdo
         if command is not None:
             text = command
+        else:
+            text = self._drop_misheard_wake(text, audio)
         log.info("Tęsinys: %s", text)
         text = self.complete(text)
         return text if has_words(text) else None

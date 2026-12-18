@@ -25,6 +25,11 @@ def rms(frame: np.ndarray) -> float:
     return float(np.sqrt(np.mean(frame.astype(np.float32) ** 2)))
 
 
+# Kalba – tai, kas tiek kartų garsiau už foninį triukšmą. Su 3,0 tyliai kalbant (ar per atstumą) frazė
+# kartais net neprasidėdavo.
+SPEECH_RATIO = 2.5
+
+
 @dataclass
 class Endpointer:
     """Nustato, kada žmogus baigė kalbėti, pagal garso stiprumą.
@@ -33,10 +38,12 @@ class Endpointer:
     kalba laikoma tai, kas bent `ratio` kartų garsiau už triukšmą.
     """
 
-    silence_ms: int = 1400
+    # Logai: po sakinio pabaigos Jarvis tylėdavo 1,4 s, kol suprasdavo, kad baigta. Pauzę sakinio viduje
+    # („paleisk ir…“, „ee“) vis tiek dengia assistant.complete(): tada dar 3 s laukiama tęsinio.
+    silence_ms: int = 900
     max_s: float = 15.0
     wait_s: float = 5.0  # kiek laukti, kol žmogus pradės kalbėti
-    ratio: float = 3.0
+    ratio: float = SPEECH_RATIO
     min_level: float = 300.0  # int16 RMS: tyliau už tai niekada nelaikoma kalba
     noise: float = 100.0
     frames: list[np.ndarray] = field(default_factory=list)
@@ -89,7 +96,7 @@ class Segmenter:
     """Nuolat klausosi ir išskiria atskiras frazes (kalba iki tylos) – pažadinimui žodžiu „Jarvis“."""
 
     def __init__(self, silence_ms: int = 700, max_s: float = 12.0, min_speech_ms: int = 240,
-                 ratio: float = 3.0, min_level: float = 300.0, preroll_frames: int = 4):
+                 ratio: float = SPEECH_RATIO, min_level: float = 300.0, preroll_frames: int = 4):
         self.silence_ms = silence_ms
         self.max_frames = int(max_s * 1000 / FRAME_MS)
         self.min_speech_frames = max(1, min_speech_ms // FRAME_MS)
