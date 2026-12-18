@@ -891,3 +891,29 @@ def test_segmenter_learns_constant_background_noise():
     voice = [(6000 * np.sin(2 * np.pi * 200 * t)).astype(np.int16) for _ in range(20)]
     outs = [seg.feed(f) for f in voice + tv[:30]]
     assert sum(o is not None for o in outs) == 1
+
+
+# ---------- „Jarvis, …“ ilgoje frazėje: HUD rodo „klausausi“ dar žmogui kalbant ----------
+
+def test_name_mode_shows_listening_while_command_is_spoken():
+    a = make(frames=loud(25) + quiet(30), stt=SeqSTT("Jarvis, kokios", "Jarvis, kokios tavo galimybės?"))
+    for _ in range(25):  # žmogus dar kalba
+        a.step_name()
+    seen = [s[0] for s in a.api.states]
+    assert seen == ["listening"]
+    assert run_name(a, 30) == 1
+    assert a.api.commands == ["kokios tavo galimybės?"]
+    assert [s[0] for s in a.api.states][:2] == ["listening", "thinking"]
+    assert a.api.states[-1][0] == "idle"
+
+
+def test_name_mode_long_other_talk_leaves_hud_alone():
+    a = make(frames=loud(25) + quiet(30), stt=SeqSTT("Vakar buvo", "Vakar buvo labai šalta diena."))
+    assert run_name(a, 55) == 0
+    assert a.api.commands == [] and a.api.states == []
+
+
+def test_name_mode_early_guess_wrong_returns_to_idle():
+    a = make(frames=loud(25) + quiet(30), stt=SeqSTT("Jarvis", "Džiaugiuosi, kad šilta."))
+    assert run_name(a, 55) == 0
+    assert [s[0] for s in a.api.states] == ["listening", "thinking", "idle"]
