@@ -447,6 +447,10 @@ def main(argv: list[str] | None = None) -> int:
                      check_min=_env_int("JARVIS_UPDATE_CHECK", 60), idle_s=_env_int("JARVIS_UPDATE_IDLE", 120),
                      ci_poll_s=_env_int("JARVIS_UPDATE_POLL", 20))
     if sup.healthy():
+        if sup.open_hud:  # paspaudus nuorodą antrą kartą: Jarvis jau veikia, tad tik parodome HUD
+            sup.open_hud()
+            print("Jarvis jau veikia: atidariau HUD langą.")
+            return 0
         print("Jarvio serveris jau veikia. Uždarykite seną serverio langą ir paleiskite iš naujo.", file=sys.stderr)
         return 1
     mode = (f"iškart po GitHub CI (tikrinu kas {sup.ci_poll_s} s)" if sup.ci_poll_s

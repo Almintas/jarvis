@@ -553,6 +553,21 @@ def test_hud_opener_uses_edge_app_window_with_token_in_fragment():
     assert opened == ["http://127.0.0.1:8765/hud#token=t"]
 
 
+
+def test_second_launch_only_opens_hud_when_jarvis_already_runs(monkeypatch, tmp_path):
+    import jarvis.run as run
+
+    opened = []
+    monkeypatch.setenv("JARVIS_TOKEN", "x" * 40)
+    monkeypatch.setenv("JARVIS_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr("jarvis.logfile.setup", lambda *_: None)
+    monkeypatch.setattr(run, "hud_opener", lambda *a, **k: lambda: opened.append(1))
+    monkeypatch.setattr(run.Supervisor, "healthy", lambda self: True)
+    monkeypatch.setattr(run.Supervisor, "run", lambda self: pytest.fail("antras Jarvis neturi pasileisti"))
+    assert run.main(["--no-voice"]) == 0
+    assert opened == [1]
+    assert run.main(["--no-voice", "--no-hud"]) == 1  # be HUD: kaip anksčiau, klaida
+
 # ---------- Greitas atnaujinimas: testai fone, kol laukiama CI ----------
 
 class PretestUpdater(FakeUpdater):
