@@ -417,6 +417,8 @@ jarvis/
   updater.py           Atnaujinimas iš GitHub: git pull, paketai, testai, grąžinimas nepavykus
   backup.py            Užšifruotos atsarginės kopijos (GitHub ar OneDrive) ir atkūrimas
 jarvis.bat             Paleidžia viską (python -m jarvis.run)
+install-shortcut.bat   JARVIS nuorodos su ikona: darbalaukis, Start meniu, Ctrl+Alt+J
+windows/               Ikona ir nuorodų kūrimo skriptas
   cli.py               Tekstinis klientas testavimui
   voice/               Balso klientas: pažadinimas, atpažinimas, balsas
   tools/screen.py      Ekrano matymas („kas parašyta ekrane“)
@@ -453,7 +455,7 @@ Dockerfile             Serveris debesyje (Railway, Fly.io ar kitur)
 
 ## Savaiminis atnaujinimas
 
-Paleiskite Jarvį per **`jarvis.bat`** (dukart spustelėkite arba `.\jarvis.bat`). Vienas langas „JARVIS - neuzdaryti“ paleidžia ir serverį, ir balso klientą (atskirai `python -m jarvis.server` / `jarvis.voice` leisti nebereikia), o jei kuris nulūžta, paleidžia iš naujo.
+Paleiskite Jarvį per **`jarvis.bat`** (dukart spustelėkite, `.\jarvis.bat` arba [JARVIS nuoroda](#paleidimas-vienu-paspaudimu)). Vienas langas „JARVIS - neuzdaryti“ paleidžia ir serverį, ir balso klientą (atskirai `python -m jarvis.server` / `jarvis.voice` leisti nebereikia), o jei kuris nulūžta, paleidžia iš naujo.
 
 Kas minutę (`JARVIS_UPDATE_POLL`) Jarvis pažiūri, ar GitHub `main` šakoje yra nauja versija (pvz. ką tik sulietas PR). Radęs ją, laukia, kol tos versijos GitHub patikros (CI) praeis. Jei CI nepraeina, tos versijos nediegia ir praneša. Kai CI praeina (arba commit'ui patikrų nėra):
 
@@ -472,14 +474,18 @@ Jei testai nepraeina, paketai neįsidiegia ar naujas serveris nepasileidžia, Ja
 | „Jarvis, atsinaujink“, „atnaujink save“, „ar yra Jarvio atnaujinimų“ | Patikrina iškart ir atsinaujina, kai baigsite kalbėti |
 | „kokia tavo versija“ | Versija ir kada paskutinį kartą atsinaujino |
 
-**Kad Jarvis pasileistų kartu su Windows**, PowerShell lange Jarvio aplanke paleiskite (vieną kartą):
+**Kad Jarvis pasileistų kartu su Windows**, paleiskite `install-shortcut.bat` ir į klausimą atsakykite `T` (žr. [Paleidimas vienu paspaudimu](#paleidimas-vienu-paspaudimu)). Atšaukti: `install-shortcut.bat -NoStartup` arba ištrinkite `Jarvis.lnk` iš `shell:startup` aplanko.
 
-```powershell
-$s = (New-Object -ComObject WScript.Shell).CreateShortcut("$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Startup\Jarvis.lnk")
-$s.TargetPath = "$PWD\jarvis.bat"; $s.WorkingDirectory = "$PWD"; $s.WindowStyle = 7; $s.Save()
-```
+## Paleidimas vienu paspaudimu
 
-(`WindowStyle = 7` – langas paleidžiamas sumažintas.) Atšaukti: ištrinkite `Jarvis.lnk` iš `shell:startup` aplanko.
+Kad nereikėtų kaskart eiti į Jarvio aplanką, **vieną kartą** dukart spustelėkite **`install-shortcut.bat`**. Jis sukuria nuorodas su Jarvio (reaktoriaus) ikona:
+
+- **darbalaukyje** – ikona *JARVIS*;
+- **Start meniu** – paspauskite Windows klavišą ir parašykite „jarvis“. Ten dešiniu pelės mygtuku → *Prisegti prie užduočių juostos* arba *Prisegti prie Pradžios*;
+- **klavišai Ctrl+Alt+J** – paleidžia Jarvį iš bet kur;
+- jei norite (klausia), **kartu su Windows**.
+
+Konsolės langas paleidžiamas sumažintas, matosi tik HUD. Jei Jarvis jau veikia, ta pati nuoroda (ar Ctrl+Alt+J) naujo Jarvio nepaleidžia, o tiesiog atidaro HUD langą. Kitus klavišus galima nurodyti taip: `install-shortcut.bat -Hotkey "CTRL+SHIFT+J"`. Nuorodas galima kurti iš naujo kiek norite (pvz. perkėlus Jarvio aplanką). Viskas be administratoriaus teisių.
 
 ## Atsarginės kopijos
 
