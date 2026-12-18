@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import re
 import time
+from contextlib import contextmanager
 from typing import Any, Callable
 
 from .base import Tool, ToolError, ToolText, tool
@@ -113,6 +114,7 @@ class ComputerControl:
         self.shot_size: tuple[int, int] = (SHOT_W, SHOT_H)
         self.screens: list[Rect] = []  # kai monitorių daugiau nei vienas
         self.region: Rect | None = None  # kurį monitorių rodo paskutinė nuotrauka (None – pagrindinis ekranas)
+        self.area: Rect | None = None  # paskutinės nuotraukos sritis fiziniais pikseliais
         # Apmokėjimo puslapių saugiklis (errands.Orders.checkout_gate): grąžina klaidos tekstą, jei aktyviame
         # lange atsiskaitymo puslapis, o vartotojas pirkimo dar nepatvirtino balsu; None – galima
         self.checkout_gate: Callable[[Any], str | None] | None = None
@@ -149,6 +151,8 @@ class ComputerControl:
         self._pick(screen)
         image = self._grab(self.region) if self.region else self._grab()
         image = image.convert("RGB")
+        # Kurią tikro ekrano sritį (fiziniais pikseliais) rodo vaizdas: pagal ją spaudžiama tiksliai
+        self.area = self.region or (0, 0, image.width, image.height)
         scale = min(SHOT_W / image.width, SHOT_H / image.height, 1.0)
         if scale < 1:
             from PIL import Image
@@ -192,11 +196,52 @@ class ComputerControl:
         vr, vb = max(r[2] for r in self.screens), max(r[3] for r in self.screens)
         return (px - vl) / (vr - vl), (py - vt) / (vb - vt)
 
+    def _physical(self, x: int, y: int) -> tuple[int, int]:
+        """Vaizdo taškas -> tikslus fizinis ekrano taškas (visų monitorių koordinatės)."""
+        fx, fy = self._fraction(x, y)
+        left, top, right, bottom = self.area or (0, 0, *self.shot_size)
+        return round(left + fx * (right - left) - 0.5), round(top + fy * (bottom - top) - 0.5)
+
+    def _fraction(self, x: int, y: int) -> tuple[float, float]:
+        self._point(x, y)  # tie patys patikrinimai (ar pažiūrėta, ar ribose)
+        w, h = self.shot_size
+        return (x + 0.5) / w, (y + 0.5) / h
+
+    @property
+    def _exact(self) -> bool:
+        """Ar Windows valdymas moka nustatyti pelę tiksliai (fiziniais pikseliais) ir grąžinti ją atgal."""
+        return hasattr(self.desktop, "cursor_to") and hasattr(self.desktop, "cursor_pos")
+
+    def _goto(self, x: int, y: int) -> None:
+        if self._exact:
+            self.desktop.cursor_to(*self._physical(x, y))
+        else:
+            self._move(*self._point(x, y))
+
     def _move(self, fx: float, fy: float) -> None:
         if self.region:
             self.desktop.mouse_move(fx, fy, virtual=True)
         else:
             self.desktop.mouse_move(fx, fy)
+
+    @contextmanager
+    def _borrowed_cursor(self, enabled: bool = True):
+        """Jarvis pasiskolina pelę akimirkai (~0,1 s) ir grąžina ją ten, kur buvo: vartotojo pelė lieka vietoje."""
+        saved = None
+        if enabled and self._exact:
+            try:
+                saved = self.desktop.cursor_pos()
+            except Exception:
+                saved = None
+        try:
+            yield
+        finally:
+            if saved is not None:
+                self._sleep(0.03)  # programa spėja gauti paspaudimą, kol pelė dar ten
+                try:
+                    self.desktop.cursor_to(*saved)
+                except Exception:
+                    pass
 
     # ---------- saugikliai ----------
 
@@ -215,7 +260,7 @@ class ComputerControl:
     # ---------- veiksmai ----------
 
     def _click(self, x: int, y: int, button: str = "left", times: int = 1) -> None:
-        self._move(*self._point(x, y))
+        self._goto(x, y)
         self._sleep(0.05)
         for _ in range(times):
             self.desktop.mouse_button(button, True)
@@ -242,28 +287,32 @@ class ComputerControl:
                                 f"action=screenshot, screen={screen}.")
         if action in ("click", "double_click", "right_click", "middle_click"):
             button = {"right_click": "right", "middle_click": "middle"}.get(action, "left")
-            self._click(x, y, button, 2 if action == "double_click" else 1)
+            with self._borrowed_cursor():
+                self._click(x, y, button, 2 if action == "double_click" else 1)
             done = "Paspaudžiau."
         elif action == "move":
-            self._move(*self._point(x, y))
-            done = "Pelė perkelta."
+            self._goto(x, y)
+            done = "Pelė perkelta (palieku ją ten, kad mygtukas ar meniu liktų parodytas)."
         elif action == "drag":
-            start, end = self._point(x, y), self._point(to_x, to_y)
-            self._move(*start)
-            self.desktop.mouse_button("left", True)
+            self._point(to_x, to_y)  # galas irgi turi būti ekrane
             steps = 10
-            for i in range(1, steps + 1):  # pamažu, kad programos pastebėtų tempimą
-                self._move(start[0] + (end[0] - start[0]) * i / steps,
-                           start[1] + (end[1] - start[1]) * i / steps)
-                self._sleep(0.02)
-            self.desktop.mouse_button("left", False)
+            with self._borrowed_cursor():
+                self._goto(x, y)
+                self.desktop.mouse_button("left", True)
+                for i in range(1, steps + 1):  # pamažu, kad programos pastebėtų tempimą
+                    self._goto(round(x + (to_x - x) * i / steps), round(y + (to_y - y) * i / steps))
+                    self._sleep(0.02)
+                self.desktop.mouse_button("left", False)
             done = "Nutempiau."
         elif action == "scroll":
             if amount == 0:
                 raise ToolError("amount: kiek pasukti ratuką (teigiamas – žemyn, neigiamas – aukštyn).")
-            if x or y:
-                self._move(*self._point(x, y))
-            self.desktop.mouse_scroll(-max(-30, min(30, amount)))
+            with self._borrowed_cursor(enabled=bool(x or y)):
+                if x or y:
+                    self._goto(x, y)
+                    self._sleep(0.03)
+                self.desktop.mouse_scroll(-max(-30, min(30, amount)))
+                self._sleep(0.05)
             done = "Paslinkau."
         elif action == "type":
             if not text:
@@ -300,6 +349,8 @@ class ComputerControl:
             "x, y – kur slinkti, 0 – ten, kur pelė); type (text – rašomas tekstas); key (text – klavišai, pvz. "
             "„enter“, „ctrl+s“, „alt+tab“, „ctrl+shift+t“); wait (amount sekundžių, iki 5). "
             "Nenaudojami laukai – 0 arba tuščia eilutė. Koordinatės – paskutinio ekrano vaizdo pikseliai. "
+            "Vartotojo pelė netrukdoma: po paspaudimo, tempimo ar slinkimo ji grąžinama ten, kur buvo "
+            "(tik move ją palieka – užvedimui ant meniu). "
             "Keli monitoriai: valdai VISUS ekranus. screenshot su screen=1, 2, 3 parodo tą ekraną (0 – tas pats kaip "
             "anksčiau arba tas, kuriame aktyvus langas); po to spausk to ekrano vaizdo koordinatėmis. "
             "Niekada nesakyk, kad negali valdyti kito ekrano – pasižiūrėk į jį su screen. "

@@ -469,3 +469,59 @@ def test_single_monitor_keeps_old_behaviour():
     c._monitors = lambda: [MAIN]
     c.act("click", x=640, y=400)
     assert ("move", 0.5, 0.501) in desktop.mouse
+
+
+# ---------- Jarvio pelė netrukdo vartotojo pelei ----------
+
+class ExactDesktop(MouseDesktop):
+    """Windows valdymas su tiksliu pelės nustatymu (fiziniais pikseliais) ir grąžinimu atgal."""
+
+    def __init__(self, windows=None, cursor=(5, 5)):
+        super().__init__(windows)
+        self.cursor = cursor
+        self.trail: list[tuple[int, int]] = []
+
+    def cursor_pos(self):
+        return self.cursor
+
+    def cursor_to(self, px, py):
+        self.cursor = (px, py)
+        self.trail.append((px, py))
+        self.mouse.append(("to", px, py))
+
+
+def test_click_hits_exact_pixel_and_returns_users_mouse():
+    desktop = ExactDesktop([NOTEPAD], cursor=(123, 456))
+    c = ComputerControl(desktop, grab=lambda *a: Image.new("RGB", (2560, 1600)), sleep=lambda s: None,
+                        monitors=lambda: [], active=lambda: None)
+    c.act("screenshot")
+    c.act("click", x=640, y=400)
+    assert ("to", 1280, 800) in desktop.mouse  # 2× mažesnio vaizdo taškas -> tikras pikselis
+    assert desktop.mouse.index(("to", 1280, 800)) < desktop.mouse.index(("left", True))
+    assert desktop.cursor == (123, 456)  # vartotojo pelė grąžinta
+
+
+def test_click_on_second_monitor_uses_its_physical_rect():
+    screens = [(0, 0, 1920, 1080), (-1920, 0, 0, 1080)]
+    desktop = ExactDesktop([NOTEPAD], cursor=(10, 10))
+    c = ComputerControl(desktop, grab=lambda *a: Image.new("RGB", (1920, 1080)), sleep=lambda s: None,
+                        monitors=lambda: screens, active=lambda: screens[0])
+    shot = c.act("screenshot", screen=2)
+    w, h = c.shot_size
+    c.act("click", x=w // 2, y=h // 2, screen=2)
+    px, py = desktop.trail[0]
+    assert -1000 < px < -920 and 500 < py < 580  # antro (kairiojo) ekrano vidurys
+    assert desktop.cursor == (10, 10) and shot.image
+
+
+def test_drag_and_scroll_return_users_mouse_but_move_keeps_it():
+    desktop = ExactDesktop([NOTEPAD], cursor=(7, 7))
+    c = ComputerControl(desktop, grab=lambda *a: Image.new("RGB", (1280, 800)), sleep=lambda s: None,
+                        monitors=lambda: [], active=lambda: None)
+    c.act("screenshot")
+    c.act("drag", x=10, y=10, to_x=100, to_y=100)
+    assert desktop.cursor == (7, 7) and ("left", False) in desktop.mouse
+    c.act("scroll", x=50, y=50, amount=2)
+    assert desktop.cursor == (7, 7)
+    c.act("move", x=50, y=50)
+    assert desktop.cursor == (50, 50)

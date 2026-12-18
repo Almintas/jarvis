@@ -211,6 +211,37 @@ class WinDesktop:
             flags |= self.MOUSEEVENTF_VIRTUALDESK
         self._send([self._mouse(flags, x, y)])
 
+    def _per_monitor(self):
+        """Gijai įjungia fizinių pikselių koordinates (PER_MONITOR_AWARE_V2). Grąžina ankstesnę reikšmę."""
+        fn = self.user32.SetThreadDpiAwarenessContext
+        fn.restype, fn.argtypes = self.ctypes.c_void_p, (self.ctypes.c_void_p,)
+        return fn(self.ctypes.c_void_p(-4))
+
+    def _restore_dpi(self, old) -> None:
+        if old:
+            self.user32.SetThreadDpiAwarenessContext(self.ctypes.c_void_p(old))
+
+    def cursor_pos(self) -> tuple[int, int]:
+        """Pelės vieta fiziniais pikseliais (visų ekranų koordinatės, kaip ekrano nuotraukose)."""
+        old = self._per_monitor()
+        try:
+            p = self.wt.POINT()
+            self.user32.GetCursorPos(self.ctypes.byref(p))
+            return p.x, p.y
+        finally:
+            self._restore_dpi(old)
+
+    def cursor_to(self, px: int, py: int) -> None:
+        """Pelė į tikslų fizinį tašką bet kuriame monitoriuje. Skirtingi monitorių masteliai (125 % ir 100 %)
+        netrukdo: SendInput su VIRTUALDESK tokiu atveju pataiko šimtu pikselių šalia."""
+        old = self._per_monitor()
+        try:
+            self.user32.SetCursorPos(int(px), int(py))
+        finally:
+            self._restore_dpi(old)
+        # Nulinis judesys: programa (pvz. Chrome) „pamato“ pelę virš mygtuko, kaip ir tikrą judesį
+        self._send([self._mouse(self.MOUSEEVENTF_MOVE)])
+
     def mouse_button(self, button: str = "left", down: bool = True) -> None:
         try:
             flag = self._BUTTONS[button][0 if down else 1]
