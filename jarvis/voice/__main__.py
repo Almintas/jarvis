@@ -237,11 +237,12 @@ def _warm_tts(tts, settings, log) -> None:
     import threading
 
     from ..tools.launch_app import load_allowlist
-    from ..activity import DEFAULT, PHRASES
-    from .assistant import NOT_HEARD, STILL_THINKING, STT_FAILED, THINKING
+    from ..activity import all_phrases
+    from .assistant import NOT_HEARD, STT_FAILED
 
-    # „Galvoju.“, „Ieškau internete.“ ir kt. – kad skambėtų iškart, o ne po įgarsinimo
-    phrases = [THINKING, STILL_THINKING, DEFAULT, *dict.fromkeys(PHRASES.values()), NOT_HEARD, STT_FAILED]
+    # „Galvoju.“, „Ieškau internete.“ ir jų variantai – kad skambėtų iškart, o ne po įgarsinimo. Pirmos – pagrindinės
+    # frazės, tada variantai (per kelis paleidimus įgarsinami visi; kol neįgarsinti, sakomi jau paruošti)
+    phrases = [*all_phrases()[:2], NOT_HEARD, STT_FAILED, *all_phrases()]
     try:
         for app in load_allowlist(settings.apps_file).values():
             phrases.append(f"Paleidžiu {app.name}.")
