@@ -174,8 +174,12 @@ class JarvisApi(private val baseUrl: String, private val token: String) {
     }
 
     /** Atsakymas Leono balsu (MP3); `lang` – vertimas tariamas tos kalbos balsu. */
-    fun speak(text: String, lang: String? = null): Speech {
-        val body = JSONObject().put("text", text.take(2000))
+    /**
+     * Tekstas -> kompiuterio balsas. Kompiuteris suvienodina garsumą (kaip savo garsiakalbyje), o
+     * [thinking] frazės („Minutėlę.“) skamba tyliau už atsakymą.
+     */
+    fun speak(text: String, lang: String? = null, thinking: Boolean = false): Speech {
+        val body = JSONObject().put("text", text.take(2000)).put("level", if (thinking) "thinking" else "reply")
         if (lang != null && lang != "lt") body.put("lang", lang)
         var voice: String? = null
         val mp3 = request("POST", "/speak", body.toString().toByteArray(), "application/json") {

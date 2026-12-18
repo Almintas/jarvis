@@ -39,13 +39,24 @@ object VoiceFx {
         val len = n + (rate * TAIL_S).toInt()
         val src = FloatArray(len)
         for (i in 0 until n) src[i] = pcm.samples[i] / 32768f
+        val y = effect(src, rate)
+        var peak = 0f
+        for (v in y) peak = maxOf(peak, abs(v))
+        val gain = if (peak > PEAK) PEAK / peak else 1f
+        return Pcm(ShortArray(len) { (y[it] * gain * 32767f).toInt().coerceIn(-32768, 32767).toShort() }, rate)
+    }
+
+    /** Efektas be garsumo ribojimo. [offset] – kelintas mėginys tai yra visame įraše (srautu LFO nešokinėja). */
+    internal fun effect(input: FloatArray, rate: Int, offset: Int = 0): FloatArray {
+        val len = input.size
+        val src = input.copyOf()
         val low = movAvg(src, (rate / LOW_CUT_HZ).toInt())
         for (i in 0 until len) src[i] -= low[i]
         val smooth = movAvg(src, (rate / AIR_HZ).toInt())
         val x = FloatArray(len) { src[it] + AIR_GAIN * (src[it] - smooth[it]) }
         val voice = FloatArray(len)
         for (i in 0 until len) {
-            val lag = rate * (DOUBLE_MS + DOUBLE_DEPTH_MS * sin(2 * PI * DOUBLE_LFO_HZ * i / rate)) / 1000
+            val lag = rate * (DOUBLE_MS + DOUBLE_DEPTH_MS * sin(2 * PI * DOUBLE_LFO_HZ * (i + offset) / rate)) / 1000
             val pos = i - lag
             val j = floor(pos).toInt()
             val f = (pos - j).toFloat()
@@ -54,11 +65,57 @@ object VoiceFx {
             voice[i] = x[i] + DOUBLE_GAIN * (a + f * (b - a))
         }
         val wet = reverb(voice, rate)
-        val y = FloatArray(len) { DRY * voice[it] + WET * wet[it] }
-        var peak = 0f
-        for (v in y) peak = maxOf(peak, abs(v))
-        val gain = if (peak > PEAK) PEAK / peak else 1f
-        return Pcm(ShortArray(len) { (y[it] * gain * 32767f).toInt().coerceIn(-32768, 32767).toShort() }, rate)
+        return FloatArray(len) { DRY * voice[it] + WET * wet[it] }
+    }
+
+    /**
+     * Tas pats efektas srautui (kaip kompiuteryje fx.LiveFx): garsas ateina gabalais ir groja, kol dar ateina
+     * likęs. Kiekvieną kartą efektas perskaičiuojamas paskutiniam langui (HISTORY_S prieš negrotą dalį) – aidas
+     * per tiek nuslopsta, todėl rezultatas praktiškai toks pat kaip viso įrašo. Paskutinės MARGIN_S negrojamos,
+     * kol neateis tolesnis garsas. Garsumas ribojamas apkarpant (visas įrašas dar nežinomas).
+     */
+    class Live(private val rate: Int) {
+        private var buf = FloatArray(rate * 4)
+        private var size = 0
+        private var done = 0
+
+        /** Naujas gabalas -> paruoštas groti garsas (gali būti tuščias). */
+        fun feed(samples: ShortArray): ShortArray {
+            append(samples.size) { samples[it] / 32768f }
+            val end = size - (rate * MARGIN_S).toInt()
+            if (end - done < rate * STEP_S) return ShortArray(0)
+            return emit(end)
+        }
+
+        /** Srautas baigėsi: likusi dalis su aido uodega. */
+        fun finish(): ShortArray {
+            append((rate * TAIL_S).toInt()) { 0f }
+            return emit(size)
+        }
+
+        private inline fun append(n: Int, value: (Int) -> Float) {
+            if (size + n > buf.size) buf = buf.copyOf(maxOf(buf.size * 2, size + n))
+            for (i in 0 until n) buf[size + i] = value(i)
+            size += n
+        }
+
+        private fun emit(end: Int): ShortArray {
+            if (end <= done) return ShortArray(0)
+            val start = maxOf(0, done - (rate * HISTORY_S).toInt())
+            // skaičiuojama su visu jau gautu garsu (ir po `end`), kad filtrai matytų, kas toliau
+            val y = effect(buf.copyOfRange(start, size), rate, start)
+            val out = ShortArray(end - done) {
+                (y[done - start + it] * 32767f).coerceIn(-32768f * PEAK, 32767f * PEAK).toInt().toShort()
+            }
+            done = end
+            return out
+        }
+
+        private companion object {
+            const val HISTORY_S = 1.0
+            const val MARGIN_S = 0.02
+            const val STEP_S = 0.1
+        }
     }
 
     /** Centruotas slenkantis vidurkis (paprastas žemų dažnių filtras). */

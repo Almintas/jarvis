@@ -8,6 +8,7 @@ import re
 import secrets
 import threading
 import time
+from typing import Literal
 
 import anthropic
 from fastapi import Depends, FastAPI, HTTPException, Request, status
@@ -86,6 +87,8 @@ class HearOut(BaseModel):
 class SpeakIn(BaseModel):
     text: str = Field(min_length=1, max_length=2000)
     lang: str | None = Field(default=None, max_length=8)
+    # Telefonas: suvienodinti garsumą („reply“), „Minutėlę.“ kol galvojama – tyliau („thinking“)
+    level: Literal["reply", "thinking"] | None = None
 
 
 class TranslateIn(BaseModel):
@@ -693,7 +696,10 @@ def create_app(
         """Tekstas -> MP3 su Jarvis balsu (audio/mpeg)."""
         lang = body.lang if body.lang in LANGS else None
         try:
-            mp3 = await run_in_threadpool(voice.synthesize, body.text, lang)
+            if body.level:
+                mp3 = await run_in_threadpool(voice.synthesize, body.text, lang, body.level)
+            else:
+                mp3 = await run_in_threadpool(voice.synthesize, body.text, lang)
         except ImportError as exc:
             raise HTTPException(
                 status.HTTP_501_NOT_IMPLEMENTED, "Balso paketai neįdiegti: pip install -r requirements-voice.txt"

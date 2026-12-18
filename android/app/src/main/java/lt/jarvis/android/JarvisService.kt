@@ -652,8 +652,8 @@ class JarvisService : Service() {
     private fun sayFiller(text: String, api: JarvisApi?) {
         setPhase(Phase.SPEAKING)
         try {
-            if (api != null && laptopOnline) ReplyPlayer(this).playBlocking(replyCache.get(text, api::speak))
-            else speakOnPhone(text)
+            if (api != null && laptopOnline) ReplyPlayer(this).playBlocking(replyCache.get(text) { api.speak(it, thinking = true) })
+            else speakOnPhone(text, thinking = true)
         } catch (e: Exception) {
             Log.w(TAG, "filler", e)
         } finally {
@@ -668,7 +668,9 @@ class JarvisService : Service() {
             thinking.execute {
                 if (online && !fillersWarm && prefs.isConfigured) {
                     val api = JarvisApi(prefs.serverUrl, prefs.token)
-                    fillersWarm = Thinking.ALL.all { p -> runCatching { replyCache.get(p, api::speak) }.isSuccess }
+                    fillersWarm = Thinking.ALL.all { p ->
+                        runCatching { replyCache.get(p) { api.speak(it, thinking = true) } }.isSuccess
+                    }
                 } else if (!online) {
                     speech().warm(Thinking.ALL)
                 }
@@ -747,7 +749,7 @@ class JarvisService : Service() {
         setPhase(Phase.SPEAKING)
         if (api != null && laptopOnline) {
             try {
-                ReplyPlayer(this).playBlocking(replyCache.get(text, api::speak))
+                ReplyPlayer(this).playBlocking(replyCache.get(text) { api.speak(it) })
                 return
             } catch (e: Exception) {
                 Log.w(TAG, "speak", e)
@@ -850,11 +852,11 @@ class JarvisService : Service() {
     @Synchronized
     private fun speech(): PhoneSpeech = phoneSpeech ?: PhoneSpeech(this).also { phoneSpeech = it }
 
-    private fun speakOnPhone(text: String, lang: String? = null) {
+    private fun speakOnPhone(text: String, lang: String? = null, thinking: Boolean = false) {
         // Telefono atsakymas matosi pažadinimų žurnale (ekrane atsakymai nerodomi)
         WakeLog.add(this, "Atsakymas (telefonas): ${text.take(160)}")
         val tts = speech()
-        val ok = if (lang == null || lang == "lt") tts.speakBlocking(text)
+        val ok = if (lang == null || lang == "lt") tts.speakBlocking(text, thinking = thinking)
         else tts.speakBlocking(text, PhoneTranslator.locale(lang))
         if (!ok) {
             WakeLog.add(this, "Telefono balsas neveikia (Teksto į kalbą išvestis)")

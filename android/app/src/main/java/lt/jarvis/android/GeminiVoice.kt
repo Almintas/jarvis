@@ -80,6 +80,86 @@ object GeminiVoice {
                 .put("voiceConfig", JSONObject().put("prebuiltVoiceConfig", JSONObject().put("voiceName", voice)))
                 .put("languageCode", "lt-LT")))
 
+    /** Srautas: audio/l16, 24 kHz mono (kaip kompiuteryje gemini_tts.STREAM_RATE). */
+    const val STREAM_RATE = 24000
+
+    /** Ar galima įgarsinti srautu (2.5 kartos modeliai srauto per interactions nepalaiko). */
+    fun canStream(cfg: VoiceConfig) = !legacy(cfg.model)
+
+    /**
+     * Srautinis įgarsinimas (kaip kompiuteryje GeminiTTS.stream): visas sakinys įgarsinamas per ~4–5 s, o srautu
+     * pirmas garsas ateina jau po ~2 s, likęs – greičiau, nei groja. Grąžina gabalų (int16, [STREAM_RATE] Hz)
+     * srautą, kuris skaitomas iš tinklo, kol groja. Klaida prieš pirmą gabalą – išimtis (tada įprastas kelias).
+     */
+    fun stream(cfg: VoiceConfig, text: String): AudioStream {
+        val conn = URL("https://generativelanguage.googleapis.com/v1beta/interactions?alt=sse")
+            .openConnection() as HttpURLConnection
+        try {
+            conn.requestMethod = "POST"
+            conn.connectTimeout = 10_000
+            conn.readTimeout = 15_000
+            conn.setRequestProperty("x-goog-api-key", cfg.key)
+            conn.setRequestProperty("Content-Type", "application/json")
+            conn.setRequestProperty("Accept", "text/event-stream")
+            conn.doOutput = true
+            val bytes = requestBody(text, cfg.voice, cfg.model, cfg.style).put("stream", true).toString().toByteArray()
+            conn.setFixedLengthStreamingMode(bytes.size)
+            conn.outputStream.use { it.write(bytes) }
+            if (conn.responseCode !in 200..299) throw GeminiVoiceException(conn.responseCode)
+            return AudioStream(conn)
+        } catch (e: Exception) {
+            conn.disconnect()
+            throw e
+        }
+    }
+
+    /** Gemini SSE atsakymas -> int16 gabalai. */
+    class AudioStream(private val conn: HttpURLConnection) : Iterator<ShortArray>, java.io.Closeable {
+        private val lines = conn.inputStream.bufferedReader()
+        private val l16 = L16()
+        private var next: ShortArray? = null
+        private var ended = false
+
+        override fun hasNext(): Boolean {
+            while (next == null && !ended) {
+                val line = lines.readLine()
+                if (line == null) {
+                    ended = true
+                    break
+                }
+                if (!line.startsWith("data:")) continue
+                val payload = line.substring(5).trim()
+                if (payload.isEmpty() || payload == "[DONE]") continue
+                val found = runCatching { findAudio(JSONObject(payload)) }.getOrNull() ?: continue
+                val chunk = l16.feed(java.util.Base64.getMimeDecoder().decode(found.first))
+                if (chunk.isNotEmpty()) next = chunk
+            }
+            return next != null
+        }
+
+        override fun next(): ShortArray {
+            if (!hasNext()) throw NoSuchElementException()
+            return next!!.also { next = null }
+        }
+
+        override fun close() {
+            runCatching { lines.close() }
+            conn.disconnect()
+        }
+    }
+
+    /** l16 (little-endian) baitai -> mėginiai; gabalas gali baigtis per pusę mėginio – likutis pridedamas prie kito. */
+    class L16 {
+        private var leftover: Byte? = null
+
+        fun feed(raw: ByteArray): ShortArray {
+            val all = leftover?.let { byteArrayOf(it) + raw } ?: raw
+            val n = all.size / 2
+            leftover = if (all.size % 2 == 1) all[all.size - 1] else null
+            return ShortArray(n) { ((all[it * 2].toInt() and 0xff) or (all[it * 2 + 1].toInt() shl 8)).toShort() }
+        }
+    }
+
     fun synthesize(key: String, text: String, voice: String = DEFAULT_VOICE): Pcm? =
         synthesize(VoiceConfig(key, voice), text)
 

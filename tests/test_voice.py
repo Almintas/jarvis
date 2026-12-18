@@ -848,3 +848,32 @@ def test_name_mode_early_guess_wrong_returns_to_idle():
     a = make(frames=loud(25) + quiet(30), stt=SeqSTT("Jarvis", "Džiaugiuosi, kad šilta."))
     assert run_name(a, 55) == 0
     assert [s[0] for s in a.api.states] == ["listening", "thinking", "idle"]
+
+
+def test_speak_levels_for_phone(tmp_path, apps, log):
+    """Telefonas groja MP3 tiesiai: serveris suvienodina garsumą, „Minutėlę.“ – tyliau už atsakymą."""
+    pytest.importorskip("miniaudio")
+    pytest.importorskip("lameenc")
+    import miniaudio
+
+    from jarvis.voice.fx import encode_mp3
+    from jarvis.voice.tts import EdgeTTS
+
+    t = np.arange(24000) / 24000
+    loud = encode_mp3((np.sin(2 * np.pi * 200 * t) * 20000).astype(np.int16), 24000)
+    tts = EdgeTTS(cache_dir=None, fetch=lambda _t: loud, fx=False)
+    launcher = Recorder().launcher(apps)
+    brain = Brain(FakeClaude([resp("end_turn", text("Taip."))]), "m", launcher, log)
+    c = TestClient(create_app(make_settings(tmp_path), brain=brain, log=log, launcher=launcher,
+                              voice=VoiceService(FakeSTT(""), tts)))
+
+    def rms(mp3: bytes) -> float:
+        d = miniaudio.decode(mp3, output_format=miniaudio.SampleFormat.SIGNED16, nchannels=1)
+        x = np.frombuffer(d.samples, dtype=np.int16).astype(np.float64) / 32768
+        return float(np.sqrt(np.mean(x[np.abs(x) > 0.01] ** 2)))
+
+    assert c.post("/speak", json={"text": "Labas."}, headers=AUTH).content == loud  # senas telefonas – kaip buvo
+    reply = rms(c.post("/speak", json={"text": "Labas.", "level": "reply"}, headers=AUTH).content)
+    thinking = rms(c.post("/speak", json={"text": "Minutėlę.", "level": "thinking"}, headers=AUTH).content)
+    assert reply == pytest.approx(0.08, rel=0.15)
+    assert thinking == pytest.approx(reply / 2, rel=0.15)
