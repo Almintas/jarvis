@@ -340,6 +340,10 @@ Jei kompiuteriu naudojamasi toliau, pranešimas kartojamas kas 2 min., daugiausi
 
 Nuotraukos saugomos tik šiame kompiuteryje (`data/security/`, paskutinės 60), telefonas jas parsisiunčia per Tailscale su slaptažodžiu. Kamerą nustato `JARVIS_CAMERA` (0 – pirmoji). Reikia `opencv-python-headless` (jau `requirements.txt`): po atnaujinimo paleiskite `pip install -r requirements.txt`. Jei Windows neleidžia programoms naudoti kameros: *Parametrai → Privatumas ir sauga → Kamera → Leisti darbalaukio programoms pasiekti kamerą*.
 
+## Mašina (Android Auto)
+
+Kai telefonas su Jarvio programėle prijungiamas prie mašinos per Android Auto (pvz. Audi A6 su MMI), kompiuterio Jarvis tai žino: HUD rodo „Audi A6 · važiuoja 12 min.“ ar „pastatyta prieš 2 val.“, o paklausti galima „kur mano mašina?“, „kur pastačiau mašiną?“ (atsakymas su Google Maps nuoroda), „kiek kuro?“, „kokia mano mašina?“. Kuras, likęs atstumas ir rida rodomi, jei mašina juos per Android Auto teikia. Būsena saugoma `data/car.json`. `JARVIS_CAR_NAME=Audi A6` – pavadinimas atsakymuose (numatyta: kaip mašina pavadina save). Telefono pusė ir kaip įjungti Jarvį mašinos ekrane – [android/README.md](android/README.md#mašinoje-android-auto). Įrankis `car_status`, API `POST /car/status`, `GET /car`.
+
 ## Charakteris ir nuotaika
 
 Jarvis kalba kaip ramus britų liokajus su sausu humoru: atsako trumpai, o maždaug kas trečią kartą prideda vieną šmaikščią frazę („Pusė dvylikos. Dar spėsi būti produktyvus.“). Greitoms komandoms be Claude kartais irgi prideda trumpą frazę („Paleidžiu Raid. Sėkmingų mūšių.“).

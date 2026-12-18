@@ -205,6 +205,15 @@
             android:textColor="#FFFFFF" />
 
         <Button
+            android:id="@+id/locationPermission"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:backgroundTint="#123A57"
+            android:text="Leisti vietą (kur pastatyta mašina)"
+            android:textColor="#FFFFFF" />
+
+        <Button
             android:id="@+id/notificationAccess"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

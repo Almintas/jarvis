@@ -19,7 +19,7 @@ from .tools.base import ToolError
 log = logging.getLogger("jarvis")
 
 # Kiek sekundžių dalis laikoma šviežia (0 – skaičiuojama kiekvieną kartą, nes pigu)
-TTL = {"weather": 600, "calendar": 300, "reminders": 0, "notes": 0, "pc": 30, "devices": 30, "guard": 0, "phone": 0}
+TTL = {"weather": 600, "calendar": 300, "reminders": 0, "notes": 0, "pc": 30, "devices": 30, "guard": 0, "phone": 0, "car": 0}
 # Kiek laiko laukti pirmo (dar neturimo) atsakymo, kol grąžinama be jo
 FIRST_WAIT_S = 8.0
 MAX_EVENTS = 6
@@ -38,7 +38,7 @@ def _tv_online(ip: str) -> bool:
 class Dashboard:
     def __init__(self, daily, notes, health, vacuum, tv, guard, clock: Callable[[], float] = time.monotonic,
                  now: Callable[[], datetime] | None = None, tv_online: Callable[[str], bool] | None = None,
-                 phone=None):
+                 phone=None, car=None):
         self.daily = daily
         self.notes = notes
         self.health = health
@@ -46,6 +46,7 @@ class Dashboard:
         self.tv = tv
         self.guard = guard
         self.phone = phone
+        self.car = car
         self.clock = clock
         self.now = now or getattr(daily, "now", None) or (lambda: datetime.now().astimezone())
         self.tv_online = tv_online or _tv_online
@@ -59,6 +60,8 @@ class Dashboard:
         }
         if phone is not None:
             self._parts["phone"] = self.phone.status
+        if car is not None:
+            self._parts["car"] = self.car.status
 
     # ---- visas skydelis ----
     def snapshot(self, wait_s: float = FIRST_WAIT_S) -> dict:

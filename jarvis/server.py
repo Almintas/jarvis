@@ -37,6 +37,7 @@ from .notes import Notes
 from .push import Ntfy, parse_kinds
 from .pc_health import PcHealth, SystemProbe
 from .personality import Personality
+from .car import Car
 from .phone import Phone
 from .quick import QuickCommands
 from .router import CommandRouter
@@ -128,6 +129,27 @@ class PhoneStatusIn(BaseModel):
     home: bool | None = None
 
 
+class CarInfoIn(BaseModel):
+    make: str | None = Field(default=None, max_length=60)
+    model: str | None = Field(default=None, max_length=60)
+    year: int | None = Field(default=None, ge=1950, le=2100)
+    fuel_pct: float | None = Field(default=None, ge=0, le=100)
+    range_km: float | None = Field(default=None, ge=0, le=5000)
+    odometer_km: float | None = Field(default=None, ge=0, le=5_000_000)
+
+
+class CarLocationIn(BaseModel):
+    lat: float = Field(ge=-90, le=90)
+    lon: float = Field(ge=-180, le=180)
+    accuracy_m: float | None = Field(default=None, ge=0, le=100_000)
+
+
+class CarStatusIn(BaseModel):
+    connected: bool
+    info: CarInfoIn | None = None
+    location: CarLocationIn | None = None
+
+
 class PresenceIn(BaseModel):
     # Telefonas namų Wi-Fi tinkle (true) ar ne (false)
     home: bool
@@ -212,7 +234,7 @@ PUBLIC_PATHS = {"/hud", "/favicon.ico"}
 FAVICON_SVG = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><circle cx="16" cy="16" r="14" '
                'fill="#04121c" stroke="#38d6ff" stroke-width="3"/><circle cx="16" cy="16" r="5" fill="#9ff0ff"/></svg>')
 # POST užklausos, kurios nėra žmogaus veikla (telefonas kas minutę praneša buvimą namie, skriptų pranešimai)
-PASSIVE_POSTS = {"/presence", "/notify", "/phone/status"}
+PASSIVE_POSTS = {"/presence", "/notify", "/phone/status", "/car/status"}
 
 
 def _build_errands(settings: Settings, toolbox: Toolbox, daily: Daily, log: ActionLog) -> Errands:
@@ -269,6 +291,7 @@ def create_app(
     updates: UpdateCommands | None = None,
     phone: Phone | None = None,
     home: HomeAssistant | None = None,
+    car: Car | None = None,
 ) -> FastAPI:
     hub = hub or StateHub()
     # Debesies serveris (JARVIS_ROLE=cloud): veikia ir išjungus kompiuterį, bet kompiuterio valdyti negali
@@ -325,16 +348,18 @@ def create_app(
                            camera=lambda: _camera_photos(settings.camera_index))
     # Telefonas skydelyje: ar programėlė prisijungusi, baterija, „Rasti telefoną“
     phone = phone or Phone(data_dir / "phone.json", daily.announcer)
+    # Mašina (Android Auto per telefoną): ar važiuojama, kur pastatyta, kuras ir rida, jei mašina praneša
+    car = car or Car(data_dir / "car.json", settings.car_name)
     # Home Assistant: šviesos, šildymas, žaliuzės, spynos, kameros („įjunk šviesą virtuvėje“, „šildymas 21“)
     home = home or HomeAssistant(settings.ha_url, settings.ha_token, data_dir)
     # Debesyje siurblio, televizoriaus ir kompiuterio nepasiekiame: juos valdo kompiuteris arba telefonas namie.
     # Home Assistant debesyje veikia, jei jo adresas pasiekiamas iš interneto (pvz. Nabu Casa).
     if in_cloud:
-        for t in (phone.tool(), home.tool()):
+        for t in (phone.tool(), home.tool(), car.tool()):
             toolbox.extra.setdefault(t.name, t)
         router.home = [home]
     else:
-        for t in (vacuum.tool(), tv.tool(), health.tool(), guard.tool(), phone.tool(), home.tool()):
+        for t in (vacuum.tool(), tv.tool(), health.tool(), guard.tool(), phone.tool(), home.tool(), car.tool()):
             toolbox.extra.setdefault(t.name, t)
         router.home = [vacuum, tv, guard, health, home]
     from .clarify import Clarifier
@@ -370,7 +395,7 @@ def create_app(
     # Durų skambutis per Home Assistant: „Kažkas skambina į duris.“ + durų kameros nuotrauka telefone
     doorbell = DoorbellWatcher(home, daily.announcer, settings.ha_doorbell, settings.ha_door_camera)
     # Ekrano skydelis (HUD): orai, kalendorius, priminimai, užrašai, kompiuteris ir įrenginiai vienoje vietoje
-    dashboard = Dashboard(daily, notes, health, vacuum, tv, guard, phone=phone)
+    dashboard = Dashboard(daily, notes, health, vacuum, tv, guard, phone=phone, car=car)
     # Vertėjas: „kaip angliškai ...“, „vertimo režimas“ (nemokamai, be rakto)
     translator = translator or Translator()
     router.translator = TranslateCommands(translator, log)
@@ -829,6 +854,21 @@ def create_app(
     def phone_status(body: PhoneStatusIn) -> dict:
         """Programėlė kas minutę praneša bateriją ir įkrovimą (HUD įrenginių skydeliui)."""
         return phone.report(body.battery, body.charging, body.home)
+
+    @app.post("/car/status")
+    def car_status(body: CarStatusIn, request: Request) -> dict:
+        """Telefonas praneša apie mašiną: prijungta per Android Auto ar ne, jos duomenys ir kur ji liko."""
+        before = car.status().get("driving")
+        info = body.info.model_dump(exclude_none=True) if body.info else None
+        loc = body.location.model_dump(exclude_none=True) if body.location else None
+        st = car.report(body.connected, info, loc)
+        if before != st.get("driving"):
+            log.write("car", connected=body.connected, source=source_of(request))
+        return st
+
+    @app.get("/car")
+    def car_get() -> dict:
+        return {**car.status(), "text": car.describe()}
 
     @app.post("/phone/ring")
     def phone_ring(request: Request) -> dict:
