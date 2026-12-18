@@ -34,6 +34,22 @@ def read_wav(data: bytes) -> np.ndarray:
         raise BadAudio(f"Netinkamas WAV failas: {exc}") from exc
 
 
+def leveled_mp3(data: bytes, level: str) -> bytes:
+    """Kaip kompiuterio garsiakalbyje (assistant.level): kiekvienas įrašas suvedamas į tą patį garsumą, šūktelėti
+    skiemenys patylinami, o „Minutėlę.“ / „Galvoju.“ (level="thinking") skamba tyliau už atsakymą. Telefonas groja
+    MP3 tiesiai, todėl tai daroma čia. Trūksta paketų ar nepavyksta – grąžinamas originalas."""
+    try:
+        from .assistant import THINKING_GAIN, _decode_mp3, level as level_pcm
+        from .fx import encode_mp3
+
+        samples, rate = _decode_mp3(data)
+        if samples.size == 0:
+            return data
+        return encode_mp3(level_pcm(samples, THINKING_GAIN if level == "thinking" else 1.0), rate)
+    except Exception:
+        return data
+
+
 class VoiceService:
     """Tingiai sukuria Whisper ir balsą; Whisper kvietimai eina po vieną (modelis vienas)."""
 
@@ -103,9 +119,11 @@ class VoiceService:
             self._tts = make_tts(self._settings())
         return self._tts
 
-    def synthesize(self, text: str, lang: str | None = None) -> bytes:
+    def synthesize(self, text: str, lang: str | None = None, level: str | None = None) -> bytes:
+        """`level` – telefonui: „reply“ (atsakymas) ar „thinking“ („Minutėlę.“ – tyliau), suvienodintas garsumas."""
         tts = self._voice()
-        return tts.synthesize(text, lang) if lang else tts.synthesize(text)
+        mp3 = tts.synthesize(text, lang) if lang else tts.synthesize(text)
+        return leveled_mp3(mp3, level) if level else mp3
 
     def phone_voice(self) -> dict:
         """Kompiuterio Gemini balso nustatymai telefonui: be kompiuterio jis kalba tuo pačiu balsu

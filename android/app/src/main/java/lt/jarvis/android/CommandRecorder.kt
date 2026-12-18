@@ -12,7 +12,8 @@ import kotlin.math.sqrt
  */
 class CommandRecorder(noiseFloor: Double, private val noSpeechChunks: Int = NO_SPEECH_CHUNKS) {
     private val pcm = ByteArrayOutputStream()
-    private val speechLevel = max(noiseFloor * 3.0, MIN_SPEECH_RMS)
+    // Kaip kompiuteryje (audio.SPEECH_RATIO): su 3,0 tyliai kalbant ar per atstumą komanda kartais nepradėdavo
+    private val speechLevel = max(noiseFloor * SPEECH_RATIO, MIN_SPEECH_RMS)
     private var chunks = 0
     private var speechChunks = 0
     private var silentAfterSpeech = 0
@@ -49,6 +50,7 @@ class CommandRecorder(noiseFloor: Double, private val noSpeechChunks: Int = NO_S
         private const val MAX_CHUNKS = 125 // ilgiausia komanda 10 s
         private const val MIN_SPEECH_CHUNKS = 3
         private const val MIN_SPEECH_RMS = 600.0
+        const val SPEECH_RATIO = 2.5
 
         fun rms(chunk: ShortArray): Double {
             var sum = 0.0

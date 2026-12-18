@@ -40,6 +40,16 @@ class JarvisApi(private val baseUrl: String, private val token: String) {
     /** Kompiuterio Gemini balso nustatymai, kad telefonas be kompiuterio kalbėtų tuo pačiu balsu. */
     fun phoneVoice(): String = String(request("GET", "/voice/phone", readTimeoutMs = 20_000))
 
+    /**
+     * Ką kompiuteris dabar daro, kol galvoja („Ieškau internete.“) ir tos veiksmo frazės variantai.
+     * null – senas serveris ar klaida (tada tiesiog „Minutėlę.“).
+     */
+    fun activity(): Thinking.Doing? = try {
+        Thinking.Doing.fromJson(JSONObject(String(request("GET", "/activity", readTimeoutMs = 2_000))))
+    } catch (_: Exception) {
+        null
+    }
+
     fun homeDevices(): String = String(request("GET", "/home/devices", readTimeoutMs = 20_000))
 
     /** Nauji pranešimai (priminimai, laiškai, siurblys, baigti darbai...) po id [after]. */
@@ -174,8 +184,12 @@ class JarvisApi(private val baseUrl: String, private val token: String) {
     }
 
     /** Atsakymas Leono balsu (MP3); `lang` – vertimas tariamas tos kalbos balsu. */
-    fun speak(text: String, lang: String? = null): Speech {
-        val body = JSONObject().put("text", text.take(2000))
+    /**
+     * Tekstas -> kompiuterio balsas. Kompiuteris suvienodina garsumą (kaip savo garsiakalbyje), o
+     * [thinking] frazės („Minutėlę.“) skamba tyliau už atsakymą.
+     */
+    fun speak(text: String, lang: String? = null, thinking: Boolean = false): Speech {
+        val body = JSONObject().put("text", text.take(2000)).put("level", if (thinking) "thinking" else "reply")
         if (lang != null && lang != "lt") body.put("lang", lang)
         var voice: String? = null
         val mp3 = request("POST", "/speak", body.toString().toByteArray(), "application/json") {
