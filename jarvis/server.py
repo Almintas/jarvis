@@ -532,7 +532,10 @@ def create_app(
         now = time.monotonic()
         stuck = now - hub.changed_at > 600  # „kalbu“ be pabaigos (klientas dingo) – nelaikome užimtu
         busy = activity["inflight"] > 0 or (hub.current.get("state") != "idle" and not stuck)
-        return {"busy": busy, "idle_s": round(now - max(activity["last"], hub.changed_at), 1)}
+        # + ką Jarvis dabar daro ({"seq": n, "text": "Ieškau internete."}, tuščia – tik galvoja): balso klientas
+        # tai pasako, kol laukiama atsakymo. Anksčiau tai buvo antras /activity maršrutas, kurio FastAPI
+        # niekada nepasiekdavo (laimi pirmas), todėl Jarvis visada sakydavo tik „Galvoju.“
+        return {"busy": busy, "idle_s": round(now - max(activity["last"], hub.changed_at), 1), **doing.snapshot()}
 
     @app.middleware("http")
     async def require_token(request: Request, call_next):
@@ -627,11 +630,6 @@ def create_app(
 
     def source_of(request: Request) -> str:
         return (request.headers.get("x-jarvis-source") or "pc").strip().lower()[:20]
-
-    @app.get("/activity")
-    def current_activity() -> dict:
-        """Ką Jarvis dabar daro: {"seq": n, "text": "Ieškau internete."} (tuščia – tik galvoja)."""
-        return doing.snapshot()
 
     @app.post("/command", response_model=CommandOut, response_model_exclude_none=True)
     def command(body: CommandIn, request: Request, b: Brain = Depends(get_brain)) -> CommandOut:

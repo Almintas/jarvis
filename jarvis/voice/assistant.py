@@ -27,6 +27,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
+from ..activity import STILL, THINKING, Picker, doing_of  # noqa: F401 (THINKING – ankstesnė sąsaja)
 from ..translate import parse as parse_translate
 from .audio import FRAME_MS, Endpointer, Segmenter, chime
 from .bargein import after_wake
@@ -54,9 +55,11 @@ GOODBYES = {
 INTERPRET_IDLE_S = 300  # gyvas vertimas baigiasi, jei 5 min. niekas nekalba
 # Kol Claude galvoja ar ieško internete, Jarvis trumpai praneša, kad girdėjo (įgarsinta iš anksto – skamba iškart)
 THINKING_AFTER_S = 1.5
-THINKING = "Galvoju."  # kai serveris dar nepranešė, ką daro
+# THINKING („Galvoju.“) ir STILL („Vis dar galvoju.“) – pagrindinės frazės; sakomi įvairūs jų variantai (activity.py)
 STILL_THINKING_AFTER_S = 9.0
-STILL_THINKING = "Vis dar galvoju."
+STILL_THINKING = STILL[0]
+MAX_STILL = 2  # „Vis dar …“ ne daugiau kaip tiek kartų per vieną atsakymą
+ACTIVITY_REPEAT_GAP_S = 6.0  # tas pats veiksmas kartojasi (antra paieška) – pranešti ne dažniau nei tiek
 # Garsumo suvienodinimas: Gemini trumpas frazes („Galvoju.“) dažnai įgarsina daug garsiau nei ilgus sakinius.
 # Kiekvienas įrašas suvedamas į tą patį vidutinį garsumą (RMS), o „galvoju“ / „ieškau“ – dar tyliau, fone.
 TARGET_RMS = 0.08  # ~-22 dBFS: įprastas kalbos garsumas
@@ -177,6 +180,8 @@ class VoiceAssistant:
         self.barge = barge
         self._interrupted = False
         self._barge_audio: np.ndarray | None = None
+        # Kol galvoja: vis kita frazė („Minutėlę.“, „Tikrinu internete.“), pirmiausia jau įgarsintos
+        self.fillers = Picker(self._voice_ready)
         self._early_checked = False  # dabartinės frazės pradžia jau patikrinta
         self._early_listening = False  # dabartinė frazė prasideda „Jarvis“ – HUD rodo „klausausi“
 
@@ -392,25 +397,41 @@ class VoiceAssistant:
         return result.get("answer")
 
     def _say_activity(self, worker: threading.Thread) -> None:
-        """Kol laukiama atsakymo, sako, ką Jarvis daro: „Galvoju.“, „Ieškau internete.“, „Žiūriu į ekraną.“
-        Naują veiksmą pasako, kai serveris jį praneša; jei ilgai nieko naujo – „Vis dar galvoju.“"""
-        seq, said = self._activity()
-        self.say(said or THINKING, state="thinking")
+        """Kol laukiama atsakymo, sako, ką Jarvis daro: „Minutėlę.“, „Tikrinu internete.“, „Apžiūriu ekraną.“
+        Kiekvienas veiksmas turi kelis variantus, todėl neskamba visą laiką tas pats. Naują veiksmą pasako, kai
+        serveris jį praneša; kai tas pats kartojasi (antra paieška) – „Tikrinu dar vieną šaltinį.“; jei ilgai
+        nieko naujo – „Dar ieškau.“ / „Vis dar galvoju.“ (pagal tai, ką daro)."""
+        seq, current = self._activity()
+        self.say(self.fillers.pick(doing_of(current).say), state="thinking")
         last_said = time.monotonic()
-        still_said = False
+        stills = 0
         while worker.is_alive():
             worker.join(ACTIVITY_POLL_S)
             if not worker.is_alive():
                 return
             new_seq, text = self._activity()
-            if new_seq != seq and text and text != said and time.monotonic() - last_said >= ACTIVITY_GAP_S:
-                seq, said = new_seq, text
-                self.say(text, state="thinking")
-                last_said = time.monotonic()
-            elif not still_said and time.monotonic() - last_said >= STILL_THINKING_AFTER_S:
-                self.say(STILL_THINKING, state="thinking")
-                last_said = time.monotonic()
-                still_said = True
+            quiet_s = time.monotonic() - last_said
+            news = new_seq != seq and bool(text)
+            if news and text != current and quiet_s >= ACTIVITY_GAP_S:
+                phrase = self.fillers.pick(doing_of(text).say)
+            elif news and text == current and quiet_s >= ACTIVITY_REPEAT_GAP_S:
+                doing = doing_of(text)
+                phrase = self.fillers.pick(doing.again or doing.say)
+            elif stills < MAX_STILL and quiet_s >= STILL_THINKING_AFTER_S * (1 + stills):
+                phrase = self.fillers.pick(doing_of(current).still or STILL)
+                stills += 1
+                news = False  # naujas veiksmas (jei buvo) dar nepasakytas – pasakys kitą kartą
+            else:
+                continue
+            if news:
+                seq, current = new_seq, text
+            self.say(phrase, state="thinking")
+            last_said = time.monotonic()
+
+    def _voice_ready(self, phrase: str) -> bool:
+        """Ar frazė jau įgarsinta (skambės iškart). Balsas be talpyklos – visos laikomos paruoštomis."""
+        cached = getattr(self.tts, "cached", None)
+        return cached is None or cached(phrase) is not None
 
     def _activity(self) -> tuple[int, str]:
         try:

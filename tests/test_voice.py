@@ -658,13 +658,13 @@ class SlowAPI(FakeAPI):
 
 
 def test_slow_answer_says_thinking_first():
-    """Kol Claude galvoja, Jarvis pasako „Galvoju.“ – žmogus žino, kad buvo išgirstas."""
-    from jarvis.voice.assistant import THINKING
+    """Kol Claude galvoja, Jarvis pasako „Galvoju.“ (ar „Minutėlę.“ ir pan.) – žmogus žino, kad buvo išgirstas."""
+    from jarvis.activity import THINKING_DOING
 
     a = make(api=SlowAPI(0.3))
     a.thinking_after_s = 0.05
     assert a.ask("koks rytoj oras") is True
-    assert a.tts.said[0] == THINKING and a.tts.said[-1] == "Paleidžiu Raid: Shadow Legends."
+    assert a.tts.said[0] in THINKING_DOING.say and a.tts.said[-1] == "Paleidžiu Raid: Shadow Legends."
     assert a.api.states[0][0] == "thinking"  # užpildas nerodomas kaip „kalbu“
 
 
@@ -694,11 +694,80 @@ def test_slow_answer_says_what_jarvis_is_doing(monkeypatch):
 
     monkeypatch.setattr(va, "ACTIVITY_POLL_S", 0.02)
     monkeypatch.setattr(va, "ACTIVITY_GAP_S", 0.05)
+    from jarvis.activity import doing_for
+
     a = make(api=BusyAPI(0.5, [(0.0, "Ieškau internete."), (0.2, "Žiūriu į ekraną.")]))
     a.thinking_after_s = 0.05
     a.ask("kas naujo")
-    assert a.tts.said[:2] == ["Ieškau internete.", "Žiūriu į ekraną."]
+    assert a.tts.said[0] in doing_for("web_search").say
+    assert a.tts.said[1] in doing_for("look_at_screen").say
     assert a.tts.said[-1] == "Paleidžiu Raid: Shadow Legends."
+
+
+def test_thinking_phrases_vary_and_prefer_ready_ones():
+    """Ne visą laiką „Galvoju.“: kas kartą kita frazė, ir pirmiausia tos, kurios jau įgarsintos (skamba iškart)."""
+    import random
+
+    from jarvis.activity import THINKING, THINKING_DOING, Picker
+
+    p = Picker(rng=random.Random(1))
+    said = [p.pick(THINKING_DOING.say) for _ in range(6)]
+    assert len(set(said)) == 6  # šešis kartus iš eilės – vis kita
+    ready = {"Galvoju.", "Minutėlę."}
+    p = Picker(lambda ph: ph in ready, rng=random.Random(2))
+    said = [p.pick(THINKING_DOING.say) for _ in range(4)]
+    assert set(said) <= ready and said[0] != said[1]
+    # dar niekas neįgarsinta – pagrindinė frazė (ji įgarsinama pirmoji)
+    assert Picker(lambda ph: False).pick(THINKING_DOING.say) == THINKING
+
+
+def test_repeated_search_and_long_wait_say_what_jarvis_does(monkeypatch):
+    """Antra paieška – „Tikrinu dar vieną šaltinį.“, ilgai užtrukus – „Dar ieškau.“, o ne „Vis dar galvoju.“"""
+    import jarvis.voice.assistant as va
+    from jarvis.activity import doing_for
+
+    monkeypatch.setattr(va, "ACTIVITY_POLL_S", 0.02)
+    monkeypatch.setattr(va, "ACTIVITY_GAP_S", 0.05)
+    monkeypatch.setattr(va, "ACTIVITY_REPEAT_GAP_S", 0.1)
+    monkeypatch.setattr(va, "STILL_THINKING_AFTER_S", 0.25)
+    search = doing_for("web_search")
+
+    class Again(BusyAPI):
+        def activity(self):
+            elapsed = time.monotonic() - self.started if self.started else 0
+            return (2, "Ieškau internete.") if elapsed >= 0.15 else (1, "Ieškau internete.")
+
+    a = make(api=Again(0.6, []))
+    a.thinking_after_s = 0.05
+    a.ask("kas naujo")
+    fillers = a.tts.said[:-1]
+    assert fillers[0] in search.say and fillers[1] in search.again and fillers[2] in search.still
+    assert len(set(fillers)) == len(fillers)
+
+
+def test_server_activity_reports_what_jarvis_does(vclient):
+    """/activity: ir „ar užimtas“ (prižiūrėtojui), ir ką daro (balso klientui) – anksčiau du maršrutai
+    tuo pačiu adresu, o antrasis niekada nesuveikdavo, todėl Jarvis sakydavo tik „Galvoju.“"""
+    data = vclient.get("/activity", headers=AUTH).json()
+    assert {"busy", "idle_s", "seq", "text"} <= set(data)
+
+
+def test_activity_counts_repeats_and_warms_all_variants():
+    from jarvis.activity import THINKING, Activity, all_phrases, doing_of, phrase_for
+
+    act = Activity()
+    act.set(phrase_for("web_search"))
+    first = act.snapshot()["seq"]
+    act.set(phrase_for("WebSearch"))  # antra paieška – tas pats tekstas, bet naujas veiksmas
+    assert act.snapshot() == {"seq": first + 1, "text": "Ieškau internete."}
+    act.reset()
+    act.reset()
+    assert act.snapshot() == {"seq": first + 2, "text": ""}
+    phrases = all_phrases()
+    assert phrases[0] == THINKING and "Ieškau internete." in phrases[:10]
+    assert "Tikrinu dar vieną šaltinį." in phrases and len(phrases) == len(set(phrases))
+    assert doing_of("Ieškau internete.").again and doing_of("Kažkas naujo.").say == ("Kažkas naujo.",)
+    assert phrase_for("mcp__jarvis__computer") == "Valdau kompiuterį."
 
 
 def test_unfinished_sentence_waits_for_the_rest():
