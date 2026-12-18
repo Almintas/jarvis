@@ -201,6 +201,21 @@ class Speaker:
                 break
         sd.wait()
 
+    def play_stream(self, chunks, sample_rate: int) -> None:
+        """Groja int16 gabalus, kol jie dar ateina (srautinis įgarsinimas). Kaip play_pcm: stop() nutraukia."""
+        import sounddevice as sd
+
+        if self._stopped.is_set():
+            return
+        step = max(1, sample_rate // 10)  # rašome po 0,1 s, kad stop() suveiktų greitai
+        with sd.OutputStream(samplerate=sample_rate, channels=1, dtype="int16", device=self.device) as out:
+            for chunk in chunks:
+                for i in range(0, len(chunk), step):
+                    if self._stopped.is_set():
+                        out.abort()
+                        return
+                    out.write(np.ascontiguousarray(chunk[i:i + step], dtype=np.int16).reshape(-1, 1))
+
     def stop(self) -> None:
         """Nutraukia grojimą; kol nepaskambinta resume(), naujas garsas negroja."""
         self._stopped.set()

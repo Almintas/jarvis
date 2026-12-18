@@ -79,10 +79,19 @@ def _reverb(x: np.ndarray, rate: int) -> np.ndarray:
     return _movavg(wet, 3)  # švelnesnis aidas
 
 
-def _doubled(x: np.ndarray, rate: int) -> np.ndarray:
+def _doubled(x: np.ndarray, rate: int, offset: int = 0) -> np.ndarray:
     n = np.arange(len(x), dtype=np.float64)
-    lag = rate * (DOUBLE_MS + DOUBLE_DEPTH_MS * np.sin(2 * np.pi * DOUBLE_LFO_HZ * n / rate)) / 1000
+    phase = 2 * np.pi * DOUBLE_LFO_HZ * (n + offset) / rate  # offset – kad srautu LFO nešokinėtų
+    lag = rate * (DOUBLE_MS + DOUBLE_DEPTH_MS * np.sin(phase)) / 1000
     return np.interp(n - lag, n, x, left=0.0).astype(np.float32)
+
+
+def _effect(x: np.ndarray, rate: int, offset: int = 0) -> np.ndarray:
+    """Efektas be garsumo ribojimo: float -> float. `offset` – kelintas mėginys tai yra visame įraše."""
+    x = x - _movavg(x, rate / LOW_CUT_HZ)
+    x = x + AIR_GAIN * (x - _movavg(x, rate / AIR_HZ))
+    voice = x + DOUBLE_GAIN * _doubled(x, rate, offset)
+    return DRY * voice + WET * _reverb(voice, rate)
 
 
 def jarvis_fx(samples: np.ndarray, rate: int) -> np.ndarray:
@@ -90,13 +99,50 @@ def jarvis_fx(samples: np.ndarray, rate: int) -> np.ndarray:
     if samples.size == 0:
         return samples
     x = np.concatenate([samples.astype(np.float32) / 32768.0, np.zeros(int(rate * TAIL_S), dtype=np.float32)])
-    x = x - _movavg(x, rate / LOW_CUT_HZ)
-    x = x + AIR_GAIN * (x - _movavg(x, rate / AIR_HZ))
-    voice = x + DOUBLE_GAIN * _doubled(x, rate)
-    y = DRY * voice + WET * _reverb(voice, rate)
+    y = _effect(x, rate)
     peak = float(np.max(np.abs(y))) or 1.0
     y = y * (PEAK / peak) if peak > PEAK else y
     return np.clip(y * 32767, -32768, 32767).astype(np.int16)
+
+
+class LiveFx:
+    """Tas pats efektas srautui: garsas ateina gabalais ir groja, kol dar ateina likęs.
+
+    Kiekvieną kartą efektas perskaičiuojamas paskutiniam lange (HISTORY_S prieš negrotą dalį) – aidas per
+    tiek nuslopsta, todėl rezultatas praktiškai toks pat kaip viso įrašo. Paskutinės MARGIN_S negrojamos,
+    kol neateis tolesnis garsas (filtrai žiūri šiek tiek į priekį). Garsumas ribojamas apkarpant, ne
+    mažinant viso įrašo (visas įrašas dar nežinomas)."""
+
+    HISTORY_S = 1.0
+    MARGIN_S = 0.02
+    STEP_S = 0.1  # perskaičiuojama ne dažniau kaip kas tiek garso
+
+    def __init__(self, rate: int):
+        self.rate = rate
+        self._buf = np.zeros(0, dtype=np.float32)
+        self._done = 0
+
+    def feed(self, samples: np.ndarray) -> np.ndarray:
+        """Naujas gabalas (int16) -> paruoštas groti garsas (int16, gali būti tuščias)."""
+        self._buf = np.concatenate([self._buf, samples.astype(np.float32) / 32768.0])
+        end = len(self._buf) - int(self.rate * self.MARGIN_S)
+        if end - self._done < self.rate * self.STEP_S:
+            return np.zeros(0, dtype=np.int16)
+        return self._emit(end)
+
+    def finish(self) -> np.ndarray:
+        """Srautas baigėsi: likusi dalis su aido uodega."""
+        self._buf = np.concatenate([self._buf, np.zeros(int(self.rate * TAIL_S), dtype=np.float32)])
+        return self._emit(len(self._buf))
+
+    def _emit(self, end: int) -> np.ndarray:
+        if end <= self._done:
+            return np.zeros(0, dtype=np.int16)
+        start = max(0, self._done - int(self.rate * self.HISTORY_S))
+        # skaičiuojame su visu jau gautu garsu (ir po `end`), kad filtrai matytų, kas toliau
+        y = _effect(self._buf[start:], self.rate, start)[self._done - start:end - start]
+        self._done = end
+        return np.clip(y * 32767, -32768 * PEAK, 32767 * PEAK).astype(np.int16)
 
 
 def fx_available() -> bool:
