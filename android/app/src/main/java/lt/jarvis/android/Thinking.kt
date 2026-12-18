@@ -14,12 +14,14 @@ import java.util.concurrent.TimeoutException
 object Thinking {
     const val AFTER_MS = 1_500L
     const val STILL_AFTER_MS = 9_000L
-    val PHRASES = listOf("Minutėlę.", "Žiūriu.", "Tuoj pažiūrėsiu.", "Sekundėlę.")
+    val PHRASES = listOf("Minutėlę.", "Žiūriu.", "Tuoj pažiūrėsiu.", "Sekundėlę.", "Galvoju.", "Pažiūrėkim.", "Tuojau.")
     const val STILL = "Dar ieškau, minutėlę."
+    /** Kai ilgai užtrunka – vis kita frazė, kad neskambėtų visada tas pats „Dar ieškau“. */
+    val STILL_PHRASES = listOf(STILL, "Vis dar galvoju.", "Dar truputį.", "Jau netrukus.", "Dar dirbu su tuo.")
     private const val SPLIT_MIN_CHARS = 90
 
     /** Visos frazės, kurias verta įgarsinti iš anksto (talpykloje jos skamba iškart). */
-    val ALL: List<String> get() = PHRASES + STILL
+    val ALL: List<String> get() = PHRASES + STILL_PHRASES
 
     /**
      * Vykdo `work` kitoje gijoje; jei per [afterMs] atsakymo nėra – `say(„Minutėlę.“)`, po [stillAfterMs] –
@@ -31,6 +33,7 @@ object Thinking {
         afterMs: Long = AFTER_MS,
         stillAfterMs: Long = STILL_AFTER_MS,
         pick: () -> String = { PHRASES.random() },
+        pickStill: () -> String = { STILL_PHRASES.random() },
         work: () -> T,
     ): T {
         val future = executor.submit(Callable { work() })
@@ -46,7 +49,7 @@ object Thinking {
                 return future.get(left.coerceAtLeast(0), TimeUnit.MILLISECONDS)
             } catch (_: TimeoutException) {
             }
-            runCatching { say(STILL) }
+            runCatching { say(pickStill()) }
             return future.get()
         } catch (e: ExecutionException) {
             throw e.cause ?: e

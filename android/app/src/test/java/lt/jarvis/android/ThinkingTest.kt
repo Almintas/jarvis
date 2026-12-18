@@ -18,7 +18,7 @@ class ThinkingTest {
     @Test
     fun slowAnswerSaysFillerThenStill() {
         val said = mutableListOf<String>()
-        val out = Thinking.withFiller(pool, { said += it }, afterMs = 50, stillAfterMs = 150, pick = { "Minutėlę." }) {
+        val out = Thinking.withFiller(pool, { said += it }, afterMs = 50, stillAfterMs = 150, pick = { "Minutėlę." }, pickStill = { Thinking.STILL }) {
             Thread.sleep(400)
             "atsakymas"
         }
