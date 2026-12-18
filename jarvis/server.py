@@ -870,6 +870,15 @@ def create_app(
     def car_get() -> dict:
         return {**car.status(), "text": car.describe()}
 
+    @app.get("/car/image")
+    def car_image() -> FileResponse:
+        """Jūsų mašinos hologramos atvaizdas HUD skydeliui (data/car.png: balta su permatomumu, spalvą duoda HUD).
+        Saugomas tik kompiuteryje, ne GitHub. Nėra – HUD rodo bendrą mašinos piktogramą."""
+        path = data_dir / "car.png"
+        if not path.is_file():
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Mašinos atvaizdo nėra (data/car.png)")
+        return FileResponse(path, media_type="image/png", headers={"Cache-Control": "private, max-age=3600"})
+
     @app.post("/phone/ring")
     def phone_ring(request: Request) -> dict:
         """HUD mygtukas „Rasti“: telefonas garsiai suskamba, net begarsiame režime."""
