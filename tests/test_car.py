@@ -72,3 +72,16 @@ def test_car_endpoints_and_hud(tmp_path):
         assert "maps.google.com" in c.get("/car", headers=PHONE).json()["text"]
         assert c.get("/hud/data", headers=PHONE).json()["car"]["name"] == "Audi A6"
         assert c.post("/car/status", headers=PHONE, json={"connected": True, "location": {"lat": 200, "lon": 0}}).status_code == 422
+
+
+def test_car_image_from_data_dir(tmp_path):
+    settings = make_settings(tmp_path)
+    app = create_app(settings)
+    data = settings.data_dir or settings.log_file.parent / "data"
+    with TestClient(app) as c:
+        assert c.get("/car/image", headers=PHONE).status_code == 404
+        data.mkdir(parents=True, exist_ok=True)
+        (data / "car.png").write_bytes(b"\x89PNG\r\n\x1a\nfake")
+        r = c.get("/car/image", headers=PHONE)
+        assert r.status_code == 200 and r.headers["content-type"] == "image/png"
+        assert c.get("/car/image").status_code == 401  # tik su slaptažodžiu
