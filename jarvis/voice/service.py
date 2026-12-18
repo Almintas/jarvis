@@ -92,6 +92,10 @@ class VoiceService:
         except ImportError:  # sherpa-onnx neįdiegtas – patikra praleidžiama
             return True
 
+    def near_owner(self) -> bool:
+        """Ar paskutinė atmesta frazė buvo netoli savininko balso ribos (žr. speaker.RESCUE_MARGIN)."""
+        return self._speaker is not None and self._speaker.near_owner()
+
     def _voice(self):
         if self._tts is None:
             from .tts import make_tts
