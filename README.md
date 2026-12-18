@@ -540,8 +540,8 @@ Lange spauskite **F11**, kad būtų per visą ekraną. Klavišai **1–4** parod
 
 Plačiame ekrane (nuo ~1000 px pločio) abiejose apskritimo pusėse rodomi skydeliai:
 
-- **Kairėje:** laikrodis ir data, orai (dabar ir 3 dienos, Open-Meteo), kalendorius (šiandien–poryt), priminimai ir laikmačiai.
-- **Dešinėje:** kompiuterio būklė (CPU, RAM, temperatūros, diskai, baterija, Defender, atnaujinimai), įrenginiai (siurblys, televizorius, apsauga) su mygtukais *Valyti / Į bazę* ir *Įjungti / Išjungti*, mašina (kai telefonas jungėsi prie jos per Android Auto: būsena, kuras, rida, kelionė, kur pastatyta su nuoroda į žemėlapį), užrašai ir sąrašai.
+- **Kairėje:** laikrodis ir data, orai (dabar ir 3 dienos, Open-Meteo), kalendorius (šiandien–poryt), užrašai ir sąrašai.
+- **Dešinėje:** kompiuterio būklė (CPU, RAM, temperatūros, diskai, baterija, Defender, atnaujinimai), įrenginiai (siurblys, televizorius, apsauga) su mygtukais *Valyti / Į bazę* ir *Įjungti / Išjungti*, mašina (kai telefonas jungėsi prie jos per Android Auto: būsena, kuras, rida, kelionė, kur pastatyta su nuoroda į žemėlapį).
 
 Duomenys atsinaujina kas 20 sekundžių ir iškart po kiekvieno Jarvio atsakymo (pvz. pasakius „primink po 10 minučių…“). Spalva keičiasi kartu su apskritimo būsena. Klavišas **H** (arba užrašas *SKYDELIAI* viršuje) paslepia ar parodo skydelius; `/hud#nopanels` jų visai nerodo. Telefono programėlėje skydelių nėra. Kas neprijungta (kalendorius, siurblys, televizorius), skydelyje parašyta, ką nustatyti `.env` faile. Viskas nemokama: duomenys imami iš paties Jarvio serverio (`GET /hud/data`).
 

@@ -53,6 +53,8 @@
   .card::before { top: 0; left: 0; border-width: 1.5px 0 0 1.5px; }
   .card::after { bottom: 0; right: 0; border-width: 0 1.5px 1.5px 0; }
   .card.grow { flex: 1 1 0; overflow: hidden; }
+  /* Skydeliai su fiksuotu turiniu nesuspaudžiami (kitaip apačia nukirpta); vietos trūkstant mažėja augantys */
+  .card:not(.grow) { flex-shrink: 0; }
   .card.grow .body { overflow-y: auto; max-height: calc(100% - 22px); scrollbar-width: none; }
   .card.grow .body::-webkit-scrollbar { display: none; }
   @keyframes cardIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
@@ -127,7 +129,7 @@
   .car { display: flex; align-items: center; gap: 12px; }
   /* Tikra mašina (data/car.png): hologramos kaukė, spalva ir švytėjimas – pagal HUD būseną */
   .carimg { position: relative; margin: -2px 0 6px; filter: drop-shadow(0 0 6px color-mix(in srgb, var(--accent) 70%, transparent)); }
-  .carimg i { display: block; width: 100%; aspect-ratio: var(--car-ar, 2.88); max-height: 150px; background: var(--accent);
+  .carimg i { display: block; width: 100%; aspect-ratio: var(--car-ar, 2.88); max-height: min(150px, 15vh); background: var(--accent);
     -webkit-mask: var(--car-img) center / contain no-repeat; mask: var(--car-img) center / contain no-repeat; position: relative; overflow: hidden; }
   .carimg i::after { content: ""; position: absolute; inset: 0; background: linear-gradient(100deg, transparent 40%, rgba(255, 255, 255, .55) 50%, transparent 60%);
     transform: translateX(-100%); animation: carScan 6s ease-in-out infinite; }
@@ -192,13 +194,12 @@
     <div class="date" id="dt"></div></section>
   <section class="card" id="cWeather"><h3>Orai</h3><div class="body muted">Kraunama…</div></section>
   <section class="card grow" id="cCal"><h3>Kalendorius</h3><div class="body muted">Kraunama…</div></section>
-  <section class="card" id="cRem"><h3>Priminimai</h3><div class="body muted">Kraunama…</div></section>
+  <section class="card grow" id="cNotes"><h3>Užrašai</h3><div class="body muted">Kraunama…</div></section>
 </aside>
 <aside class="col r">
   <section class="card" id="cPc"><h3>Kompiuteris</h3><div class="body muted">Kraunama…</div></section>
   <section class="card" id="cDev"><h3>Įrenginiai</h3><div class="body muted">Kraunama…</div></section>
   <section class="card" id="cCar"><h3>Mašina</h3><div class="body muted">Kraunama…</div></section>
-  <section class="card grow" id="cNotes"><h3>Užrašai</h3><div class="body muted">Kraunama…</div></section>
 </aside>
 <div id="conn">NEPRISIJUNGTA</div>
 <div id="reply"></div>
@@ -790,6 +791,7 @@ function relTime(d) {
 }
 
 function renderReminders(r) {
+  if (!$("cRem")) return; // priminimų skydelio HUD nebėra: priminimai – balsu ir telefone
   if (!r || r.loading) return;
   if (r.error) return setMuted("cRem", r.error);
   setCount("cRem", r.count);
