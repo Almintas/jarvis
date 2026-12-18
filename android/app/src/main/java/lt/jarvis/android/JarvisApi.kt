@@ -40,6 +40,16 @@ class JarvisApi(private val baseUrl: String, private val token: String) {
     /** Kompiuterio Gemini balso nustatymai, kad telefonas be kompiuterio kalbėtų tuo pačiu balsu. */
     fun phoneVoice(): String = String(request("GET", "/voice/phone", readTimeoutMs = 20_000))
 
+    /**
+     * Ką kompiuteris dabar daro, kol galvoja („Ieškau internete.“) ir tos veiksmo frazės variantai.
+     * null – senas serveris ar klaida (tada tiesiog „Minutėlę.“).
+     */
+    fun activity(): Thinking.Doing? = try {
+        Thinking.Doing.fromJson(JSONObject(String(request("GET", "/activity", readTimeoutMs = 2_000))))
+    } catch (_: Exception) {
+        null
+    }
+
     fun homeDevices(): String = String(request("GET", "/home/devices", readTimeoutMs = 20_000))
 
     /** Nauji pranešimai (priminimai, laiškai, siurblys, baigti darbai...) po id [after]. */

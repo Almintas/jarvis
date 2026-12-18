@@ -18,12 +18,36 @@ class ThinkingTest {
     @Test
     fun slowAnswerSaysFillerThenStill() {
         val said = mutableListOf<String>()
-        val out = Thinking.withFiller(pool, { said += it }, afterMs = 50, stillAfterMs = 150, pick = { "Minutėlę." }, pickStill = { Thinking.STILL }) {
+        val out = Thinking.withFiller(pool, { said += it }, afterMs = 50, stillAfterMs = 150, pick = { "Minutėlę." }, pickStill = { Thinking.STILL }, maxStill = 1) {
             Thread.sleep(400)
             "atsakymas"
         }
         assertEquals("atsakymas", out)
         assertEquals(listOf("Minutėlę.", Thinking.STILL), said)
+    }
+
+    @Test
+    fun saysWhatComputerIsDoing() {
+        val said = mutableListOf<String>()
+        val search = Thinking.Doing(1, "Ieškau internete.", listOf("Ieškau internete.", "Tikrinu internete."),
+            again = listOf("Tikrinu dar vieną šaltinį."))
+        val states = listOf(Thinking.Doing(0, ""), search)
+        var calls = 0
+        val out = Thinking.withFiller(pool, { said += it }, afterMs = 30, stillAfterMs = 10_000, pick = { "Galvoju." },
+            activity = { states[minOf(calls++, 1)] }) {
+            Thread.sleep(Thinking.GAP_MS + Thinking.POLL_MS + 400)
+            "ok"
+        }
+        assertEquals("ok", out)
+        assertEquals("Galvoju.", said[0])
+        assertTrue(said.toString(), said.size == 2 && said[1] in search.say)
+    }
+
+    @Test
+    fun avoidsRepeatingRecentPhrases() {
+        val options = listOf("a", "b", "c")
+        val picked = (1..3).map { Thinking.pickFrom(options) }
+        assertEquals(3, picked.toSet().size)
     }
 
     @Test(expected = IllegalStateException::class)

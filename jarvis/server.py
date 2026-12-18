@@ -16,7 +16,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
-from .activity import Activity
+from .activity import Activity, doing_of
 from .action_log import ActionLog
 from .automations import Automations
 from .backup import Backup
@@ -535,7 +535,11 @@ def create_app(
         # + ką Jarvis dabar daro ({"seq": n, "text": "Ieškau internete."}, tuščia – tik galvoja): balso klientas
         # tai pasako, kol laukiama atsakymo. Anksčiau tai buvo antras /activity maršrutas, kurio FastAPI
         # niekada nepasiekdavo (laimi pirmas), todėl Jarvis visada sakydavo tik „Galvoju.“
-        return {"busy": busy, "idle_s": round(now - max(activity["last"], hub.changed_at), 1), **doing.snapshot()}
+        out = {"busy": busy, "idle_s": round(now - max(activity["last"], hub.changed_at), 1), **doing.snapshot()}
+        if out.get("text"):  # telefonas frazių sąrašų neturi: siunčiame šio veiksmo variantus
+            d = doing_of(out["text"])
+            out["phrases"] = {"say": list(d.say), "again": list(d.again), "still": list(d.still)}
+        return out
 
     @app.middleware("http")
     async def require_token(request: Request, call_next):

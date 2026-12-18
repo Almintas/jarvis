@@ -645,7 +645,9 @@ class JarvisService : Service() {
 
     private fun <T> withFiller(api: JarvisApi?, work: () -> T): T {
         if (!prefs.speakReplies) return work()
-        return Thinking.withFiller(thinking, { text -> sayFiller(text, api) }, work = work)
+        // Kompiuteris praneša, ką daro („Ieškau internete.“) – Jarvis tai ir pasako, ne visada „Minutėlę.“
+        val activity: (() -> Thinking.Doing?)? = if (api != null && laptopOnline) ({ api.activity() }) else null
+        return Thinking.withFiller(thinking, { text -> sayFiller(text, api) }, activity = activity, work = work)
     }
 
     /** „Minutėlę.“ kol galvojama: kompiuterio balsu (talpykloje), be kompiuterio – telefono balsu. */

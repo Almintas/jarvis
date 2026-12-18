@@ -750,6 +750,22 @@ def test_server_activity_reports_what_jarvis_does(vclient):
     tuo pačiu adresu, o antrasis niekada nesuveikdavo, todėl Jarvis sakydavo tik „Galvoju.“"""
     data = vclient.get("/activity", headers=AUTH).json()
     assert {"busy", "idle_s", "seq", "text"} <= set(data)
+    assert "phrases" not in data  # tik galvoja
+
+
+def test_server_activity_sends_phrase_variants_for_phone(tmp_path, apps, log):
+    """Telefonas frazių sąrašų neturi: /activity kartu atsiunčia dabartinio veiksmo variantus."""
+    from jarvis.activity import doing_of, phrase_for
+
+    launcher = Recorder().launcher(apps)
+    brain = Brain(FakeClaude([resp("end_turn", text("Taip."))]), "m", launcher, log)
+    brain.activity = None
+    c = TestClient(create_app(make_settings(tmp_path), brain=brain, log=log, launcher=launcher,
+                              voice=VoiceService(FakeSTT(""), FakeTTS())))
+    brain.activity(phrase_for("web_search"))
+    data = c.get("/activity", headers=AUTH).json()
+    search = doing_of(data["text"])
+    assert data["phrases"] == {"say": list(search.say), "again": list(search.again), "still": list(search.still)}
 
 
 def test_activity_counts_repeats_and_warms_all_variants():
