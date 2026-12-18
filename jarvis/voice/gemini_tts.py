@@ -20,6 +20,7 @@ import logging
 import time
 import wave
 from pathlib import Path
+from typing import Iterator
 
 import httpx
 import numpy as np
@@ -43,6 +44,7 @@ STYLE_LT = ("Speak fluent, native Lithuanian (lt-LT) exactly like a born Lithuan
 STYLES = {"lt": STYLE_LT}
 STYLE_VERSION = 2
 LANG_CODES = {"lt": "lt-LT", "en": "en-GB"}
+STREAM_RATE = 24000  # Gemini srautas: audio/l16, 24 kHz mono
 
 # Trumpi vardai .env nustatymui; „pro“ – tik senesnės kartos (2.5), naujesnio Pro TTS dar nėra
 MODELS = {
@@ -251,10 +253,17 @@ class GeminiTTS(EdgeTTS):
             if not found:
                 raise GeminiError("Gemini atsakyme nėra garso")
             return found
+        found = find_audio(_post(self._http, self.key, "interactions", self._interactions_body(text)))
+        if not found:
+            raise GeminiError("Gemini atsakyme nėra garso")
+        return found
+
+    def _interactions_body(self, text: str) -> dict:
         speaker = {"voice": self.gemini_voice}
+        lang_code = LANG_CODES.get(self.lang)
         if lang_code:
             speaker["language"] = lang_code
-        body = {
+        return {
             "model": self.model,
             "input": [{"type": "user_input", "content": [{
                 "type": "text", "text": text,
@@ -263,10 +272,68 @@ class GeminiTTS(EdgeTTS):
             "response_format": {"type": "audio"},
             "generation_config": {"speech_config": [speaker]},
         }
-        found = find_audio(_post(self._http, self.key, "interactions", body))
-        if not found:
+
+    # ---- srautinis įgarsinimas ----
+    # Visas sakinys Gemini įgarsinamas per ~4–5 s, o srautu pirmas garsas ateina jau po ~2 s ir likęs –
+    # greičiau, nei groja. Todėl atsakymas pradedamas groti, kol Gemini dar baigia jį įgarsinti.
+    def can_stream(self, text: str, lang: str | None = None) -> bool:
+        """Ar šį tekstą verta įgarsinti srautu: naujas (ne talpykloje), lietuviškas, Gemini neilsi."""
+        if self.legacy or (lang and lang not in ("lt", self.lang)) or self.paused:
+            return False
+        return self.cached(text) is None
+
+    def stream(self, text: str) -> Iterator[np.ndarray]:
+        """Įgarsina srautu: grąžina int16 mono STREAM_RATE Hz gabalus, kai tik jie ateina. Klaida prieš pirmą
+        gabalą – GeminiError (tada kviečiama įprasta synthesize() su atsarginiais balsais). Pabaigoje visas
+        įrašas išsaugomas talpykloje, kaip ir synthesize()."""
+        prepared = self.prepare(text)
+        body = dict(self._interactions_body(prepared), stream=True)
+        pieces: list[np.ndarray] = []
+        leftover = b""
+        with self._http.stream("POST", f"{API}/interactions?alt=sse", json=body,
+                               headers={"x-goog-api-key": self.key}) as resp:
+            if resp.status_code >= 400:
+                resp.read()
+                try:
+                    msg = resp.json().get("error", {}).get("message", "")
+                except ValueError:
+                    msg = resp.text[:200]
+                raise GeminiError(f"Gemini {resp.status_code}: {msg}")
+            for line in resp.iter_lines():
+                if not line.startswith("data:"):
+                    continue
+                payload = line[5:].strip()
+                if not payload or payload == "[DONE]":
+                    continue
+                try:
+                    found = find_audio(json.loads(payload))
+                except ValueError:
+                    continue
+                if not found:
+                    continue
+                raw = leftover + found[0]
+                cut = len(raw) - len(raw) % 2  # l16 gabalas gali baigtis per pusę mėginio
+                leftover = raw[cut:]
+                if cut:
+                    chunk = np.frombuffer(raw[:cut], dtype="<i2").astype(np.int16)
+                    pieces.append(chunk)
+                    yield chunk
+        if not pieces:
             raise GeminiError("Gemini atsakyme nėra garso")
-        return found
+        self._save_streamed(prepared, np.concatenate(pieces))
+
+    def _save_streamed(self, prepared: str, pcm: np.ndarray) -> None:
+        path = self._cache_path(prepared)
+        if path is None:
+            return
+        try:
+            from .fx import encode_mp3, jarvis_fx
+
+            data = encode_mp3(jarvis_fx(pcm, STREAM_RATE) if self.fx else pcm, STREAM_RATE)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+        except Exception as exc:  # talpykla – tik pagreitis, ne būtinybė
+            log.warning("Nepavyko išsaugoti balso talpykloje: %s", exc)
 
     @property
     def paused(self) -> bool:

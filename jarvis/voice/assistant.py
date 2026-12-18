@@ -16,6 +16,7 @@ todėl ciklą galima testuoti be garso plokštės ir be modelių.
 
 from __future__ import annotations
 
+import itertools
 import logging
 import queue
 import re
@@ -30,6 +31,8 @@ from ..translate import parse as parse_translate
 from .audio import FRAME_MS, Endpointer, Segmenter, chime
 from .bargein import after_wake
 from .client import Answer, ServerError
+from .fx import LiveFx
+from .gemini_tts import STREAM_RATE
 
 log = logging.getLogger("jarvis.voice")
 
@@ -76,6 +79,9 @@ PARALLEL_TTS = 2  # kiek sakinių įgarsinti vienu metu (Gemini leidžia ~10 už
 # Po pirmo sakinio likusieji jungiami į gabalus iki tiek simbolių: kiekvienas gabalas – viena Gemini užklausa
 # (dienos limitas skaičiuoja užklausas, ne simbolius), o pirmas sakinys vis tiek skamba iškart
 REST_CHUNK_CHARS = 320
+# Srautinis įgarsinimas: groti pradedama, kai susikaupia tiek garso (kad nenutrūktų, jei tinklas stabtels)
+STREAM_PREBUFFER_S = 0.4
+SPOKEN_CHARS_PER_S = 12.5  # apytikslis kalbėjimo greitis (HUD trukmei, kol tikra dar nežinoma)
 
 
 def _plain(word: str) -> str:
@@ -562,6 +568,64 @@ class VoiceAssistant:
         samples, rate = self.decode(mp3)
         return level(samples, gain), rate
 
+    def _start_stream(self, text: str, lang: str | None, gain: float):
+        """Pradeda srautinį įgarsinimą (Gemini): grąžina (pirmos ~STREAM_PREBUFFER_S garso, dažnis, likusių gabalų
+        iteratorius) arba None – tada įprastas įgarsinimas (talpykla, atsarginis balsas, ne Gemini)."""
+        tts = self.tts
+        can = getattr(tts, "can_stream", None)
+        try:
+            if not callable(can) or not can(text, lang):
+                return None
+            rate = STREAM_RATE
+            chunks = iter(tts.stream(text))
+            live = LiveFx(rate) if getattr(tts, "fx", False) else None
+            head: list[np.ndarray] = []
+            have = 0
+            ended = False
+            while have < STREAM_PREBUFFER_S * rate:
+                try:
+                    chunk = next(chunks)
+                except StopIteration:
+                    ended = True
+                    break
+                out = live.feed(chunk) if live is not None else chunk
+                head.append(out)
+                have += len(out)
+            if ended and live is not None:
+                head.append(live.finish())
+            first = np.concatenate(head) if head else np.zeros(0, dtype=np.int16)
+            if first.size == 0:
+                return None
+        except Exception as exc:  # pvz. 429 ar nėra interneto – įprastas kelias su atsarginiais balsais
+            log.info("Srautinis įgarsinimas nepavyko (%s) – įgarsinu įprastai", exc)
+            return None
+        factor = level_factor(first, gain)
+
+        def scaled(samples: np.ndarray) -> np.ndarray:
+            return np.clip(samples.astype(np.float32) * factor, -32768 * 0.95, 32767 * 0.95).astype(np.int16)
+
+        def rest():
+            if ended:
+                return
+            try:
+                for chunk in chunks:
+                    out = live.feed(chunk) if live is not None else chunk
+                    if out.size:
+                        yield scaled(out)
+            except Exception as exc:
+                log.warning("Srautinis įgarsinimas nutrūko: %s", exc)
+            if live is not None:
+                yield scaled(live.finish())
+
+        return scaled(first), rate, rest()
+
+    def _play_stream(self, first: np.ndarray, rest, rate: int) -> None:
+        play_stream = getattr(self.speaker, "play_stream", None)
+        if callable(play_stream):
+            play_stream(itertools.chain([first], rest), rate)
+        else:
+            self.speaker.play_pcm(np.concatenate([first, *rest]), rate)
+
     def say(self, text: str, state: str = "speaking", lang: str | None = None,
             interruptible: bool | None = None) -> None:
         """Įgarsina ir pasako. „Kalbu“ HUD'e rodoma tik tada, kai garsas tikrai prasideda.
@@ -574,24 +638,34 @@ class VoiceAssistant:
         barge = self.barge if interruptible else None
         parts = split_sentences(text)
         gain = THINKING_GAIN if state == "thinking" else 1.0
-        try:
-            samples, rate = self._voice(parts[0], lang, gain)
-        except Exception as exc:  # be interneto balsas neveikia – tekstas lieka ekrane
-            log.warning("Nepavyko įgarsinti: %s", exc)
-            self.api.state(state, text)
-            return
+        streamed = self._start_stream(parts[0], lang, gain)
+        if streamed is not None:
+            samples, rate, rest = streamed
+        else:
+            rest = None
+            try:
+                samples, rate = self._voice(parts[0], lang, gain)
+            except Exception as exc:  # be interneto balsas neveikia – tekstas lieka ekrane
+                log.warning("Nepavyko įgarsinti: %s", exc)
+                self.api.state(state, text)
+                return
         pool = None
         futures = []
         if len(parts) > 1:
             pool = ThreadPoolExecutor(max_workers=PARALLEL_TTS, thread_name_prefix="jarvis-tts")
             futures = [pool.submit(self._voice, part, lang, gain) for part in parts[1:]]
-        log.info("Įgarsinta per %.1f s (%d simb.)", time.monotonic() - started, len(parts[0]))
+        log.info("Įgarsinta per %.1f s (%d simb.%s)", time.monotonic() - started, len(parts[0]),
+                 ", srautu" if rest is not None else "")
         if barge is not None:
             self.mic.drain()  # kas girdėta kol galvojome – ne pertraukimas
             barge.start(text)
         try:
-            self.api.state(state, text, int(len(samples) * 1000 / rate) if rate else None)
-            self.speaker.play_pcm(samples, rate)
+            if rest is not None:  # trukmė dar nežinoma – apytiksliai pagal teksto ilgį
+                self.api.state(state, text, int(len(parts[0]) * 1000 / SPOKEN_CHARS_PER_S))
+                self._play_stream(samples, rest, rate)
+            else:
+                self.api.state(state, text, int(len(samples) * 1000 / rate) if rate else None)
+                self.speaker.play_pcm(samples, rate)
             for future in futures:
                 if barge is not None and barge.heard.is_set():
                     break
@@ -610,16 +684,24 @@ class VoiceAssistant:
                 self._barge_audio = barge.audio
 
 
+def level_factor(samples: np.ndarray, gain: float = 1.0) -> float:
+    """Kiek kartų pagarsinti (patylinti), kad kalbos dalies RMS būtų TARGET_RMS × gain."""
+    x = samples.astype(np.float32) / 32768.0
+    loud = np.abs(x) > 0.01  # tylos pradžioje ir pabaigoje neskaičiuojame
+    if not loud.any():
+        return 1.0
+    rms = float(np.sqrt(np.mean(x[loud] ** 2)))
+    return min(MAX_BOOST, TARGET_RMS * gain / rms) if rms > 0 else 1.0
+
+
 def level(samples: np.ndarray, gain: float = 1.0) -> np.ndarray:
     """Suvienodina garsumą: kalbos dalies RMS -> TARGET_RMS × gain, be perkrovos (smailės ≤ 0,95)."""
     if samples.size == 0 or samples.dtype != np.int16:
         return samples
     x = samples.astype(np.float32) / 32768.0
-    loud = np.abs(x) > 0.01  # tylos pradžioje ir pabaigoje neskaičiuojame
-    if not loud.any():
+    if not (np.abs(x) > 0.01).any():
         return samples
-    rms = float(np.sqrt(np.mean(x[loud] ** 2)))
-    factor = min(MAX_BOOST, TARGET_RMS * gain / rms) if rms > 0 else 1.0
+    factor = level_factor(samples, gain)
     peak = float(np.max(np.abs(x))) * factor
     if peak > 0.95:
         factor *= 0.95 / peak
