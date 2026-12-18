@@ -87,6 +87,8 @@ class Settings:
     # Charakteris: 0 – be juokelių, 1 – saikingai, 2 – daugiau; vardas šauksmininku pasisveikinimams
     humor: int = 1
     owner_name: str = ""
+    # Mašinos pavadinimas („Audi A6“); tuščia – kaip ją pavadina pati mašina per Android Auto
+    car_name: str = ""
     # Veido atpažinimas: pasisveikinti, kai savininkas prisėda po tiek minučių nebuvimo
     face_greet: bool = True
     greet_away_min: int = 10
@@ -193,6 +195,7 @@ def load_settings(env_file: Path | None = None) -> Settings:
         leave_after_min=_int("JARVIS_LEAVE_AFTER", 5),
         humor=min(_int("JARVIS_HUMOR", 1), 2),
         owner_name=os.environ.get("JARVIS_OWNER_NAME", "").strip(),
+        car_name=os.environ.get("JARVIS_CAR_NAME", "").strip(),
         face_greet=os.environ.get("JARVIS_FACE_GREET", "1").strip().lower() not in ("0", "false", "ne"),
         greet_away_min=max(_int("JARVIS_GREET_AWAY", 10), 1),
         backup_repo=os.environ.get("JARVIS_BACKUP_REPO", "").strip(),

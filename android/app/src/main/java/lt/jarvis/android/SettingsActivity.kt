@@ -45,6 +45,15 @@ class SettingsActivity : AppCompatActivity() {
         showPhoneStatus()
     }
 
+    // Vieta: atsijungus nuo mašinos (Android Auto) Jarvis įsimena, kur ji pastatyta
+    private val locationPermission = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        showPhoneStatus()
+        // Veikianti paslauga perjungiama su vietos leidimu (kitaip vietą gautų tik po kito įjungimo)
+        if (lt.jarvis.android.car.CarLink.hasLocation(this) && JarvisStatus.state.value.phase != Phase.OFF) {
+            runCatching { JarvisService.start(this) }
+        }
+    }
+
     private fun showWakeLog() {
         findViewById<TextView>(R.id.wakeLog).text = WakeLog.read(this).ifBlank { "Dar nė vieno." }
     }
@@ -123,6 +132,11 @@ class SettingsActivity : AppCompatActivity() {
         findViewById<Button>(R.id.phonePermissions).setOnClickListener {
             phonePermissions.launch(PhoneControl.PERMISSIONS)
         }
+        findViewById<Button>(R.id.locationPermission).setOnClickListener {
+            locationPermission.launch(
+                arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION),
+            )
+        }
         findViewById<Button>(R.id.notificationAccess).setOnClickListener {
             startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
         }
@@ -177,6 +191,7 @@ class SettingsActivity : AppCompatActivity() {
             append("${mark(calls)} skambučiai, kontaktai, SMS (per Žinutes)\n")
             append("${mark(messages)} žinučių skaitymas\n")
             append("${mark(calendar)} kalendorius\n")
+            append("${mark(lt.jarvis.android.car.CarLink.hasLocation(this@SettingsActivity))} mašinos vieta (Android Auto)\n")
             append("${mark(exact)} tikslūs priminimai ir laikmačiai\n")
             append("${mark(overlay)} programų, muzikos, navigacijos ir žadintuvo atidarymas")
             if (!messages || !overlay) {

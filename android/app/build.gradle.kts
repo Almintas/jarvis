@@ -125,5 +125,9 @@ dependencies {
     // LG televizoriaus webOS WebSocket ryšys (be kompiuterio)
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
 
+    // Android Auto: Jarvis mašinos ekrane, prisijungimas prie mašinos ir jos duomenys (modelis, kuras, rida)
+    implementation("androidx.car.app:app:1.4.0")
+    implementation("androidx.car.app:app-projected:1.4.0")
+
     testImplementation("junit:junit:4.13.2")
 }

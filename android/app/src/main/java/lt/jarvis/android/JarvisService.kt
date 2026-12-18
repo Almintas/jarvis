@@ -21,9 +21,12 @@ import android.media.ToneGenerator
 import android.os.IBinder
 import android.os.PowerManager
 import android.util.Log
+import androidx.car.app.connection.CarConnection
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Observer
+import lt.jarvis.android.car.CarLink
 import java.util.concurrent.Callable
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executors
@@ -99,6 +102,13 @@ class JarvisService : Service() {
     // Kada ir kokia baterija paskutinį kartą nusiųsta kompiuteriui (HUD „Telefonas“ eilutė)
     @Volatile private var statusSentAt = 0L
     @Volatile private var statusCharging: Boolean? = null
+    // Mašina (Android Auto): ar prijungta ir kada paskutinį kartą pranešta kompiuteriui
+    private var carConnection: CarConnection? = null
+    private val carObserver = Observer<Int> { type ->
+        CarLink.setConnected(this, type != CarConnection.CONNECTION_TYPE_NOT_CONNECTED)
+    }
+    @Volatile private var carSentAt = 0L
+    @Volatile private var carReported: Boolean? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -132,10 +142,10 @@ class JarvisService : Service() {
             }
         }
         try {
-            ServiceCompat.startForeground(
-                this, NOTIFICATION_ID, buildNotification(waitingText()),
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE,
-            )
+            // Su vietos leidimu – ir vieta, kad atsijungus nuo mašinos žinotume, kur ji pastatyta
+            val types = ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or
+                (if (CarLink.hasLocation(this)) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0)
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, buildNotification(waitingText()), types)
         } catch (e: Exception) {
             // Android 14+: mikrofono paslaugą galima paleisti tik kai programėlė atidaryta
             Log.e(TAG, "startForeground", e)
@@ -172,6 +182,35 @@ class JarvisService : Service() {
         presenceTask?.cancel(false)
         presenceTask = monitor.scheduleWithFixedDelay({ checkPresence() }, 10, PRESENCE_CHECK_S, TimeUnit.SECONDS)
         watchWifi()
+        watchCar()
+    }
+
+    /** Android Auto: ar telefonas prijungtas prie mašinos (Jarvio mašinos ekrane atidaryti nereikia). */
+    private fun watchCar() {
+        if (carConnection != null) return
+        try {
+            carConnection = CarConnection(this).also { it.type.observeForever(carObserver) }
+        } catch (e: Exception) {
+            Log.w(TAG, "car connection", e)
+        }
+    }
+
+    /** Mašinos būsena kompiuteriui: prisijungus ar atsijungus iškart, važiuojant – kas minutę. */
+    private fun reportCar(api: JarvisApi) {
+        val body = CarLink.pendingReport(this, carSentAt) ?: return
+        val connected = body.optBoolean("connected")
+        try {
+            api.carStatus(body)
+            CarLink.sent()
+            if (connected != carReported) {
+                WakeLog.add(this, if (connected) "Mašina prijungta: pranešiau kompiuteriui"
+                    else "Mašina atjungta: kompiuteris žino, kur ji liko")
+                carReported = connected
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "car status", e) // senas serveris be /car/status ar laikina klaida
+        }
+        carSentAt = System.currentTimeMillis()
     }
 
     /** Prisijungus ar atsijungus nuo Wi-Fi buvimas namie patikrinamas iškart, nelaukiant kito karto. */
@@ -226,7 +265,10 @@ class JarvisService : Service() {
         if (!(laptopOnline && prefs.isConfigured) && !cloud) return
         // Be kompiuterio užrašai, atmintis ir priminimai sinchronizuojami su debesimi (o jis – su kompiuteriu)
         val api = if (cloud) cloudApi() else JarvisApi(prefs.serverUrl, prefs.token)
-        if (!cloud) reportStatus(api)
+        if (!cloud) {
+            reportStatus(api)
+            reportCar(api)
+        }
         if (prefs.phoneAlerts) {
             try {
                 PhoneAlerts.poll(this, prefs, api, cloud)
@@ -358,6 +400,8 @@ class JarvisService : Service() {
             runCatching { getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(cb) }
         }
         networkCallback = null
+        carConnection?.type?.removeObserver(carObserver)
+        carConnection = null
         audioThread?.join(2000)
         audioThread = null
         wakeLock?.takeIf { it.isHeld }?.release()

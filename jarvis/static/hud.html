@@ -122,6 +122,30 @@
   .dev button { font: 10.5px Bahnschrift, "Segoe UI", sans-serif; letter-spacing: .1em; color: #cfefff; cursor: pointer; padding: 4px 8px;
     background: rgba(6, 30, 44, .7); border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); border-radius: 2px; }
   .dev button:hover { border-color: var(--accent); box-shadow: 0 0 10px color-mix(in srgb, var(--accent) 45%, transparent); }
+  /* Mašina */
+  #cCar { display: none; } #cCar.show { display: block; }
+  .car { display: flex; align-items: center; gap: 12px; }
+  .car svg { width: 76px; height: 33px; flex: none; }
+  .car .cn { flex: 1; min-width: 0; }
+  .car .cn b { display: block; font: 400 21px/1.1 Bahnschrift, "Segoe UI", sans-serif; color: #eafbff; letter-spacing: .03em;
+    text-shadow: 0 0 14px color-mix(in srgb, var(--accent) 45%, transparent); }
+  .car .cn small { display: block; margin-top: 3px; font-size: 11.5px; color: #7fa9b9; letter-spacing: .06em; }
+  .pill { flex: none; font: 600 9.5px/1 Bahnschrift, sans-serif; letter-spacing: .2em; padding: 5px 8px; border-radius: 2px;
+    border: 1px solid rgba(109, 255, 200, .45); color: #6dffc8; }
+  .pill.drive { border-color: var(--accent); color: color-mix(in srgb, var(--accent) 85%, white); animation: blink 1.6s infinite; }
+  .pill.idle { border-color: rgba(120, 200, 230, .3); color: #8fb8c8; }
+  .cstats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 11px; text-align: center; }
+  .cstat { padding: 6px 2px 5px; border-top: 1px solid color-mix(in srgb, var(--accent) 18%, transparent); }
+  .cstat b { display: block; font: 400 17px/1.1 Bahnschrift, sans-serif; color: #eafbff; font-variant-numeric: tabular-nums; }
+  .cstat span { display: block; margin-top: 3px; font-size: 9.5px; letter-spacing: .16em; color: #7fa9b9; text-transform: uppercase; }
+  .fuel { margin-top: 10px; }
+  .cwhere { display: flex; align-items: center; gap: 10px; margin-top: 10px; font-size: 12.5px; color: #bfe6f3; }
+  .cwhere .x { flex: 1; min-width: 0; }
+  .cwhere .x small { display: block; font-size: 11px; color: #6f97a8; }
+  .cwhere a, .cwhere button { font: 10.5px Bahnschrift, "Segoe UI", sans-serif; letter-spacing: .1em; color: #cfefff; cursor: pointer;
+    padding: 4px 8px; text-decoration: none; background: rgba(6, 30, 44, .7);
+    border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); border-radius: 2px; }
+  .cwhere a:hover, .cwhere button:hover { border-color: var(--accent); box-shadow: 0 0 10px color-mix(in srgb, var(--accent) 45%, transparent); }
   .lname { margin: 8px 0 3px; font-size: 11.5px; letter-spacing: .12em; color: color-mix(in srgb, var(--accent) 80%, white); text-transform: uppercase; }
   .lname:first-child { margin-top: 0; }
   .items { margin: 0; padding: 0 0 0 2px; list-style: none; font-size: 13px; color: #dcf4fc; }
@@ -163,6 +187,7 @@
 <aside class="col r">
   <section class="card" id="cPc"><h3>Kompiuteris</h3><div class="body muted">Kraunama…</div></section>
   <section class="card" id="cDev"><h3>Įrenginiai</h3><div class="body muted">Kraunama…</div></section>
+  <section class="card" id="cCar"><h3>Mašina</h3><div class="body muted">Kraunama…</div></section>
   <section class="card grow" id="cNotes"><h3>Užrašai</h3><div class="body muted">Kraunama…</div></section>
 </aside>
 <div id="conn">NEPRISIJUNGTA</div>
@@ -825,6 +850,44 @@ function phoneRow(p) {
     <button data-cmd="surask telefoną" title="Telefonas garsiai suskambės, net begarsiame režime">${p.ringing ? "SKAMBA…" : "RASTI"}</button></div>`;
 }
 
+// Mašina (Android Auto per telefoną): atskiras skydelis, rodomas kai telefonas bent kartą buvo prijungtas prie mašinos
+const CAR_SVG = `<svg viewBox="0 0 92 40" class="ico"><path d="M4 29v-6c0-2 1-3 3-3.5l12-2.5 11-8c2-1.4 4-2 6.5-2h17c3 0 5 .8 7 2.4l9 7.6 13 2c3 .5 5 2 5 5v5"/>
+  <path d="M4 29h8M28 29h36M80 29h8"/><circle cx="20" cy="29" r="7"/><circle cx="72" cy="29" r="7"/><circle cx="20" cy="29" r="2.4"/><circle cx="72" cy="29" r="2.4"/>
+  <path d="M33 17l6-5.5c1-.9 2.2-1.3 3.6-1.3H48v6.8zM52 10.2h4.5c1.8 0 3.3.6 4.6 1.6l5.4 4.9H52z"/><path d="M84 21h3M5 22h3"/></svg>`;
+const fmtKm = (v) => Math.round(v).toString().replace(/\B(?=(\d{3})+(?!\d))/g, " ");
+function durText(sec) { const m = Math.max(1, Math.round(sec / 60)); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`; }
+function renderCar(c) {
+  const card = $("cCar");
+  if (!c || c.loading || c.error || !c.seen) { card.classList.remove("show"); return; }
+  card.classList.add("show");
+  const state = c.driving ? ["drive", "VAŽIUOJA"] : c.stale ? ["idle", "NEŽINOMA"] : ["", "PASTATYTA"];
+  const sub = c.driving ? `Kelyje ${durText(c.drive_s || 0)}`
+    : c.stale ? `Telefonas mašinoje matytas ${agoText(c.ago_s || 0)}`
+    : c.parked ? `Pastatyta ${agoText(c.parked.ago_s || 0)}` : c.parked_ago_s != null ? `Pastatyta ${agoText(c.parked_ago_s)}` : "Pastatyta";
+  let html = `<div class="car">${CAR_SVG}<div class="cn"><b>${esc(c.name || "Mašina")}</b><small>${c.year ? esc(c.year) + " m. · " : ""}${esc(sub)}</small></div>
+    <span class="pill ${state[0]}">${state[1]}</span></div>`;
+  const stats = [];
+  if (c.range_km != null) stats.push([`${fmtKm(c.range_km)} km`, "Liks kuro"]);
+  if (c.odometer_km != null) stats.push([`${fmtKm(c.odometer_km)}`, "Rida, km"]);
+  if (c.driving && c.drive_s != null) stats.push([durText(c.drive_s), "Kelionė"]);
+  else if (c.last_drive_s) stats.push([durText(c.last_drive_s), "Pask. kelionė"]);
+  if (stats.length) html += `<div class="cstats">${stats.map(([v, l]) => `<div class="cstat"><b>${esc(v)}</b><span>${l}</span></div>`).join("")}</div>`;
+  if (c.fuel_pct != null) {
+    const low = c.fuel_pct <= 12;
+    html += `<div class="bar fuel ${low ? "warn" : ""}"><div class="lab"><span>Kuras</span><span class="num ${low ? "warn" : ""}">${Math.round(c.fuel_pct)}%</span></div>
+      <div class="tr"><div class="fl" style="width:${Math.max(0, Math.min(100, c.fuel_pct)).toFixed(1)}%"></div></div></div>`;
+  }
+  if (!c.driving && c.parked) {
+    const p = c.parked;
+    html += `<div class="cwhere"><span class="x">📍 ${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}<small>${p.accuracy_m ? `tikslumas ~${esc(p.accuracy_m)} m` : "telefono vieta atsijungus"}</small></span>
+      <a href="${esc(p.map || `https://maps.google.com/?q=${p.lat},${p.lon}`)}" target="_blank" rel="noopener">ŽEMĖLAPIS</a></div>`;
+  } else if (!c.driving) {
+    html += `<div class="cwhere"><span class="x muted">Vieta nežinoma: telefono nustatymuose „Leisti vietą“.</span></div>`;
+  }
+  if (c.fuel_pct == null && c.range_km == null && c.odometer_km == null) html += `<div class="muted" style="margin-top:8px;font-size:11.5px">Kuro ir ridos mašina per Android Auto nepraneša.</div>`;
+  setBody("cCar", html);
+}
+
 function renderDevices(d, g, p) {
   if (!d || d.loading) return;
   if (d.error) return setMuted("cDev", d.error);
@@ -866,7 +929,7 @@ function renderNotes(n) {
 
 function renderAll(data) {
   renderWeather(data.weather); renderCalendar(data.calendar); renderReminders(data.reminders);
-  renderPc(data.pc); renderDevices(data.devices, data.guard, data.phone); renderNotes(data.notes);
+  renderPc(data.pc); renderDevices(data.devices, data.guard, data.phone); renderCar(data.car); renderNotes(data.notes);
 }
 
 let dataTimer = null;
@@ -912,6 +975,8 @@ function demoData() {
     devices: { vacuum: { name: "Siurbikas", online: true, state: "kraunasi bazėje", battery: 100 }, tv: { online: false, state: "išjungtas" } },
     guard: { armed: false, events: 0 },
     phone: { seen: true, online: true, ago_s: 12, battery: 76, charging: false, home: true },
+    car: { seen: true, name: "Audi A6", year: 2016, driving: false, ago_s: 7300, last_drive_s: 1560, fuel_pct: 41, range_km: 380, odometer_km: 182340,
+      parked: { lat: 54.687157, lon: 25.279652, accuracy_m: 12, ago_s: 7300, map: "https://maps.google.com/?q=54.687157,25.279652" } },
   };
 }
 

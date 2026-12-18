@@ -102,6 +102,25 @@ Naujas žinutes Jarvis gali perskaityti ir pats, vos jos ateina (nustatymuose �
 
 Android 13+ ne iš Play parduotuvės įdiegtoms programoms 2 ir 3 leidimus gali rodyti kaip „Ribojamas nustatymas“. Tada: Nustatymai → Programos → Jarvis → ⋮ (viršuje dešinėje) → **Leisti ribojamus nustatymus**, ir bandykite dar kartą.
 
+## Mašinoje (Android Auto)
+
+Jarvis veikia ir mašinoje su Android Auto (pvz. Audi A6 2016 su MMI ir „Audi smartphone interface“):
+
+- **Kompiuteris mato mašiną.** Kai telefonas prijungiamas prie mašinos, Jarvis programėlė tai pamato pati (mašinos ekrane Jarvio atidaryti nereikia) ir praneša kompiuteriui. Kompiuterio HUD atsiranda skydelis „Mašina“: važiuoja ar pastatyta, kuras, rida, kelionė ir vieta žemėlapyje, o kompiuteriui galima sakyti „kur mano mašina?“, „kur pastačiau mašiną?“, „kiek kuro?“, „kokia mano mašina?“.
+- **Kur pastatyta.** Atsijungus nuo mašinos telefonas užfiksuoja savo vietą, o kompiuteris atsako su nuoroda į Google Maps. Tam nustatymuose paspauskite **Leisti vietą (kur pastatyta mašina)** ir pasirinkite „Kai naudojama programa“. Vieta imama tik atsijungimo momentu ir važiuojant kas minutę, siunčiama tik į jūsų kompiuterį.
+- **Kuras ir rida.** Jarvis mašinos ekrane paprašo leidimo skaityti kurą ir ridą ir rodo juos, jei mašina juos per Android Auto teikia. Daug senesnių mašinų (ir 2016 m. MMI greičiausiai) jų neteikia: tada matysite tik modelį, važiavimą ir vietą.
+- **Jarvis mašinos ekrane.** Mašinos ekrane yra Jarvio programėlė: būsena („klausausi“, „galvoju“), ką išgirdo, ką atsakė, mašinos duomenys ir didelis mygtukas **Kalbėti**. Balsas eina pro mašinos kolonėles, o „Jarvis“ girdimas kaip ir visada – telefono mikrofonu. Jei Jarvis telefone išjungtas, pirmiausia įjunkite jį telefone (Android neleidžia įjungti mikrofono iš fono).
+
+### Kaip įjungti Jarvį mašinos ekrane
+
+Jarvis įdiegtas ne iš Play parduotuvės, todėl Android Auto jį rodo tik įjungus kūrėjo režimą (vieną kartą):
+
+1. Telefone: **Nustatymai → Prijungti įrenginiai → Android Auto** (Samsung: *Nustatymai → Prijungti įrenginiai → Android Auto*).
+2. Apačioje 10 kartų paspauskite **Versija**, kol atsiras „Kūrėjo nustatymai įjungti“.
+3. Viršuje dešinėje **⋮ → Kūrėjo nustatymai** ir pažymėkite **Nežinomi šaltiniai** (*Unknown sources*).
+4. Grįžkite į Android Auto nustatymus → **Programų paleidimo priemonė** (*Customise launcher*) ir pažymėkite **Jarvis**.
+5. Prijunkite telefoną prie mašinos: Jarvio piktograma atsiras mašinos ekrane.
+
 ## 1. Kompiuteris: leisti telefonui pasiekti serverį
 
 1. Įdiekite [Tailscale](https://tailscale.com/download) kompiuteryje ir telefone (Play parduotuvėje „Tailscale“), abiejuose prisijunkite ta pačia paskyra. Nemokama.

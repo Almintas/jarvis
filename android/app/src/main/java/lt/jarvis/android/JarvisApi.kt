@@ -93,6 +93,11 @@ class JarvisApi(private val baseUrl: String, private val token: String) {
         request("POST", "/phone/status", body.toString().toByteArray(), "application/json", readTimeoutMs = 10_000)
     }
 
+    /** Mašina (Android Auto): prijungta ar ne, jos duomenys ir kur ji liko – kompiuterio Jarviui. */
+    fun carStatus(body: JSONObject) {
+        request("POST", "/car/status", body.toString().toByteArray(), "application/json", readTimeoutMs = 10_000)
+    }
+
     /** Atsakymas į automatizacijos pasiūlymą („Gal įjungti nakties režimą?“). */
     fun answerOffer(offer: Long, accept: Boolean): String = JSONObject(
         String(request("POST", "/automations/offers/$offer", JSONObject().put("accept", accept).toString().toByteArray(),
