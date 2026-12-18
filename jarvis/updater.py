@@ -9,8 +9,9 @@ Ką daro `Updater.update()`:
    ir tos versijos daugiau nebebando (`data/update_state.json`, laukas `bad`).
 
 Perkrovimą ir patikrinimą, ar naujas serveris atsako, daro prižiūrėtojas (`python -m jarvis.run`).
-Jis kas minutę pažiūri `git ls-remote`, ar GitHub atsirado nauja versija, ir atsinaujina iškart, kai tos versijos
-GitHub patikros (CI) praeina (`Updater.ci_status`).
+Jis kas 20 s pažiūri `git ls-remote`, ar GitHub atsirado nauja versija, ir atsinaujina iškart, kai tos versijos
+GitHub patikros (CI) praeina (`Updater.ci_status`). Kol laukiama CI, naujos versijos testai jau paleidžiami fone
+atskirame aplanke (`Updater.pretest`), todėl perkraunant jų laukti nebereikia.
 """
 
 from __future__ import annotations
@@ -19,8 +20,10 @@ import json
 import logging
 import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -60,6 +63,7 @@ class Pending:
     commits: int
     files: list[str] = field(default_factory=list)
     subjects: list[str] = field(default_factory=list)
+    pretested: bool = False  # testai jau praėjo fone (Updater.pretest) – diegiant jų nebekartojame
 
     @property
     def requirements_changed(self) -> bool:
@@ -92,6 +96,8 @@ class Updater:
         self.run = runner or (lambda cmd, timeout=300: run_cmd(cmd, timeout, root))
         self.clock = clock
         self.fetch = fetch or github_get
+        # Kur fone testuojama nauja versija (git worktree, ne Jarvio aplanke)
+        self.pretest_dir = Path(tempfile.gettempdir()) / "jarvis-update-test"
 
     # ---- būsena (data/update_state.json) ----
     @property
@@ -195,7 +201,7 @@ class Updater:
             code, out = self.pip_install()
             if code != 0:
                 return self.rollback(p, f"Nepavyko įdiegti paketų: {_tail(out)}")
-        if self.run_tests:
+        if self.run_tests and not p.pretested:
             code, out = self.tests()
             if code not in (0, 5):  # 5 – testų nerasta
                 return self.rollback(p, f"Nauja versija nepraėjo testų: {_tail(out)}")
@@ -213,6 +219,41 @@ class Updater:
             log.info("pytest neįdiegtas (pip install -r requirements-dev.txt), testai praleidžiami")
             return 0, ""
         return self.run([self.python, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider"], 900)
+
+    # ---- testai fone, kol laukiama CI ----
+    def pretest(self, sha: str) -> tuple[bool | None, str]:
+        """Paleidžia versijos `sha` testus atskirame aplanke (git worktree), nekeisdamas veikiančio Jarvio.
+        (True, "") – praėjo; (False, klaida) – nepraėjo; (None, priežastis) – nepavyko patikrinti (tada testai
+        paleidžiami kaip anksčiau, diegiant)."""
+        if not self.run_tests:
+            return None, "testai išjungti"
+        code, out = self._git("fetch", "--quiet", self.remote, self.branch, timeout=180)
+        if code != 0:
+            return None, f"nepavyko pasiekti GitHub: {out[:200]}"
+        code, files = self._git("diff", "--name-only", "HEAD", sha)
+        if code != 0:
+            return None, "versija nerasta"
+        if any(f.strip().startswith("requirements") and f.strip().endswith(".txt") for f in files.splitlines()):
+            return None, "keičiasi paketai – testuosiu įdiegęs"
+        path = self.pretest_dir
+        self._git("worktree", "prune")
+        if (path / ".git").exists():
+            code, out = self.run(["git", "-C", str(path), "checkout", "--quiet", "--force", "--detach", sha], 120)
+        else:
+            shutil.rmtree(path, ignore_errors=True)
+            code, out = self._git("worktree", "add", "--force", "--detach", str(path), sha)
+        if code != 0:
+            return None, f"nepavyko paruošti aplanko: {out[:200]}"
+        code, out = self.test_in(path)
+        if code in (0, 5):
+            return True, ""
+        return False, _tail(out)
+
+    def test_in(self, path: Path) -> tuple[int, str]:
+        code, _ = self.run([self.python, "-c", "import pytest"], 60)
+        if code != 0:
+            return 5, ""
+        return run_cmd([self.python, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider"], 900, path)
 
     def rollback(self, p: Pending, reason: str) -> Result:
         """Grąžina ankstesnę versiją ir pažymi naująją kaip blogą (nebebandoma, kol neatsiras dar naujesnė)."""

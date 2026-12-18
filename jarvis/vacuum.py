@@ -76,8 +76,12 @@ def scan_hello(targets: list[str], timeout: float = 2.0) -> list[str]:
             s.settimeout(left)
             try:
                 data, (addr, _) = s.recvfrom(4096)
-            except (socket.timeout, OSError):
+            except socket.timeout:
                 break
+            except OSError:
+                # Windows: kai kuris adresas atsako „port unreachable“, recvfrom meta ConnectionResetError
+                # (10054). Anksčiau paieška čia nutrūkdavo per 0,03 s ir siurblio niekada nerasdavo.
+                continue
             if data[:2] == b"\x21\x31" and addr not in found:
                 found.append(addr)
     return found

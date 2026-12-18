@@ -551,3 +551,103 @@ def test_hud_opener_uses_edge_app_window_with_token_in_fragment():
     opened = []
     hud_opener("http://127.0.0.1:8765", "t", popen=calls.append, edge=lambda: None, browser=opened.append)()
     assert opened == ["http://127.0.0.1:8765/hud#token=t"]
+
+
+# ---------- Greitas atnaujinimas: testai fone, kol laukiama CI ----------
+
+class PretestUpdater(FakeUpdater):
+    def __init__(self, found, result=(True, "")):
+        super().__init__(found)
+        self.result = result
+        self.pretested: list[str] = []
+
+    def pretest(self, sha):
+        self.pretested.append(sha)
+        return self.result
+
+
+def make_pretest_sup(tmp_path, found, result=(True, "")):
+    jobs = []
+    sup, http, now = make_sup(tmp_path, found, ci_poll_s=20)
+    sup.updater = PretestUpdater(found, result)
+    sup.spawn = jobs.append  # testai „fone“ – paleidžiame patys, kada norime
+    sup.updater.remote, sup.updater.ci = "b", "success"
+    return sup, http, now, jobs
+
+
+def test_tests_run_in_background_while_ci_runs_and_are_not_repeated(tmp_path):
+    p = Pending("a", "b", 1, ["jarvis/server.py"])
+    sup, http, now, jobs = make_pretest_sup(tmp_path, p)
+    now[0] = 40
+    sup.tick()
+    assert len(jobs) == 1 and sup.pending is None  # CI praėjo, bet testai dar vyksta
+    jobs[0]()
+    assert sup.updater.pretested == ["b"]
+    now[0] = 60
+    sup.tick()
+    assert sup.updater.applied == [p] and p.pretested  # diegiant testų nebekartojame
+    assert http.notes[-1].startswith("Atsinaujinau")
+
+
+def test_version_failing_background_tests_is_not_installed(tmp_path):
+    p = Pending("a", "b", 1, ["jarvis/server.py"])
+    sup, http, now, jobs = make_pretest_sup(tmp_path, p, result=(False, "1 failed"))
+    now[0] = 40
+    sup.tick()
+    jobs[0]()
+    now[0] = 60
+    sup.tick()
+    assert sup.updater.applied == [] and sup.updater.state()["bad"] == "b"
+    assert "nepraėjo testų" in http.notes[-1]
+
+
+def test_when_background_tests_cannot_run_they_run_on_install(tmp_path):
+    p = Pending("a", "b", 1, ["requirements.txt"])
+    sup, http, now, jobs = make_pretest_sup(tmp_path, p, result=(None, "keičiasi paketai"))
+    now[0] = 40
+    sup.tick()
+    jobs[0]()
+    now[0] = 60
+    sup.tick()
+    assert sup.updater.applied == [p] and not p.pretested
+
+
+@needs_git
+def test_pretest_checks_out_new_version_apart_from_running_jarvis(repos, tmp_path):
+    _, dev, laptop = repos
+    new = commit(dev, "app.py", "v2", "antras")
+    sh(dev, "push", "-q", "origin", "main")
+    u = make_updater(laptop, tmp_path)
+    u.pretest_dir = tmp_path / "pretest"
+    seen = []
+    u.test_in = lambda path: (seen.append((path / "app.py").read_text(encoding="utf-8")) or (0, ""))
+    assert u.pretest(new) == (True, "")
+    assert seen == ["v2"] and (laptop / "app.py").read_text(encoding="utf-8") == "v1"
+    # antrą kartą tas pats aplankas naudojamas iš naujo
+    newer = commit(dev, "app.py", "v3", "trečias")
+    sh(dev, "push", "-q", "origin", "main")
+    u.test_in = lambda path: (seen.append((path / "app.py").read_text(encoding="utf-8")) or (1, "FAILED x"))
+    ok, err = u.pretest(newer)
+    assert ok is False and "FAILED" in err and seen[-1] == "v3"
+
+
+@needs_git
+def test_pretest_skipped_when_packages_change(repos, tmp_path):
+    _, dev, laptop = repos
+    new = commit(dev, "requirements.txt", "httpx\n", "paketai")
+    sh(dev, "push", "-q", "origin", "main")
+    u = make_updater(laptop, tmp_path)
+    u.pretest_dir = tmp_path / "pretest"
+    ok, why = u.pretest(new)
+    assert ok is None and "paketai" in why
+
+
+@needs_git
+def test_apply_skips_tests_already_passed_in_background(repos, tmp_path):
+    _, dev, laptop = repos
+    commit(dev, "app.py", "v2", "antras")
+    sh(dev, "push", "-q", "origin", "main")
+    u = make_updater(laptop, tmp_path, tests=(1, "FAILED"))
+    found = u.check()
+    found.pretested = True
+    assert u.apply(found).ok and (laptop / "app.py").read_text(encoding="utf-8") == "v2"

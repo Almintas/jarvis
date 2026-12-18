@@ -2,8 +2,8 @@
 
 Vienu langu paleidžia serverį ir balso klientą, juos prižiūri ir pats atsinaujina:
 - jei serveris ar balso klientas nulūžta, paleidžia iš naujo (vis rečiau, jei lūžta nuolat);
-- kas JARVIS_UPDATE_POLL sekundžių (numatyta 60) pažiūri, ar GitHub `main` šakoje yra nauja versija. Kai jos
-  GitHub patikros (CI) praeina, palaukia, kol Jarvis baigs kalbėti (pokalbio nepertraukia, ~10 s tylos), atnaujina
+- kas JARVIS_UPDATE_POLL sekundžių (numatyta 20) pažiūri, ar GitHub `main` šakoje yra nauja versija. Kol laukia
+  CI, fone jau paleidžia naujos versijos testus (atskirame aplanke). Kai GitHub patikros (CI) ir testai praeina, palaukia, kol Jarvis baigs kalbėti (pokalbio nepertraukia, ~10 s tylos), atnaujina
   kodą, prireikus paketus, paleidžia testus, perkrauna ir pasako, kas naujo (balsu ir telefone). Jei CI nepraėjo –
   tos versijos nediegia ir praneša. Jei testai nepraeina ar naujas serveris neatsako – grąžina seną versiją;
 - JARVIS_UPDATE_POLL=0 – senas būdas: kas JARVIS_UPDATE_CHECK minučių, kai nieko nedaro JARVIS_UPDATE_IDLE s;
@@ -20,6 +20,7 @@ import os
 import signal
 import subprocess
 import sys
+import threading
 import time
 from collections import deque
 from pathlib import Path
@@ -33,7 +34,9 @@ log = logging.getLogger("jarvis.run")
 RESTART_SELF = 3
 TICK_S = 2.0
 QUICK_IDLE_S = 10  # tiek tylos reikia atnaujinti iškart (po CI ar paprašius): tik kad nepertrauktų sakinio
-CI_NONE_GRACE_S = 120  # jei commit'ui patikrų nėra, tiek palaukiame – gal CI dar neprasidėjo
+# Jei commit'ui patikrų nėra, tiek palaukiame – gal CI dar neprasidėjo (GitHub jas sukuria per kelias sekundes,
+# o nauja versija pastebima tik po sulietimo, todėl ilgai laukti neverta)
+CI_NONE_GRACE_S = 30
 CI_UNKNOWN_MAX_S = 1800  # GitHub API nepasiekiamas – po pusvalandžio pasikliaujame vietiniais testais
 
 
@@ -105,7 +108,8 @@ class Supervisor:
     def __init__(self, updater: Updater, children: list[Child], base_url: str, token: str, data_dir: Path,
                  check_min: int = 60, idle_s: int = 120, ci_poll_s: int = 60, http=None,
                  open_hud: Callable[[], None] | None = None,
-                 clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep):
+                 clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep,
+                 spawn: Callable[[Callable[[], None]], None] | None = None):
         self.updater = updater
         self.children = children
         self.base_url = base_url.rstrip("/")
@@ -123,6 +127,10 @@ class Supervisor:
         self.ci_sha = ""  # GitHub versija, kurios CI laukiame
         self.ci_since = 0.0
         self.ci_done = ""  # versija, dėl kurios jau nuspręsta (nebeklausiame GitHub API kas minutę)
+        self.ci_passed = ""  # versija, kurios CI jau praėjo (laukiame tik testų fone)
+        # Testai fone: sha -> None (dar vyksta) arba (ok, klaida); ok None – patikrinti nepavyko
+        self.pretests: dict[str, tuple[bool | None, str] | None] = {}
+        self.spawn = spawn or (lambda fn: threading.Thread(target=fn, name="jarvis-pretest", daemon=True).start())
         self.pending: Pending | None = None
         self.pending_manual = False
         self.exit_code: int | None = None
@@ -227,15 +235,26 @@ class Supervisor:
         if sha != self.ci_sha:
             self.ci_sha, self.ci_since = sha, now
             log.info("GitHub atsirado nauja versija %s, laukiu CI", sha[:7])
-        status = self.updater.ci_status(sha)
-        waited = now - self.ci_since
-        if status == "pending" or (status == "none" and waited < CI_NONE_GRACE_S) or \
-                (status is None and waited < CI_UNKNOWN_MAX_S):
-            return
+            self.start_pretest(sha)
+        if self.ci_passed != sha:
+            status = self.updater.ci_status(sha)
+            waited = now - self.ci_since
+            if status == "pending" or (status == "none" and waited < CI_NONE_GRACE_S) or \
+                    (status is None and waited < CI_UNKNOWN_MAX_S):
+                return
+            if status == "failure":
+                self.ci_done = sha
+                self.updater.save_state(ci_failed=sha)
+                self.notify(f"Nauja Jarvio versija {sha[:7]} nepraėjo GitHub patikrų, todėl jos nediegiu.")
+                return
+            self.ci_passed = sha
+        tested = self.pretests.get(sha)
+        if sha in self.pretests and tested is None:
+            return  # testai fone dar vyksta (~1 min.)
         self.ci_done = sha
-        if status == "failure":
-            self.updater.save_state(ci_failed=sha)
-            self.notify(f"Nauja Jarvio versija {sha[:7]} nepraėjo GitHub patikrų, todėl jos nediegiu.")
+        if tested is not None and tested[0] is False:
+            self.updater.save_state(bad=sha)
+            self.notify(f"Nauja Jarvio versija {sha[:7]} nepraėjo testų, todėl jos nediegiu. {tested[1][-300:]}")
             return
         found = self.updater.check()
         if isinstance(found, str):
@@ -245,8 +264,32 @@ class Supervisor:
         if found.new != sha:
             self.ci_done = ""  # kol laukėme, atsirado dar naujesnė – palauksime jos CI
             return
-        log.info("CI praėjo, atnaujinu į %s (%d pakeitimai), kai Jarvis baigs kalbėti", sha[:7], found.commits)
+        found.pretested = bool(tested and tested[0])
+        log.info("CI%s praėjo, atnaujinu į %s (%d pakeitimai), kai Jarvis baigs kalbėti",
+                 " ir testai" if found.pretested else "", sha[:7], found.commits)
         self.pending, self.pending_manual = found, True
+
+    def start_pretest(self, sha: str) -> None:
+        """Naujos versijos testai fone, kol laukiama CI: tada perkraunant jų laukti nebereikia."""
+        pretest = getattr(self.updater, "pretest", None)
+        if not callable(pretest) or sha in self.pretests:
+            return
+        self.pretests = {sha: None}  # senesnių versijų rezultatai nebeaktualūs
+
+        def run() -> None:
+            started = time.monotonic()
+            try:
+                result = pretest(sha)
+            except Exception as exc:
+                result = (None, str(exc))
+            if result[0] is None:
+                log.info("Testų fone nepaleidau (%s) – paleisiu diegdamas", result[1])
+            else:
+                log.info("Testai fone %s per %.0f s (%s)", "praėjo" if result[0] else "NEPRAĖJO",
+                         time.monotonic() - started, sha[:7])
+            self.pretests[sha] = result
+
+        self.spawn(run)
 
     def tick(self) -> None:
         self.watch_children()
@@ -402,7 +445,7 @@ def main(argv: list[str] | None = None) -> int:
     sup = Supervisor(updater, children, base_url, settings.token, data_dir,
                      open_hud=hud_opener(base_url, settings.token) if hud else None,
                      check_min=_env_int("JARVIS_UPDATE_CHECK", 60), idle_s=_env_int("JARVIS_UPDATE_IDLE", 120),
-                     ci_poll_s=_env_int("JARVIS_UPDATE_POLL", 60))
+                     ci_poll_s=_env_int("JARVIS_UPDATE_POLL", 20))
     if sup.healthy():
         print("Jarvio serveris jau veikia. Uždarykite seną serverio langą ir paleiskite iš naujo.", file=sys.stderr)
         return 1

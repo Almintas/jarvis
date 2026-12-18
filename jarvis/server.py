@@ -987,7 +987,9 @@ def main() -> None:
     logging.config.dictConfig(log_config)
     logfile.catch_crashes()
     settings = load_settings()
-    uvicorn.run(create_app(settings), host=settings.host, port=settings.port, log_config=log_config)
+    # HUD laiko atvirą /events ryšį: be ribos uvicorn jo laukdavo, kol prižiūrėtojas po 15 s procesą nužudydavo
+    uvicorn.run(create_app(settings), host=settings.host, port=settings.port, log_config=log_config,
+                timeout_graceful_shutdown=2)
 
 
 if __name__ == "__main__":
