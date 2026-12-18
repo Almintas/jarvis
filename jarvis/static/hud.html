@@ -891,13 +891,23 @@ let lastCar = null;
 function renderCar(c) {
   lastCar = c;
   const card = $("cCar");
-  if (!c || c.loading || c.error || !c.seen) { card.classList.remove("show"); return; }
+  // Senas serveris be mašinos duomenų: skydelio nerodome
+  if (!c || c.loading || c.error) { card.classList.remove("show"); return; }
   card.classList.add("show");
+  loadCarImage();
+  if (!c.seen) {
+    // Telefonas dar nė karto nebuvo prijungtas prie mašinos: rodome mašiną ir ko laukiame
+    const realImg = carImg && carImg !== "demo";
+    setBody("cCar", `${realImg ? '<div class="carimg"><i></i></div>' : ""}
+      <div class="car">${realImg ? "" : CAR_SVG}<div class="cn"><b>${esc(c.name || "Mašina")}</b><small>Laukiama duomenų iš telefono</small></div>
+      <span class="pill idle">LAUKIAMA</span></div>
+      <div class="muted" style="margin-top:9px;font-size:11.5px;line-height:1.45">Prijunkite telefoną su įjungta Jarvis programėle prie mašinos per Android Auto: čia atsiras važiavimas, vieta, kuras ir rida.</div>`);
+    return;
+  }
   const state = c.driving ? ["drive", "VAŽIUOJA"] : c.stale ? ["idle", "NEŽINOMA"] : ["", "PASTATYTA"];
   const sub = c.driving ? `Kelyje ${durText(c.drive_s || 0)}`
     : c.stale ? `Telefonas mašinoje matytas ${agoText(c.ago_s || 0)}`
     : c.parked ? `Pastatyta ${agoText(c.parked.ago_s || 0)}` : c.parked_ago_s != null ? `Pastatyta ${agoText(c.parked_ago_s)}` : "Pastatyta";
-  loadCarImage();
   const real = carImg && carImg !== "demo";
   let html = real ? `<div class="carimg ${c.driving ? "drive" : ""}"><i></i></div>` : "";
   html += `<div class="car">${real ? "" : CAR_SVG}<div class="cn"><b>${esc(c.name || "Mašina")}</b><small>${c.year ? esc(c.year) + " m. · " : ""}${esc(sub)}</small></div>
