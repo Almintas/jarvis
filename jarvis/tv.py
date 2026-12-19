@@ -380,6 +380,7 @@ WAKE_FAILED = ("Siunčiau įjungimo signalą, bet televizorius neatsibudo. Telev
                "„Įjungti per Wi-Fi“ (Bendrieji → Įrenginiai → TV valdymas; senesniuose – „Mobile TV On“) "
                "ir pabandykite dar kartą.")
 PICKER_WAIT = 7.0  # kiek sekundžių laukti, kol atsidarys YouTube „Kas žiūri?“ langas
+PLAY_CHECK_S = 6.0  # kiek laukti, kol YouTube ryšys praneš, kad paleistas paprašytas video
 PROFILE_SETTLE = 3.0  # po paskyros pasirinkimo, kol YouTube pasiruoš priimti nuorodą į video
 GO3_WAIT = 10.0  # Go3 kraunasi lėčiau: kiek laukti, kol atsiras profilių langas
 GO3_HOME_WAIT = 6.0  # po profilio pasirinkimo, kol Go3 pradės rodyti tiesioginę TV
@@ -438,6 +439,9 @@ class LgTv:
         self.search = search or _youtube_search_list  # (video ID, grojaraščio ID) sąrašas
         self.playlist_items = playlist_items or _youtube_playlist_items
         self.now = now or time.time
+        # Ryšys su YouTube televizoriuje (jarvis/yt_screen.py): žino, kas groja, ir gali paleisti video tiesiai.
+        # Objektas su playing() -> video ID arba None (neprisijungta) ir play(video, playlist, index) -> bool.
+        self.player = None
         state = self.webos._state()
         if self.ip and state.get("env_ip") == self.ip and state.get("found_ip"):
             self._use_ip(str(state["found_ip"]))  # anksčiau rastas naujas adresas
@@ -786,7 +790,8 @@ class LgTv:
         state = self.webos._state().get("yt", {})
         return state if isinstance(state, dict) else {}
 
-    def _youtube_launch(self, video: str, playlist: str = "", index: int | None = None) -> None:
+    def _youtube_launch(self, video: str, playlist: str = "", index: int | None = None,
+                        index_in_list: int | None = None) -> None:
         """Paleidžia video (ir grojaraštį) YouTube programėlėje; jei reikia – pirma „Kas žiūri?“ paskyra."""
         app = APPS["youtube"][0]
         running = self._foreground() == app if (index or video and self.accounts) else False
@@ -805,6 +810,27 @@ class LgTv:
             payload["params"] = {"contentTarget": target}
         if target or not index:
             self.webos.requests([("ssap://system.launcher/launch", payload)])
+        if video:
+            self._ensure_playing(video, playlist, index_in_list)
+
+    def _ensure_playing(self, video: str, playlist: str, pos: int | None) -> None:
+        """YouTube kartais nuorodą praleidžia (pvz. jau atidarytas kitame lange). Jei per YouTube ryšį matome,
+        kad groja ne tai, paleidžiame tiesiai per jį – kaip telefono „Žiūrėti per TV“."""
+        player = self.player
+        if player is None:
+            return
+        try:
+            if player.playing() is None:
+                return  # ryšio su YouTube nėra – pasikliaujame paleidimu
+            deadline = self.clock() + PLAY_CHECK_S
+            while self.clock() < deadline:
+                if player.playing() == video:
+                    return
+                self.webos.sleep(0.5)
+            log.info("YouTube nepaleido %s po paleidimo – leidžiu per YouTube ryšį.", video)
+            player.play(video, playlist, pos)
+        except Exception as exc:  # pagalba, ne priežastis nutraukti komandą
+            log.warning("YouTube ryšys: %s", exc)
 
     def _remember_play(self, query: str, video: str, playlist: str = "", pos: int = 0) -> None:
         yt = self._yt()
@@ -853,7 +879,7 @@ class LgTv:
             if not items or not 0 <= pos < len(items):
                 raise ToolError("Tai buvo paskutinė grojaraščio daina." if step > 0 else
                                 "Tai pirma grojaraščio daina.")
-            self._youtube_launch(items[pos], yt["playlist"])
+            self._youtube_launch(items[pos], yt["playlist"], index_in_list=pos)
             self._remember_play(yt.get("query", ""), items[pos], yt["playlist"], pos)
             return "Kita daina." if step > 0 else "Ankstesnė daina."
         history = [h for h in yt.get("history", []) if isinstance(h, str)]

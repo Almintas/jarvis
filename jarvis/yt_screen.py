@@ -66,6 +66,7 @@ class YouTubeScreen:
         self.need_code = False
         self._code: str | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
+        self._api = None  # prisijungęs YouTube ryšys (komandoms)
         self._wake: asyncio.Event | None = None
 
     # ---------- viešai ----------
@@ -82,6 +83,28 @@ class YouTubeScreen:
         self._code = re.sub(r"\D", "", code)
         if self._loop and self._wake:
             self._loop.call_soon_threadsafe(self._wake.set)
+
+    def playing(self) -> str | None:
+        """Ką YouTube televizoriuje rodo dabar (video ID, „“ – nieko), None – ryšio nėra."""
+        if self.status != "prijungta" or self._api is None:
+            return None
+        with self.lock:
+            return str(self.now.get("video") or "")
+
+    def play(self, video: str, playlist: str = "", index: int | None = None, timeout: float = 8.0) -> bool:
+        """Paleidžia video (ir grojaraštį) per YouTube ryšį – kaip telefono „Žiūrėti per TV“."""
+        api, loop = self._api, self._loop
+        if api is None or loop is None:
+            return False
+        params: dict[str, Any] = {"videoId": video, "currentTime": "0"}
+        if playlist:
+            params["listId"] = playlist
+            if index is not None:
+                params["currentIndex"] = str(index)
+        fut = asyncio.run_coroutine_threadsafe(api._command("setPlaylist", params), loop)
+        ok = bool(fut.result(timeout))
+        self.note("jarvis", f"YouTube ryšiu: paleisti {video}" + (" iš grojaraščio" if playlist else ""))
+        return ok
 
     def snapshot(self) -> dict:
         with self.lock:
@@ -158,10 +181,14 @@ class YouTubeScreen:
                             await self._sleep(RETRY_S)
                             continue
                     self._save(api)
+                    self._api = api
                     self.status = "prijungta"
                     self.note("tv", "Prisijungta prie YouTube televizoriuje: matysiu, kas groja")
                     await api.get_now_playing()
-                    await api.subscribe()  # laukia, kol ryšys nutrūks
+                    try:
+                        await api.subscribe()  # laukia, kol ryšys nutrūks
+                    finally:
+                        self._api = None
                     self.status = "ryšys nutrūko, jungiamasi iš naujo"
             except Exception as exc:
                 log.debug("YouTube ekranas: %s", exc)
@@ -194,7 +221,7 @@ class YouTubeScreen:
                 self.note("error", "YouTube kodas netiko. Patikrinkite jį televizoriuje ir įveskite dar kartą.")
         self.need_code = True
         self.status = "reikia susieti"
-        await self._sleep(RETRY_S)
+        await self._sleep(RETRY_S * 4)  # kodo laukiame ilgiau, DIAL bandome rečiau
 
     async def _sleep(self, seconds: float) -> None:
         assert self._wake is not None

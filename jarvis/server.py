@@ -349,6 +349,13 @@ def create_app(
                     accounts=settings.tv_youtube_accounts, go3_profiles=settings.tv_go3_profiles,
                     go3_channels=settings.tv_go3_channels)
     data_dir = settings.data_dir or settings.log_file.parent / "data"
+    if not in_cloud and settings.tv_ip and isinstance(tv, LgTv) and tv.player is None and \
+            os.environ.get("JARVIS_TV_YOUTUBE_LINK", "1").strip().lower() not in ("0", "ne", "false"):
+        # YouTube ryšys su televizoriumi: Jarvis žino, kas groja, ir paleidžia video, jei nuoroda praleista
+        from .yt_screen import YouTubeScreen
+
+        tv.player = YouTubeScreen(data_dir / "youtube_screen.json", tv.ip)
+        tv.player.start()
     # Kompiuterio būklė („kaip kompiuteris?“) ir įspėjimai fone (diskas, temperatūra, baterija, Defender)
     health = health or PcHealth(SystemProbe(settings.health_lhm_url), daily.announcer, log,
                                 settings.health_check_min, settings.health_cpu_max, settings.health_gpu_max,

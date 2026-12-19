@@ -471,7 +471,9 @@ class RealTv:
         from .yt_screen import YouTubeScreen
 
         # Ką YouTube televizoriuje rodo iš tiesų (video, pavadinimas, vieta), net jei pasirinkta pulteliu
-        self.youtube = YouTubeScreen(data_dir / "youtube_screen.json", settings.tv_ip, note=self.note)
+        self.youtube = YouTubeScreen(data_dir / "youtube_screen.json", self.tv.ip, note=self.note)
+        self.tv.player = self.youtube  # jei YouTube nuorodą praleido – paleidžiama tiesiai per YouTube ryšį
+        self.shot_dir = data_dir / "testenv"
         self.shot: bytes = b""
         self.shot_at = 0.0
         self.shot_n = 0
@@ -558,6 +560,7 @@ class RealTv:
 
     def capture(self) -> str:
         """Ekrano nuotrauka (webOS tv/executeOneShot). Daug LG ją leidžia tik televizijai, ne programėlėms."""
+        self.webos.quiet.on = True  # nuotraukos žurnale nerodomos – tik triukšmas
         try:
             res = self.webos.requests([("ssap://tv/executeOneShot", None)])[0]
             uri = str(res.get("imageUri", ""))
@@ -571,12 +574,18 @@ class RealTv:
                 self.shot, self.shot_error = r.content, ""
                 self.shot_at = time.time()
                 self.shot_n += 1
-            self.note("tv", "Ekrano nuotrauka gauta")
+            try:  # paskutinė nuotrauka diske: data/testenv/ekranas.jpg (patogu, kai reikia parodyti, kas buvo)
+                self.shot_dir.mkdir(parents=True, exist_ok=True)
+                (self.shot_dir / "ekranas.jpg").write_bytes(r.content)
+            except OSError:
+                pass
             return ""
         except Exception as exc:
             with self.lock:
                 self.shot_error = f"Šis televizorius ekrano nuotraukos nedavė ({exc})."
             return self.shot_error
+        finally:
+            self.webos.quiet.on = False
 
     # ---------- pultelis puslapyje ----------
     def press(self, name: str, source: str = "remote") -> None:

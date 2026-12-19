@@ -745,3 +745,29 @@ def test_youtube_search_list_parses_videos_and_playlists():
              '"watchEndpoint":{"videoId":"FFFFFFFFFFF","playlistId":"PL1234567890ab","index":2} '
              '"watchEndpoint":{"videoId":"EEEEEEEEEEE","playlistId":"PL1234567890ab","index":1}')
     assert youtube_playlist_items("PL1234567890ab", lambda url: page2) == ["EEEEEEEEEEE", "FFFFFFFFFFF"]
+
+
+class FakePlayer:
+    def __init__(self, now):
+        self.now = now
+        self.played = []
+
+    def playing(self):
+        return self.now
+
+    def play(self, video, playlist="", index=None):
+        self.played.append((video, playlist, index))
+        self.now = video
+        return True
+
+
+@pytest.mark.parametrize("now,expect", [
+    (None, []),                       # YouTube ryšio nėra – tik paleidimas, kaip anksčiau
+    ("dQw4w9WgXcQ", []),              # nuoroda suveikė
+    ("OTHER000000", [("dQw4w9WgXcQ", "", None)]),  # nuoroda praleista – paleidžiama per YouTube ryšį
+])
+def test_youtube_falls_back_to_lounge_when_link_is_ignored(tmp_path, now, expect):
+    tv, fake, _ = make_tv(tmp_path)
+    tv.player = FakePlayer(now)
+    assert tv.run("youtube", "Believer").startswith("Paleidžiu YouTube televizoriuje")
+    assert tv.player.played == expect
