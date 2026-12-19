@@ -419,7 +419,8 @@ class LgTv:
                  port_open: Callable[[str, int], bool] | None = None, clock: Callable[[], float] | None = None,
                  find_ip: Callable[[str, str], str] | None = None,
                  search: Callable[[str, bool], list[tuple[str, str]]] | None = None,
-                 playlist_items: Callable[[str], list[str]] | None = None, now: Callable[[], float] | None = None):
+                 playlist_items: Callable[[str], list[str]] | None = None, now: Callable[[], float] | None = None,
+                 title_of: Callable[[str, str], str] | None = None):
         self.ip = ip.strip()
         self.env_ip = self.ip  # .env JARVIS_TV_IP; tikras adresas gali pasikeisti (DHCP)
         self.accounts = _split_names(accounts)
@@ -438,6 +439,7 @@ class LgTv:
         self.find_ip = find_ip or find_tv_ip
         self.search = search or _youtube_search_list  # (video ID, grojaraščio ID) sąrašas
         self.playlist_items = playlist_items or _youtube_playlist_items
+        self.title_of = title_of or _youtube_title  # (video, grojaraštis) -> pavadinimas atsakymui; „“ – nežinoma
         self.now = now or time.time
         # Ryšys su YouTube televizoriuje (jarvis/yt_screen.py): žino, kas groja, ir gali paleisti video tiesiai.
         # Objektas su playing() -> video ID arba None (neprisijungta) ir play(video, playlist, index) -> bool.
@@ -856,14 +858,35 @@ class LgTv:
                     break
         elif value:
             video = self.find_video(value) or ""
+        if plist and not video:  # naujas paieškos formatas duoda tik grojaraštį – imame jo pirmą dainą
+            items = self.playlist_items(plist)
+            video = items[0] if items else ""
+        title = self._title(video, plist) if video or plist else ""
+        named = f"„{title}“" if title else value
+        player = self.player
+        if video and not index and player is not None and self._yt().get("playlist", "") == plist:
+            try:
+                same = player.playing() == video
+            except Exception:
+                same = False
+            if same:  # tas pats jau groja – nieko nekeičiame, tik pasakome
+                self._remember_play(value, video, plist)
+                return f"Televizoriuje tai jau groja: {named}."
         self._youtube_launch(video, plist, index)
         if video or plist:
             self._remember_play(value, video, plist)
             what = "grojaraštį" if plist else ""
-            return f"Paleidžiu YouTube televizoriuje{who}: {(what + ' ') if what else ''}{value}."
+            return f"Paleidžiu YouTube televizoriuje{who}: {(what + ' ') if what else ''}{named}."
         if value:
             return f"YouTube neradau „{value}“, tik atidariau YouTube televizoriuje{who}."
         return f"Atidarau YouTube televizoriuje{who}."
+
+    def _title(self, video: str, playlist: str) -> str:
+        try:
+            return (self.title_of(video, playlist) or "").strip()
+        except Exception as exc:  # pavadinimas – tik patogumui
+            log.debug("YouTube pavadinimas: %s", exc)
+            return ""
 
     def _youtube_step(self, step: int) -> str:
         """„Kita daina“ / „ankstesnė daina“: kitas grojaraščio įrašas arba kitas paieškos rezultatas."""
@@ -1292,6 +1315,24 @@ def _youtube_playlist_items(playlist: str) -> list[str]:
     except Exception as exc:
         log.warning("YouTube grojaraštis: %s", exc)
         return []
+
+
+_META_TITLE = re.compile(r'<meta (?:name|property)="(?:og:)?title" content="([^"]+)"')
+
+
+def youtube_title(video: str, playlist: str, fetch: Callable[[str], str]) -> str:
+    """Grojaraščio arba video pavadinimas iš YouTube puslapio (oEmbed neveikia video, kurių neleidžiama įterpti)."""
+    import html as htmlmod
+
+    page = fetch(YOUTUBE_PLAYLIST.format(id=playlist) if playlist else f"https://www.youtube.com/watch?v={video}")
+    m = _META_TITLE.search(page)
+    return htmlmod.unescape(m.group(1)).strip() if m else ""
+
+
+def _youtube_title(video: str, playlist: str = "") -> str:
+    from .tools.chrome import _default_fetch
+
+    return youtube_title(video, playlist, _default_fetch)
 
 
 def _youtube_first(query: str) -> str | None:

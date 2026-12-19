@@ -636,7 +636,7 @@ class _NoApps:
 
 class TestBench:
     def __init__(self, fake, data_dir: Path, find_video: Callable[[str], str | None] | None = None,
-                 search=None, playlist_items=None, brain=None, tv: LgTv | None = None):
+                 search=None, playlist_items=None, brain=None, tv: LgTv | None = None, title_of=None):
         self.log_dir = data_dir / "testenv" if tv is not None else data_dir
         self.fake = fake  # FakeTv arba RealTv: žurnalas, būsena, pultelis
         self.data_dir = data_dir
@@ -658,7 +658,7 @@ class TestBench:
         webos = WebOS("127.0.0.1", key_file,
                       link=lambda ip: WebSocketLink(ip if "://" in ip else f"ws://127.0.0.1:{port}"))
         extra = {k: v for k, v in (("find_video", find_video), ("search", search),
-                                   ("playlist_items", playlist_items)) if v}
+                                   ("playlist_items", playlist_items), ("title_of", title_of)) if v}
         self.tv = LgTv("127.0.0.1", FAKE_MAC, data_dir=data_dir, kind="webos", webos=webos,
                        wake=lambda mac: fake.wake(), port_open=lambda ip, p: fake.online,
                        arp=lambda ip: FAKE_MAC, find_ip=lambda mac, near: "", accounts=fake.accounts,

@@ -92,7 +92,7 @@ def make_tv(tmp_path, fake=None, **kw):
               webos=WebOS("192.168.1.60", tmp_path / "lg_tv.json", link=fake, sleep=sleep),
               wake=woken.append, find_video=lambda q: "dQw4w9WgXcQ", arp=lambda ip: "A8:23:FE:12:34:56",
               port_open=lambda ip, port: fake.online, clock=lambda: now[0],
-              **{"find_ip": lambda mac, near: ""} | kw)
+              **{"find_ip": lambda mac, near: "", "title_of": lambda v, p: ""} | kw)
     return tv, fake, woken
 
 
@@ -763,11 +763,33 @@ class FakePlayer:
 
 @pytest.mark.parametrize("now,expect", [
     (None, []),                       # YouTube ryšio nėra – tik paleidimas, kaip anksčiau
-    ("dQw4w9WgXcQ", []),              # nuoroda suveikė
+    ("", []),                         # nuoroda suveikė (ryšys praneša apie video paleidus)
     ("OTHER000000", [("dQw4w9WgXcQ", "", None)]),  # nuoroda praleista – paleidžiama per YouTube ryšį
 ])
 def test_youtube_falls_back_to_lounge_when_link_is_ignored(tmp_path, now, expect):
     tv, fake, _ = make_tv(tmp_path)
     tv.player = FakePlayer(now)
+    if now == "":
+        tv.webos.link = lambda ip, fake=fake, player=tv.player: (setattr(player, "now", "dQw4w9WgXcQ"), fake(ip))[1]
     assert tv.run("youtube", "Believer").startswith("Paleidžiu YouTube televizoriuje")
     assert tv.player.played == expect
+
+
+def test_youtube_reply_names_what_was_found_and_does_not_restart_same(tmp_path):
+    tv, fake, _ = make_tv(tmp_path, search=lambda q, pl: [("", "PLxmas")], playlist_items=lambda p: ["FIRSTVIDEO1"],
+                          title_of=lambda v, p: "Top Christmas Songs" if p else "")
+    out = tv.run("youtube_playlist", "populiariausių kalėdinių dainų")
+    assert out == "Paleidžiu YouTube televizoriuje: grojaraštį „Top Christmas Songs“."
+    launch = [m for m in fake.sent if m.get("uri") == "ssap://system.launcher/launch"][-1]
+    assert launch["payload"]["params"]["contentTarget"] == "v=FIRSTVIDEO1&list=PLxmas"  # ir pirma daina, ne tik sąrašas
+    tv.player = FakePlayer("FIRSTVIDEO1")
+    before = len(fake.sent)
+    assert tv.run("youtube_playlist", "kalėdinės dainos") == "Televizoriuje tai jau groja: „Top Christmas Songs“."
+    assert not [m for m in fake.sent[before:] if m.get("uri") == "ssap://system.launcher/launch"]
+
+
+def test_youtube_title_from_page():
+    from jarvis.tv import youtube_title
+
+    page = '<meta name="title" content="Mariah Carey - All I Want For Christmas Is You &amp; more">'
+    assert youtube_title("aAkMkVFwAoo", "", lambda url: page) == "Mariah Carey - All I Want For Christmas Is You & more"

@@ -233,10 +233,7 @@ class YouTubeScreen:
 
 
 def youtube_title(video: str) -> str:
-    """Video pavadinimas per YouTube oEmbed (be rakto)."""
-    import httpx
+    """Video pavadinimas iš YouTube puslapio (tas pats kelias kaip paieška, todėl veikia ir su antivirusine)."""
+    from .tv import _youtube_title
 
-    r = httpx.get("https://www.youtube.com/oembed", params={"url": f"https://www.youtube.com/watch?v={video}",
-                                                             "format": "json"}, timeout=6)
-    r.raise_for_status()
-    return str(r.json().get("title", ""))
+    return _youtube_title(video)

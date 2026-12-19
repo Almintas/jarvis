@@ -25,7 +25,8 @@ def bench(tmp_path, monkeypatch):
     fake = te.FakeTv(port, ["Almintas", "Ingrida"], ["Almintas", "Ingrida", "Vaikai"], ["LRT", "LRT Plius", "TV3", "LNK"])
     server = te.serve_tv(fake, port)
     b = te.TestBench(fake, tmp_path, find_video=lambda q: "AAAAAAAAAAA",
-                     search=lambda q, pl: [("AAAAAAAAAAA", ""), ("BBBBBBBBBBB", "")], playlist_items=lambda p: [])
+                     search=lambda q, pl: [("AAAAAAAAAAA", ""), ("BBBBBBBBBBB", "")], playlist_items=lambda p: [],
+                     title_of=lambda v, p: "")
     yield b
     server.shutdown()
 
