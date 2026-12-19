@@ -371,7 +371,35 @@ def test_youtube_account_by_name_moves_right_and_selects(tmp_path):
     fake.pressed.clear()
     tv.run("youtube_account", "Almintą")
     assert fake.pressed == ["LEFT"] * 4 + ["ENTER"]
-    assert "ssap://system.launcher/launch" not in fake.uris()  # YouTube jau atidarytas
+    # jau atidarytas YouTube paleidžiamas iš naujo, kad atsirastų „Kas žiūri?“ langas
+    uris = fake.uris()
+    assert uris.index("ssap://system.launcher/close") + 1 == uris.index("ssap://system.launcher/launch")
+
+
+def test_youtube_with_account_picks_profile_then_plays(tmp_path):
+    """„Pasirink Almintas paskyrą ir paleisk kalėdines dainas“: paskyra, tada video, viena komanda."""
+    tv, fake, _ = make_tv(tmp_path, accounts="Almintas, Ingrida")  # YouTube jau atidarytas
+    assert tv.run("youtube", "kalėdinės dainos", account="Ingridos") == \
+        "Paleidžiu YouTube televizoriuje („Ingrida“): kalėdinės dainos."
+    uris = fake.uris()
+    assert uris.index("ssap://system.launcher/close") < uris.index("ssap://system.launcher/launch")
+    assert fake.pressed == ["LEFT"] * 4 + ["RIGHT", "ENTER"]
+    assert fake.sent[-1]["payload"]["params"] == {"contentTarget": "v=dQw4w9WgXcQ"}
+    assert json.loads((tmp_path / "lg_tv.json").read_text())["youtube_account"] == 2
+    with pytest.raises(ToolError, match="Almintas, Ingrida"):
+        tv.run("youtube", "dainos", account="Petras")
+
+
+@pytest.mark.parametrize("text,value,account", [
+    ("per televizorių pasirink almintas brūzas akantą ir paleisk kleidinės dainas.", "kleidinės dainas", "almintas"),
+    ("per televizorios YouTube pasirink paskerą alvintas brūzas ir paleis kalėdinės dainas.", "kalėdinės dainas",
+     "alvintas"),
+    ("televizoriuje pasirink Ingridos paskyrą ir paleisk Believer", "Believer", "Ingridos"),
+])
+def test_match_account_and_song(tmp_path, text, value, account):
+    tv, _, _ = make_tv(tmp_path, accounts="Almintas,Ingrida")
+    assert tv.match(text) == ("lg_tv", {"action": "youtube", "value": value, "amount": 0, "account": account})
+    assert tv.account_index(account) is not None
 
 
 def test_youtube_account_by_number_opens_youtube_first(tmp_path):
@@ -406,6 +434,7 @@ def test_remote_button(tmp_path):
     ("Jarvis, YouTube Ingrida paskyra", "Ingrida"),
     ("televizoriuje pasirink antrą paskyrą", "antrą"),
     ("pasirink Almintą", "Almintą"),
+    ("įjunk televizorių ir pasirink Ingridos paskyrą", "Ingridos"),
     ("youtube profilis Almintas", "Almintas"),
 ])
 def test_match_youtube_account(tmp_path, text, value):

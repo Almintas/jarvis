@@ -474,7 +474,7 @@ class LgTv:
         self.webos._save(found_ip=found, env_ip=self.env_ip)
         return self._reachable()
 
-    def run(self, action: str, value: str = "", amount: int = 0) -> str:
+    def run(self, action: str, value: str = "", amount: int = 0, account: str = "") -> str:
         if not self.configured:
             raise ToolError(SETUP)
         if action == "on":
@@ -485,21 +485,21 @@ class LgTv:
             # greitas patikrinimas (~2 s) vietoj ilgo WebSocket laukimo, kai televizorius akivaizdžiai išjungtas
             log.info("Televizorius išjungtas, žadinu Wake-on-LAN prieš „%s“.", action)
             self.wake_and_wait()
-            return self._dispatch(action, value, amount)
+            return self._dispatch(action, value, amount, account)
         try:
-            return self._dispatch(action, value, amount)
+            return self._dispatch(action, value, amount, account)
         except ToolError as exc:
             # „Įjunk televizorių ir YouTube“: televizorius dar išjungtas – pažadiname ir kartojame
             if str(exc) != OFF or not can_wake:
                 raise
             log.info("Televizorius nepasiekiamas, žadinu Wake-on-LAN ir kartoju „%s“.", action)
         self.wake_and_wait()
-        return self._dispatch(action, value, amount)
+        return self._dispatch(action, value, amount, account)
 
-    def _dispatch(self, action: str, value: str, amount: int) -> str:
+    def _dispatch(self, action: str, value: str, amount: int, account: str = "") -> str:
         if self._is_netcast():
             return self._run_netcast(action, amount)
-        return self._run_webos(action, value, amount)
+        return self._run_webos(action, value, amount, account)
 
     def _reachable(self) -> bool:
         ports = {"netcast": (8080,), "webos": (3001, 3000)}.get(self.kind, (3001, 3000, 8080))
@@ -548,7 +548,7 @@ class LgTv:
         close = difflib.get_close_matches(wanted, list(apps), n=1, cutoff=0.75)
         return apps[close[0]] if close else None
 
-    def _run_webos(self, action: str, value: str, amount: int) -> str:
+    def _run_webos(self, action: str, value: str, amount: int, account: str = "") -> str:
         if action == "go3":
             self._go3_open(restart=False)
             return "Atidarau Go3 televizoriuje."
@@ -614,20 +614,25 @@ class LgTv:
             self.webos.requests([("ssap://system.launcher/launch", {"id": app[0]})])
             return f"Atidarau {app[1]} televizoriuje."
         if action == "youtube":
+            index = self._account_or_fail(account) if account else None
             video = self.find_video(value) if value else None
             payload: dict[str, Any] = {"id": APPS["youtube"][0]}
-            if video and self.accounts and self._foreground() != APPS["youtube"][0]:
-                # YouTube dar neatidarytas: pirmiausia rodo „Kas žiūri?“, o ten nuoroda į video pasimeta.
-                # Atidarome YouTube, pasirenkame paskyrą (paskutinę naudotą arba pirmą) ir tik tada leidžiame video.
-                self.webos.requests([("ssap://system.launcher/launch", {"id": APPS["youtube"][0]})])
-                self.webos.sleep(PICKER_WAIT)
-                self._press_profile(self._last("youtube_account"), 4)
+            running = self._foreground() == APPS["youtube"][0] if (index or video and self.accounts) else False
+            if index or (video and self.accounts and not running):
+                # YouTube paleistas iš naujo rodo „Kas žiūri?“, o ten nuoroda į video pasimeta.
+                # Pirmiausia pasirenkame paskyrą (paprašytą, paskutinę naudotą arba pirmą), tik tada leidžiame video.
+                self._open_youtube_picker(running)
+                self._press_profile(index or self._last("youtube_account"), 4)
+                if index:
+                    self.webos._save(youtube_account=index)
                 self.webos.sleep(PROFILE_SETTLE)
             if video:
                 payload["contentId"] = video
                 payload["params"] = {"contentTarget": f"v={video}"}
-            self.webos.requests([("ssap://system.launcher/launch", payload)])
-            return f"Paleidžiu YouTube televizoriuje: {value}." if video else "Atidarau YouTube televizoriuje."
+            if video or not index:
+                self.webos.requests([("ssap://system.launcher/launch", payload)])
+            who = f" ({self._account_name(index)})" if index else ""
+            return f"Paleidžiu YouTube televizoriuje{who}: {value}." if video else f"Atidarau YouTube televizoriuje{who}."
         raise ToolError("Šios komandos televizorius nepalaiko.")
 
     # ---------------- Go3 ----------------
@@ -751,22 +756,41 @@ class LgTv:
             stem = first[:max(4, len(first) - 2)]
             if stem and any(w.startswith(stem) or w == first for w in words):
                 return i
+        for i, name in enumerate(names, 1):  # kreivai išgirstas vardas: „Alvintas“ -> Almintas
+            first = plain(name.split()[0]) if name.split() else ""
+            if len(first) >= 5 and any(len(w) >= 5 and w[0] == first[0] and
+                                       difflib.SequenceMatcher(None, w, first).ratio() >= 0.8 for w in words):
+                return i
         return None
 
-    def _pick_account(self, value: str) -> str:
-        if self.go3_profiles and self.account_index(value) is None and \
-                self.account_index(value, self.go3_profiles) is not None:
-            return self._go3_profile(value)  # „pasirink Ingridos paskyrą“, kai toks vardas yra tik Go3
+    def _account_or_fail(self, value: str) -> int:
         index = self.account_index(value)
         if index is None:
             if self.accounts:
                 raise ToolError(f"Neradau paskyros „{value}“. Yra: {', '.join(self.accounts)}.")
             raise ToolError("Nežinau paskyrų vardų. Sakykite, kelintą paskyrą pasirinkti, pvz. „pasirink antrą "
                             "paskyrą“, arba įrašykite JARVIS_TV_YOUTUBE_ACCOUNTS į .env.")
-        app = self.webos.requests([("ssap://com.webos.applicationManager/getForegroundAppInfo", None)])[0]
-        if app.get("appId") != APPS["youtube"][0]:
-            self.webos.requests([("ssap://system.launcher/launch", {"id": APPS["youtube"][0]})])
-            self.webos.sleep(PICKER_WAIT)
+        return index
+
+    def _account_name(self, index: int) -> str:
+        return f"„{self.accounts[index - 1]}“" if index <= len(self.accounts) else f"{index}-a paskyra"
+
+    def _open_youtube_picker(self, running: bool) -> None:
+        """„Kas žiūri?“ langas rodomas tik paleidus YouTube, todėl jau atidarytą YouTube uždarome ir paleidžiame
+        iš naujo (kitaip mygtukų paspaudimai nueina į rodomą video, ne į paskyrų sąrašą)."""
+        calls: list[tuple[str, dict | None]] = []
+        if running:
+            calls.append(("ssap://system.launcher/close", {"id": APPS["youtube"][0]}))
+        calls.append(("ssap://system.launcher/launch", {"id": APPS["youtube"][0]}))
+        self.webos.requests(calls)
+        self.webos.sleep(PICKER_WAIT)
+
+    def _pick_account(self, value: str) -> str:
+        if self.go3_profiles and self.account_index(value) is None and \
+                self.account_index(value, self.go3_profiles) is not None:
+            return self._go3_profile(value)  # „pasirink Ingridos paskyrą“, kai toks vardas yra tik Go3
+        index = self._account_or_fail(value)
+        self._open_youtube_picker(self._foreground() == APPS["youtube"][0])
         # Pirma į patį kairį kraštą, tada į reikiamą paskyrą ir patvirtinti
         self._press_profile(index, 4)
         self.webos._save(youtube_account=index)  # kitą kartą „Kas žiūri?“ pasirenkama ta pati paskyra
@@ -819,8 +843,11 @@ class LgTv:
             "veiksmus atlik šiuo įrankiu televizoriuje, ne kompiuterio naršyklėje.",
             {"action": {"type": "string", "enum": ACTIONS},
              "value": {"type": "string", "description": "Programa, paieška, įvestis ar tekstas; kitaip tuščia"},
-             "amount": {"type": "integer", "description": "Žingsniai ar garsumas; kitaip 0"}},
-            lambda a: self.run(str(a.get("action", "status")), str(a.get("value", "") or ""), int(a.get("amount", 0) or 0)),
+             "amount": {"type": "integer", "description": "Žingsniai ar garsumas; kitaip 0"},
+             "account": {"type": "string", "description": "Tik su youtube: kurią YouTube paskyrą pasirinkti prieš "
+                                                          "paleidžiant (vardas ar eilės numeris); kitaip tuščia"}},
+            lambda a: self.run(str(a.get("action", "status")), str(a.get("value", "") or ""), int(a.get("amount", 0) or 0),
+                               str(a.get("account", "") or "")),
         )
 
     # ---- greitos komandos ----
@@ -950,13 +977,21 @@ class LgTv:
         return act("go3")
 
     def _match_account(self, words: list[str], toks: list[tuple[str, str]], tv: bool):
-        """„pasirink Ingridos paskyrą“, „YouTube antra paskyra“, „televizoriuje pasirink Almintą“."""
-        about_account = any(w.startswith(("paskyr", "profil", "akaunt", "account")) for w in words)
+        """„pasirink Ingridos paskyrą“, „YouTube antra paskyra“, „televizoriuje pasirink Almintą“,
+        „per televizorių pasirink Almintas paskyrą ir paleisk kalėdines dainas“ (paskyra + paieška)."""
+        about_account = any(w.startswith(ACCOUNT_WORDS) for w in words)
         youtube = any(w.startswith("youtub") or w in ("jutub", "jutuba", "jutube") for w in words)
         choose = any(w.startswith(("pasirink", "rinkis", "isrink")) for w in words)
-        skip = ("paskyr", "profil", "akaunt", "account", "youtub", "pasirink", "rinkis", "isrink")
-        cands = [(o, p) for o, p in toks if not p.startswith(skip) and (
-            self.account_index(o) is not None or (not youtube and self.account_index(o, self.go3_profiles) is not None))]
+        # „... ir paleisk kalėdines dainas“: paieška po paleidimo veiksmažodžio
+        skip = ACCOUNT_WORDS + ("youtub", "pasirink", "rinkis", "isrink")
+
+        def is_cand(o: str, p: str) -> bool:
+            return not p.startswith(skip) and (self.account_index(o) is not None or (
+                not youtube and self.account_index(o, self.go3_profiles) is not None))
+
+        first = next((i for i, (o, p) in enumerate(toks) if is_cand(o, p)), len(toks))
+        play = next((i for i, w in enumerate(words) if w in PLAY_VERBS and i > first), len(words))
+        cands = [(o, p) for o, p in toks[:play] if is_cand(o, p)]
         names = [o for o, p in cands if not p.isdigit() and not p.startswith(tuple(ORDINALS))]
         if about_account and cands and (tv or youtube or choose):
             value = (names or [o for o, _ in cands])[0]
@@ -964,9 +999,17 @@ class LgTv:
             value = names[0]
         else:
             return None
+        value = value.strip(" ,.?!")
         # vardas yra tik tarp Go3 profilių – renkamės Go3 profilį
         go3 = not youtube and names and self.account_index(value) is None
-        return "lg_tv", {"action": "go3_profile" if go3 else "youtube_account", "value": value.strip(" ,.?!"), "amount": 0}
+        query = [o for o, p in toks[play + 1:] if p not in STOP | ON_VERBS | FIND_VERBS and not is_tv_word(p)
+                 and not p.startswith("youtub") and p not in ("jutub", "jutuba", "jutube", "tv")]
+        while query and plain(query[0]) in ("ir", "ta"):
+            query.pop(0)
+        if query and not go3:
+            return "lg_tv", {"action": "youtube", "value": " ".join(query).strip(" ,.?!"), "amount": 0,
+                             "account": value}
+        return "lg_tv", {"action": "go3_profile" if go3 else "youtube_account", "value": value, "amount": 0}
 
 
 def _steps(words: list[str]) -> int:
@@ -1029,4 +1072,7 @@ FIND_VERBS = {"surask", "rask", "ieskok", "parodyk", "rodyk", "pastatyk", "uzlei
 # Žodžiai, rodantys, kad norima vaizdo įrašo („paleisk ... video per televizorių“)
 MEDIA_WORDS = ("video", "vaizdo", "klip", "dain", "filmuk", "irasa", "irasas")
 # Ne paieškos žodžiai prieš „YouTube“ ar be jo
+# „paskyrą“, ir kreivai išgirsta: „paskerą“, „akantą“
+ACCOUNT_WORDS = ("paskyr", "pasker", "paskir", "profil", "akaunt", "akant", "akount", "account")
+PLAY_VERBS = {"paleisk", "paleis", "pales", "paleist", "paleisti", "uzleisk", "leisk", "pastatyk", "ijunk"}
 QUERY_SKIP = ON_VERBS | FIND_VERBS | STOP | {"ir", "ta", "dabar", "ten", "kokia", "koki", "kazkoki"}
