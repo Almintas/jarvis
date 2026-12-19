@@ -111,6 +111,16 @@ Jarvis veikia ir mašinoje su Android Auto (pvz. Audi A6 2016 su MMI ir „Audi 
 - **Kuras ir rida.** Jarvis mašinos ekrane paprašo leidimo skaityti kurą ir ridą ir rodo juos, jei mašina juos per Android Auto teikia. Daug senesnių mašinų (ir 2016 m. MMI greičiausiai) jų neteikia: tada matysite tik modelį, važiavimą ir vietą.
 - **Jarvis mašinos ekrane.** Mašinos ekrane yra Jarvio programėlė: būsena („klausausi“, „galvoju“), ką išgirdo, ką atsakė, mašinos duomenys ir didelis mygtukas **Kalbėti**. Balsas eina pro mašinos kolonėles, o „Jarvis“ girdimas kaip ir visada – telefono mikrofonu. Jei Jarvis telefone išjungtas, pirmiausia įjunkite jį telefone (Android neleidžia įjungti mikrofono iš fono).
 
+### OBDeleven: daugiau mašinos duomenų
+
+Jei turite OBDeleven adapterį (Gen2 ar Pro 3), Jarvis per Bluetooth skaito variklio bloką: kurą, ridą, variklio temperatūrą, akumuliatoriaus įtampą, lauko temperatūrą ir variklio klaidų skaičių. Tai tik skaitymas (standartinės OBD-II užklausos), nieko mašinoje nekeičia ir OBDeleven paskyros ar kreditų nereikia.
+
+1. Įkiškite OBDeleven į OBD lizdą ir užveskite variklį.
+2. **Uždarykite OBDeleven programėlę** (adapteris vienu metu kalba tik su viena programėle).
+3. Jarvio nustatymuose paspauskite **Rasti OBDeleven ir patikrinti** ir leiskite Bluetooth („Netoliese esantys įrenginiai“). Po kelių sekundžių pamatysite nuskaitytas reikšmes.
+
+Toliau Jarvis skaito adapterį pats, kas minutę, kai telefonas prijungtas prie mašinos per Android Auto, ir siunčia reikšmes kompiuteriui: HUD skydelyje atsiranda „Variklis“, „Akumuliat.“, „Lauke“ ir klaidų eilutė, o kompiuteriui galima sakyti „ar yra klaidų mašinoje?“, „kokia akumuliatoriaus įtampa?“.
+
 ### Kaip įjungti Jarvį mašinos ekrane
 
 Jarvis įdiegtas ne iš Play parduotuvės, todėl Android Auto jį rodo tik įjungus kūrėjo režimą (vieną kartą):

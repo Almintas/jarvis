@@ -139,6 +139,13 @@ class CarInfoIn(BaseModel):
     fuel_pct: float | None = Field(default=None, ge=0, le=100)
     range_km: float | None = Field(default=None, ge=0, le=5000)
     odometer_km: float | None = Field(default=None, ge=0, le=5_000_000)
+    # OBDeleven (OBD-II iš variklio bloko)
+    coolant_c: float | None = Field(default=None, ge=-60, le=200)
+    rpm: float | None = Field(default=None, ge=0, le=20_000)
+    speed_kmh: float | None = Field(default=None, ge=0, le=400)
+    voltage: float | None = Field(default=None, ge=0, le=40)
+    ambient_c: float | None = Field(default=None, ge=-60, le=80)
+    dtc_count: int | None = Field(default=None, ge=0, le=127)
 
 
 class CarLocationIn(BaseModel):

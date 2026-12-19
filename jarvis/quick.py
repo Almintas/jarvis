@@ -46,7 +46,8 @@ _add("notifications", {"enabled": True},
 _add("car_status", {},
      "kur masina", "kur mano masina", "kur pastaciau masina", "kur palikau masina", "kur pastatyta masina",
      "kur stovi masina", "kiek kuro", "kiek kuro masinoje", "kiek liko kuro", "kokia mano masina",
-     "masinos bukle", "kaip masina", "kokia masinos rida", "kiek kilometru nuvaziavo masina")
+     "masinos bukle", "kaip masina", "kokia masinos rida", "kiek kilometru nuvaziavo masina",
+     "ar yra klaidu masinoje", "masinos klaidos", "akumuliatoriaus itampa", "kokia akumuliatoriaus itampa")
 _add("find_phone", {},
      "surask telefona", "rask telefona", "kur mano telefonas", "kur telefonas", "kur padejau telefona",
      "paskambink i telefona", "paskambink i mano telefona", "suskambink telefona", "kur dingo telefonas")

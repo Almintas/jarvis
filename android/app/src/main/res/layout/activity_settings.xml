@@ -214,6 +214,22 @@
             android:textColor="#FFFFFF" />
 
         <Button
+            android:id="@+id/obdFind"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:backgroundTint="#123A57"
+            android:text="Rasti OBDeleven ir patikrinti"
+            android:textColor="#FFFFFF" />
+
+        <TextView
+            android:id="@+id/obdStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:textSize="13sp" />
+
+        <Button
             android:id="@+id/notificationAccess"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

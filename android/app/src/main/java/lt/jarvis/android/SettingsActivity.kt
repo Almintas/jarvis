@@ -54,6 +54,41 @@ class SettingsActivity : AppCompatActivity() {
         }
     }
 
+    // OBDeleven mašinoje: Bluetooth leidimai, tada paieška ir bandomasis skaitymas
+    private val obdPermission = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        if (lt.jarvis.android.car.ObdEleven.hasPermission(this)) findObd()
+        else findViewById<TextView>(R.id.obdStatus).text = "Be Bluetooth leidimo OBDeleven nerasiu."
+    }
+
+    private fun showObd() {
+        findViewById<TextView>(R.id.obdStatus).text = if (prefs.obdAddress.isBlank())
+            "OBDeleven nepridėtas. Mašinoje užveskite variklį, uždarykite OBDeleven programėlę ir spauskite mygtuką."
+        else "OBDeleven: ${prefs.obdName.ifBlank { prefs.obdAddress }}. Važiuojant duomenys skaitomi kas minutę."
+    }
+
+    private fun findObd() {
+        val status = findViewById<TextView>(R.id.obdStatus)
+        status.text = "Ieškau OBDeleven (iki 12 s)…"
+        lifecycleScope.launch {
+            val text = withContext(Dispatchers.IO) {
+                try {
+                    val found = lt.jarvis.android.car.ObdEleven.scan(this@SettingsActivity)
+                        ?: return@withContext "Neradau. Ar adapteris įkištas, mašina užvesta, o OBDeleven programėlė uždaryta?"
+                    prefs.obdAddress = found.first
+                    prefs.obdName = found.second
+                    val values = lt.jarvis.android.car.ObdEleven.readOnce(this@SettingsActivity, found.first)
+                    if (values.isEmpty()) "Radau ${found.second}, bet variklio blokas neatsakė. Ar užvestas variklis?"
+                    else "Radau ${found.second}. Perskaičiau: " + values.entries.joinToString(", ") { (k, v) ->
+                        "${OBD_LABELS[k] ?: k} ${if (v % 1.0 == 0.0) v.toLong().toString() else "%.1f".format(v)}"
+                    }
+                } catch (e: Exception) {
+                    "Nepavyko: ${e.message}"
+                }
+            }
+            status.text = text
+        }
+    }
+
     private fun showWakeLog() {
         findViewById<TextView>(R.id.wakeLog).text = WakeLog.read(this).ifBlank { "Dar nė vieno." }
     }
@@ -136,6 +171,11 @@ class SettingsActivity : AppCompatActivity() {
             locationPermission.launch(
                 arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION),
             )
+        }
+        showObd()
+        findViewById<Button>(R.id.obdFind).setOnClickListener {
+            if (lt.jarvis.android.car.ObdEleven.hasPermission(this)) findObd()
+            else obdPermission.launch(lt.jarvis.android.car.ObdEleven.permissions())
         }
         findViewById<Button>(R.id.notificationAccess).setOnClickListener {
             startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
@@ -304,6 +344,13 @@ class SettingsActivity : AppCompatActivity() {
         // Be šito Samsung po kurio laiko „užmigdo“ programėlę ir ji nustoja klausytis
         startActivity(
             Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")),
+        )
+    }
+
+    companion object {
+        private val OBD_LABELS = mapOf(
+            "fuel_pct" to "kuras %", "coolant_c" to "aušinimo skystis °C", "rpm" to "apsukos", "speed_kmh" to "greitis km/h",
+            "voltage" to "akumuliatorius V", "ambient_c" to "lauke °C", "odometer_km" to "rida km", "dtc_count" to "klaidų",
         )
     }
 }

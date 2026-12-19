@@ -919,6 +919,9 @@ function renderCar(c) {
   if (c.odometer_km != null) stats.push([`${fmtKm(c.odometer_km)}`, "Rida, km"]);
   if (c.driving && c.drive_s != null) stats.push([durText(c.drive_s), "Kelionė"]);
   else if (c.last_drive_s) stats.push([durText(c.last_drive_s), "Pask. kelionė"]);
+  if (c.coolant_c != null) stats.push([`${Math.round(c.coolant_c)}°`, "Variklis"]);
+  if (c.voltage != null) stats.push([`${c.voltage.toFixed(1)} V`, "Akumuliat."]);
+  if (c.ambient_c != null && stats.length % 3) stats.push([`${Math.round(c.ambient_c)}°`, "Lauke"]);
   if (stats.length) html += `<div class="cstats">${stats.map(([v, l]) => `<div class="cstat"><b>${esc(v)}</b><span>${l}</span></div>`).join("")}</div>`;
   if (c.fuel_pct != null) {
     const low = c.fuel_pct <= 12;
@@ -932,7 +935,8 @@ function renderCar(c) {
   } else if (!c.driving) {
     html += `<div class="cwhere"><span class="x muted">Vieta nežinoma: telefono nustatymuose „Leisti vietą“.</span></div>`;
   }
-  if (c.fuel_pct == null && c.range_km == null && c.odometer_km == null) html += `<div class="muted" style="margin-top:8px;font-size:11.5px">Kuro ir ridos mašina per Android Auto nepraneša.</div>`;
+  if (c.dtc_count != null) html += `<div class="flags"><span class="flag ${c.dtc_count ? "warn" : ""}">${c.dtc_count ? `Variklio klaidų: ${esc(c.dtc_count)}` : "Variklio klaidų nėra ✓"}</span>${c.obd_ago_s != null ? `<span class="flag">OBD ${esc(agoText(c.obd_ago_s))}</span>` : ""}</div>`;
+  if (c.fuel_pct == null && c.range_km == null && c.odometer_km == null && c.obd_ago_s == null) html += `<div class="muted" style="margin-top:8px;font-size:11.5px">Kuro ir ridos mašina per Android Auto nepraneša.</div>`;
   setBody("cCar", html);
 }
 
@@ -1023,7 +1027,8 @@ function demoData() {
     devices: { vacuum: { name: "Siurbikas", online: true, state: "kraunasi bazėje", battery: 100 }, tv: { online: false, state: "išjungtas" } },
     guard: { armed: false, events: 0 },
     phone: { seen: true, online: true, ago_s: 12, battery: 76, charging: false, home: true },
-    car: { seen: true, name: "Audi A6", year: 2016, driving: false, ago_s: 7300, last_drive_s: 1560, fuel_pct: 41, range_km: 380, odometer_km: 182340,
+    car: { seen: true, name: "Audi A6", year: 2016, driving: false, ago_s: 7300, last_drive_s: 1560, fuel_pct: 41, odometer_km: 182340,
+      coolant_c: 88, voltage: 12.6, ambient_c: 3, dtc_count: 0, obd_ago_s: 7300,
       parked: { lat: 54.687157, lon: 25.279652, accuracy_m: 12, ago_s: 7300, map: "https://maps.google.com/?q=54.687157,25.279652" } },
   };
 }

@@ -32,6 +32,9 @@ data class CarInfo(
     val fuelPct: Float? = null,
     val rangeKm: Float? = null,
     val odometerKm: Float? = null,
+    /** OBDeleven (OBD-II) reikšmės: fuel_pct, coolant_c, rpm, speed_kmh, voltage, ambient_c, odometer_km, dtc_count. */
+    val obd: Map<String, Double> = emptyMap(),
+    val obdAt: Long = 0L,
 ) {
     val title: String
         get() {
@@ -47,6 +50,10 @@ data class CarInfo(
         fuelPct?.takeIf { it in 0f..100f }?.let { put("fuel_pct", it.toDouble()) }
         rangeKm?.takeIf { it in 0f..5000f }?.let { put("range_km", it.toDouble()) }
         odometerKm?.takeIf { it >= 0f }?.let { put("odometer_km", it.toDouble()) }
+        // OBD duomenys papildo tai, ko Android Auto nepraneša (senesni nei 10 min. nesiunčiami)
+        if (System.currentTimeMillis() - obdAt < 10 * 60_000L) {
+            for ((k, v) in obd) if (!has(k)) put(k, Math.round(v * 10) / 10.0)
+        }
     }
 }
 
