@@ -318,6 +318,7 @@ def test_wake_on_lan_validates_mac():
     ("įjunk televizorių, įjunk YouTube per televizorių ir paleis kaledinės dainos", "youtube", "kaledinės dainos", 0),
     ("televizorius yra įjunktas. Dabar įjunk YouTube ir paleisk kalėdines dainas.", "youtube", "kalėdines dainas", 0),
     ("įjunk YouTube per televizorių Simon ir Garfunkel", "youtube", "Simon ir Garfunkel", 0),
+    ("atidaryk YouTube televizoriuje", "youtube", "", 0),
     ("Jarvis, įjunk televizorių", "on", "", 0),
     ("išjunk televizorių", "off", "", 0),
     ("televizorius garsiau", "volume_up", "", 0),

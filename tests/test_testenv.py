@@ -149,3 +149,19 @@ def test_claude_gets_tv_only_note_and_recent_conversation(bench):
     bench.command("televizorius garsiau")
     ctx = bench.context()
     assert "valdai tik televizorių" in ctx and "Vartotojas: televizorius garsiau" in ctx
+
+
+def test_youtube_screen_reports_video_and_title(tmp_path):
+    from jarvis.yt_screen import YouTubeScreen
+
+    notes = []
+    yt = YouTubeScreen(tmp_path / "yt.json", "192.168.1.7", note=lambda *a, **k: notes.append(a),
+                       title_of=lambda v: "Mariah Carey - All I Want For Christmas Is You")
+    yt._set(video="aAkMkVFwAoo", state="Playing", time=12.0, duration=241.0)
+    snap = yt.snapshot()
+    assert snap["video"] == "aAkMkVFwAoo" and snap["title"].startswith("Mariah") and snap["state"] == "Playing"
+    assert notes[-1][1] == "YouTube rodo: Mariah Carey - All I Want For Christmas Is You"
+    yt._set(state="Paused", time=30.0, duration=241.0)  # ta pati daina – pavadinimas nebeieškomas
+    assert yt.snapshot()["title"].startswith("Mariah") and len(notes) == 1
+    yt.pair_code("1234 5678 9012")
+    assert yt._code == "123456789012"

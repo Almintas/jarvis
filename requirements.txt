@@ -11,6 +11,7 @@ icalendar>=6.0
 recurring-ical-events>=3.3
 cryptography>=42
 websockets>=13
+pyytlounge>=3.6        # ką YouTube televizoriuje rodo dabar (testinė aplinka)
 opencv-python-headless>=4.9  # apsaugos režimo kameros nuotraukos
 # Tiksli muzikos pauzė per Windows medijos sesijas („sustabdyk“ niekada nepaleidžia iš naujo)
 winrt-runtime>=3.0; sys_platform == "win32"

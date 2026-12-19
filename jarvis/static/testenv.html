@@ -99,6 +99,7 @@
   .ev pre { margin:2px 0 4px; color:var(--dim); white-space:pre-wrap; }
   .shotbar { display:none; gap:10px; align-items:center; margin-top:10px; color:var(--dim); font-size:12px; }
   .shotbar.on { display:flex; }
+  #ytform input { background:#0a1118; color:#fff; border:1px solid #24384a; border-radius:8px; padding:8px 10px; font:inherit; width:14em; }
   .real { background:radial-gradient(circle at 30% 20%,#18263a,#05070c); }
   .real .big { font-size:4vw; font-weight:700; }
   .real .small { color:#9ab; font-size:1.2vw; margin-top:1%; }
@@ -122,7 +123,7 @@
       <div class="status" id="status"></div>
       <div class="remote" id="remote"></div>
       <div class="shotbar" id="shotbar"><button id="capture">📷 Nufotografuoti ekraną</button>
-        <label><input type="checkbox" id="autoshot"> kas 5 s</label><span id="shoterr"></span></div>
+        <label><input type="checkbox" id="autoshot"> kas 3 s</label><span id="shoterr"></span></div>
     </div>
   </section>
   <section class="side">
@@ -183,7 +184,11 @@ async function capture() {
   poll();
 }
 $("capture").addEventListener("click", capture);
-setInterval(() => { if ($("autoshot").checked && state && state.power) capture(); }, 5000);
+setInterval(() => { if ($("autoshot").checked && state && state.power) capture(); }, 3000);
+let triedShot = false;  // pirmą kartą nuotraukos paprašome patys: jei televizorius leidžia, rodome kas 3 s
+setInterval(() => {
+  if (!triedShot && state && state.real && state.power) { triedShot = true; $("autoshot").checked = true; capture(); }
+}, 1000);
 
 function post(url, body) {
   return fetch(url, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)}).then(r => r.json());
@@ -217,19 +222,46 @@ function renderReal(s) {
   $("shotbar").className = "shotbar on";
   $("led").className = "led" + (s.power ? "" : " on");
   let key, html;
-  if (s.shot_n && s.power) {
+  const yt = s.youtube || {};
+  const onYt = s.power && s.app === "youtube.leanback.v4";
+  if (onYt && yt.video) {
+    key = "ytnow" + yt.video + yt.title;
+    html = `<div class="layer watch"><img alt="" src="https://i.ytimg.com/vi/${encodeURIComponent(yt.video)}/hqdefault.jpg">
+      <div class="cap" id="ytcap"></div></div>`;
+  } else if (onYt && yt.need_code) {
+    key = "ytcode";
+    html = `<div class="layer real"><div class="small">Kad matyčiau, kas groja YouTube, susiekite vieną kartą:</div>
+      <div class="small">televizoriaus YouTube → Nustatymai → „Susieti su TV kodu“ (Link with TV code)</div>
+      <form id="ytform" style="margin-top:2%"><input id="ytcode" placeholder="12 skaitmenų kodas" autocomplete="off">
+      <button>Susieti</button></form></div>`;
+  } else if (s.shot_n && s.power && s.shot_age !== null && s.shot_age < 20) {
     key = "shot" + s.shot_n;
     html = `<div class="layer real"><img alt="Televizoriaus ekranas" src="/api/shot?n=${s.shot_n}"></div>`;
   } else if (!s.power) {
     key = "off"; html = `<div class="layer off">Išjungtas arba nepasiekiamas</div>`;
   } else {
-    const yt = s.app === "youtube.leanback.v4" && s.yt && s.yt.query ? `Paskutinį kartą Jarvis leido: ${s.yt.query}` : "";
+    const last = s.app === "youtube.leanback.v4" && s.yt && s.yt.query ? `Paskutinį kartą Jarvis leido: ${s.yt.query}` : "";
     const title = s.app_title || (s.app ? s.app : "Pagrindinis ekranas");
-    key = "info" + title + yt + s.error;
+    key = "info" + title + last + s.error + (yt.status || "");
     html = `<div class="layer real"><div class="small">Ekrane dabar</div><div class="big">${esc(title)}</div>
-      <div class="small">${esc(yt)}</div>${s.error ? `<div class="small" style="color:#fbbf24">${esc(s.error)}</div>` : ""}</div>`;
+      <div class="small">${esc(last)}</div>${onYt && yt.status && yt.status !== "prijungta" ? `<div class="small">YouTube: ${esc(yt.status)}</div>` : ""}${s.error ? `<div class="small" style="color:#fbbf24">${esc(s.error)}</div>` : ""}</div>`;
   }
-  if (scr.dataset.key !== key) { scr.innerHTML = html + `<div id="osd"></div>`; scr.dataset.key = key; }
+  if (scr.dataset.key !== key) {
+    scr.innerHTML = html + `<div id="osd"></div>`; scr.dataset.key = key;
+    const f = document.getElementById("ytform");
+    if (f) f.addEventListener("submit", e => { e.preventDefault(); post("/api/youtube_code", {code: $("ytcode").value}); $("ytcode").value = ""; });
+  }
+  const cap = document.getElementById("ytcap");
+  if (cap) {
+    const playing = yt.state === "Playing";
+    const t = Math.min(yt.duration || 0, (yt.time || 0) + (playing ? Date.now() / 1000 - yt.at : 0));
+    const mmss = x => `${Math.floor(x / 60)}:${String(Math.floor(x % 60)).padStart(2, "0")}`;
+    const pct = yt.duration ? 100 * t / yt.duration : 0;
+    const icon = playing ? "▶" : (yt.state === "Paused" ? "❚❚" : "…");
+    cap.innerHTML = `<div style="font-size:1.4vw;font-weight:600">${icon} ${esc(yt.title || yt.video)}</div>
+      <div style="height:5px;background:#fff3;border-radius:3px;margin:8px 0 4px"><div style="height:100%;width:${pct}%;background:#f00;border-radius:3px"></div></div>
+      <div style="color:#ccc">${mmss(t)} / ${mmss(yt.duration || 0)} · tikri YouTube duomenys iš televizoriaus</div>`;
+  }
   const checked = s.checked ? new Date(s.checked * 1000).toLocaleTimeString("lt-LT") : "—";
   $("status").innerHTML = `<span>Maitinimas: <b>${s.power ? "įjungtas" : "išjungtas"}</b></span>
     <span>Ekrane: <b>${esc(s.power ? (s.app_title || s.app || "pagrindinis ekranas") : "—")}</b></span>
