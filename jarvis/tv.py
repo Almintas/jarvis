@@ -420,7 +420,8 @@ class LgTv:
                  find_ip: Callable[[str, str], str] | None = None,
                  search: Callable[[str, bool], list[tuple[str, str]]] | None = None,
                  playlist_items: Callable[[str], list[str]] | None = None, now: Callable[[], float] | None = None,
-                 title_of: Callable[[str, str], str] | None = None):
+                 title_of: Callable[[str, str], str] | None = None,
+                 translate: Callable[[str], str] | None = None):
         self.ip = ip.strip()
         self.env_ip = self.ip  # .env JARVIS_TV_IP; tikras adresas gali pasikeisti (DHCP)
         self.accounts = _split_names(accounts)
@@ -440,6 +441,7 @@ class LgTv:
         self.search = search or _youtube_search_list  # (video ID, grojaraščio ID) sąrašas
         self.playlist_items = playlist_items or _youtube_playlist_items
         self.title_of = title_of or _youtube_title  # (video, grojaraštis) -> pavadinimas atsakymui; „“ – nežinoma
+        self.translate = translate or _to_english  # bendro pobūdžio muzikos paieška – angliškai
         self.now = now or time.time
         # Ryšys su YouTube televizoriuje (jarvis/yt_screen.py): žino, kas groja, ir gali paleisti video tiesiai.
         # Objektas su playing() -> video ID arba None (neprisijungta) ir play(video, playlist, index) -> bool.
@@ -825,9 +827,13 @@ class LgTv:
             if player.playing() is None:
                 return  # ryšio su YouTube nėra – pasikliaujame paleidimu
             deadline = self.clock() + PLAY_CHECK_S
+            asked = 0.0
             while self.clock() < deadline:
                 if player.playing() == video:
                     return
+                if hasattr(player, "refresh") and self.clock() - asked >= 2.0:
+                    player.refresh()  # YouTube ne visada pats praneša apie video, paleistą nuoroda
+                    asked = self.clock()
                 self.webos.sleep(0.5)
             log.info("YouTube nepaleido %s po paleidimo – leidžiu per YouTube ryšį.", video)
             player.play(video, playlist, pos)
@@ -849,15 +855,24 @@ class LgTv:
         index = self._account_or_fail(account) if account else None
         who = f" ({self._account_name(index)})" if index else ""
         video, plist = "", ""
+        query = value
+        if value and generic_music(value):
+            # „geriausios kalėdinės dainos“ lietuviškai randa lietuviškas dainas ir chorus; žmogus tikisi
+            # pasaulio hitų, todėl tokią paiešką darome angliškai, o „dainos“ (daugiskaita) – grojaraštis
+            try:
+                query = world_hits(self.translate(value) or value)
+            except Exception as exc:
+                log.debug("Paieškos vertimas: %s", exc)
+            playlist = playlist or plural_songs(value)
         if value and (playlist or another):
             # „surask kitą kalėdinį grojaraštį“: praleidžiame tai, kas jau buvo leista
             played = set(self._yt().get("played", [])) if another else set()
-            for vid, pl in self.search(value, playlist):
+            for vid, pl in self.search(query, playlist):
                 if (pl or vid) not in played:
                     video, plist = vid, pl
                     break
         elif value:
-            video = self.find_video(value) or ""
+            video = self.find_video(query) or ""
         if plist and not video:  # naujas paieškos formatas duoda tik grojaraštį – imame jo pirmą dainą
             items = self.playlist_items(plist)
             video = items[0] if items else ""
@@ -1333,6 +1348,44 @@ def _youtube_title(video: str, playlist: str = "") -> str:
     from .tools.chrome import _default_fetch
 
     return youtube_title(video, playlist, _default_fetch)
+
+
+# Bendro pobūdžio muzikos paieška („geriausios kalėdinės dainos“): be vardų ir pavadinimų, be „lietuviškos“
+GENERIC_STEMS = ("geriaus", "populiar", "zinomiaus", "mylimiaus", "kaledin", "naujamet", "dain", "muzik", "hit",
+                 "linksm", "ramio", "ramu", "ramia", "sokiu", "sokio", "romantisk", "klasikin", "pasaul", "visu",
+                 "laik", "metu", "top", "geros", "gera", "gerai", "nauj", "senos", "seno", "vakarel", "sventin",
+                 "zieminis", "zieminiu", "ziem", "grojaras", "playlist", "pleilist", "mix", "miksa", "rinkin",
+                 "kurios", "kuri", "grojam", "kasmet", "kiekvien")
+GENERIC_SKIP = {"ir", "su", "is", "per", "be", "pati", "pacios", "pacias", "daugiausiai", "labiausiai", "kur", "visada",
+                "kaledu", "kaledoms", "kaledas", "metais"}
+LOCAL_STEMS = ("lietuv", "lt")
+PLURAL_SONGS = ("dainas", "dainos", "dainu", "hitai", "hitus", "hitu", "hitai")
+
+
+def generic_music(text: str) -> bool:
+    words = [plain(w) for w in text.split() if plain(w)]
+    if not words or any(w.startswith(LOCAL_STEMS) for w in words):
+        return False
+    return all(w in GENERIC_SKIP or w.isdigit() or w.startswith(GENERIC_STEMS) for w in words) and \
+        any(w.startswith(("dain", "muzik", "hit", "grojaras", "playlist", "pleilist", "mix", "kaledin")) for w in words)
+
+
+def plural_songs(text: str) -> bool:
+    return any(plain(w) in PLURAL_SONGS for w in text.split())
+
+
+def world_hits(query: str) -> str:
+    """„Christmas songs“ -> „best Christmas songs“: ieškome populiariausių pasaulyje, ne bet kokių."""
+    words = query.lower().split()
+    if any(w.startswith(("best", "top", "popular", "greatest", "hit")) for w in words) or "most" in words:
+        return query
+    return f"best {query}"
+
+
+def _to_english(text: str) -> str:
+    from .translate import Translator
+
+    return Translator(timeout=4).translate(text, "en", "lt")[0]
 
 
 def _youtube_first(query: str) -> str | None:
