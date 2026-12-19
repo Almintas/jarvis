@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="lt">
+<head>
+<meta charset="utf-8">
+<title>JARVIS · testinė aplinka</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --bg:#070b10; --panel:#0d141c; --line:#1c2a36; --cyan:#3fd0ff; --dim:#7d8fa0; --text:#dce8f2;
+          --ok:#4ade80; --err:#f87171; --warn:#fbbf24; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.45 "Segoe UI", system-ui, sans-serif; }
+  header { display:flex; align-items:center; gap:12px; padding:12px 20px; border-bottom:1px solid var(--line); }
+  header h1 { font-size:16px; margin:0; letter-spacing:.12em; color:var(--cyan); font-weight:600; }
+  header .sub { color:var(--dim); }
+  header button { margin-left:auto; }
+  main { display:grid; grid-template-columns:minmax(520px, 1.5fr) minmax(360px, 1fr); gap:18px; padding:18px 20px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:14px; }
+  .card h2 { font-size:12px; text-transform:uppercase; letter-spacing:.1em; color:var(--dim); margin:0 0 10px; font-weight:600; }
+  button { background:#132130; color:var(--text); border:1px solid #24384a; border-radius:8px; padding:7px 12px;
+           cursor:pointer; font:inherit; }
+  button:hover { border-color:var(--cyan); }
+
+  /* Televizorius */
+  .tvwrap { display:flex; flex-direction:column; align-items:center; }
+  .bezel { width:100%; background:#050505; border-radius:14px; padding:12px; box-shadow:0 0 0 2px #1a1a1a, 0 20px 40px #0008; }
+  .screen { position:relative; aspect-ratio:16/9; background:#000; border-radius:4px; overflow:hidden; color:#fff; }
+  .stand { width:30%; height:14px; background:#111; border-radius:0 0 8px 8px; }
+  .led { width:6px; height:6px; border-radius:50%; background:#300; margin:6px auto 0; }
+  .led.on { background:#f33; box-shadow:0 0 6px #f33; }
+  .layer { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; }
+  .off { color:#333; font-size:13px; }
+  .home { background:linear-gradient(160deg,#1b2440,#0b0f1a); justify-content:flex-end; padding-bottom:7%; }
+  .home .clock { position:absolute; top:6%; left:5%; font-size:2.2vw; font-weight:300; }
+  .tiles { display:flex; gap:1.1%; width:92%; }
+  .tile { flex:1; aspect-ratio:1.4; border-radius:6px; display:flex; align-items:flex-end; padding:4%;
+          font-size:.85vw; font-weight:600; background:#2a3550; transition:transform .15s; }
+  .tile.sel { outline:3px solid #fff; transform:scale(1.08); }
+  .yt { background:#0f0f0f; }
+  .yt .bar { position:absolute; top:0; left:0; right:0; padding:2.5% 4%; display:flex; align-items:center; gap:10px; font-weight:600; }
+  .yt .logo { background:#f00; border-radius:5px; padding:1px 7px; font-size:.9em; }
+  .picker h3 { font-size:2.4vw; font-weight:500; margin:0 0 5%; }
+  .people { display:flex; gap:4%; justify-content:center; width:90%; }
+  .person { display:flex; flex-direction:column; align-items:center; gap:8px; font-size:1.1vw; opacity:.7; transition:.15s; }
+  .person .av { width:7vw; height:7vw; max-width:110px; max-height:110px; border-radius:50%; display:flex;
+                align-items:center; justify-content:center; font-size:2.6vw; font-weight:700; }
+  .person.sel { opacity:1; transform:scale(1.12); }
+  .person.sel .av { outline:4px solid #fff; outline-offset:3px; }
+  .ythome { width:86%; }
+  .ythome .grid { display:grid; grid-template-columns:repeat(4,1fr); gap:3%; margin-top:4%; }
+  .ythome .grid div { aspect-ratio:16/9; background:#272727; border-radius:6px; }
+  .watch iframe, .watch img { position:absolute; inset:0; width:100%; height:100%; border:0; object-fit:cover; }
+  .watch .cap { position:absolute; left:0; right:0; bottom:0; padding:3% 4%; background:linear-gradient(transparent,#000c); font-size:1vw; }
+  .go3 { background:radial-gradient(circle at 30% 20%,#13283f,#05070c); }
+  .go3 .brand { position:absolute; top:5%; left:5%; font-weight:800; font-size:1.8vw; color:#24e0a5; }
+  .channel { font-size:6vw; font-weight:800; }
+  .chname { font-size:2vw; color:#cfe; }
+  .live { position:absolute; top:5%; right:5%; background:#e11; padding:2px 9px; border-radius:4px; font-weight:700; font-size:.9vw; }
+  .appsplash { font-size:3vw; font-weight:700; }
+  .osd-vol { position:absolute; right:4%; top:50%; transform:translateY(-50%); width:4%; height:45%;
+             background:#0009; border-radius:20px; padding:6px; display:flex; flex-direction:column; justify-content:flex-end; align-items:center; gap:6px; }
+  .osd-vol .fill { width:40%; background:#fff; border-radius:8px; }
+  .osd-vol span { font-size:.9vw; font-weight:700; }
+  .toast { position:absolute; left:50%; bottom:6%; transform:translateX(-50%); background:#fff; color:#111;
+           padding:1.2% 2.5%; border-radius:30px; font-size:1.2vw; box-shadow:0 6px 20px #0008; max-width:80%; }
+  .digits { position:absolute; top:16%; right:5%; font-size:3vw; font-weight:800; color:#ffe36e; text-shadow:0 2px 8px #000; }
+  .paused { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-size:5vw; background:#0006; }
+  .boot { color:#bbb; font-size:1.6vw; letter-spacing:.3em; }
+  .status { display:flex; gap:14px; flex-wrap:wrap; margin-top:12px; color:var(--dim); font-size:13px; width:100%; }
+  .status b { color:var(--text); font-weight:600; }
+
+  .remote { display:grid; grid-template-columns:repeat(9, auto); gap:6px; justify-content:center; margin-top:12px; }
+  .remote button { padding:6px 10px; min-width:42px; }
+  .remote .pw { color:var(--err); }
+
+  /* Komandos */
+  form { display:flex; gap:8px; }
+  form input { flex:1; background:#0a1118; color:var(--text); border:1px solid #24384a; border-radius:8px; padding:10px 12px; font:inherit; }
+  form input:focus { outline:none; border-color:var(--cyan); }
+  form select { background:#0a1118; color:var(--text); border:1px solid #24384a; border-radius:8px; padding:0 8px; font:inherit; }
+  .hint { color:var(--dim); font-size:12px; margin:8px 0 0; }
+  .examples { display:flex; flex-wrap:wrap; gap:6px; margin-top:10px; }
+  .examples button { font-size:12px; padding:4px 9px; border-radius:20px; }
+  .chat { margin-top:12px; max-height:240px; overflow:auto; display:flex; flex-direction:column; gap:8px; }
+  .msg .you { color:var(--dim); }
+  .msg .jar { color:var(--text); }
+  .msg .jar.err { color:var(--err); }
+  .msg .how { color:var(--cyan); font-size:12px; }
+  .log { max-height:420px; overflow:auto; font:12.5px/1.5 Consolas, ui-monospace, monospace; }
+  .ev { padding:2px 0; border-bottom:1px solid #111b24; display:flex; gap:8px; }
+  .ev time { color:#4d5f70; flex:none; }
+  .ev.jarvis span { color:var(--cyan); }
+  .ev.tv span { color:var(--ok); }
+  .ev.error span { color:var(--warn); }
+  .ev.user span { color:#fff; font-weight:600; }
+  .ev.reply span { color:#c4b5fd; }
+  .ev.remote span { color:var(--dim); }
+  .ev details { display:inline; }
+  .ev summary { cursor:pointer; list-style:none; display:inline; }
+  .ev pre { margin:2px 0 4px; color:var(--dim); white-space:pre-wrap; }
+  .shotbar { display:none; gap:10px; align-items:center; margin-top:10px; color:var(--dim); font-size:12px; }
+  .shotbar.on { display:flex; }
+  .real { background:radial-gradient(circle at 30% 20%,#18263a,#05070c); }
+  .real .big { font-size:4vw; font-weight:700; }
+  .real .small { color:#9ab; font-size:1.2vw; margin-top:1%; }
+  .real img { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; background:#000; }
+  .side { display:flex; flex-direction:column; gap:18px; }
+  .busy { color:var(--warn); font-size:12px; display:none; }
+  .busy.on { display:inline; }
+</style>
+</head>
+<body>
+<header>
+  <h1>JARVIS</h1><span class="sub" id="sub">testinė aplinka</span>
+  <button id="reset" title="Grąžinti televizorių į pradinę būseną">Atstatyti televizorių</button>
+</header>
+<main>
+  <section>
+    <div class="card tvwrap">
+      <div class="bezel"><div class="screen" id="screen"></div></div>
+      <div class="stand"></div>
+      <div class="led" id="led"></div>
+      <div class="status" id="status"></div>
+      <div class="remote" id="remote"></div>
+      <div class="shotbar" id="shotbar"><button id="capture">📷 Nufotografuoti ekraną</button>
+        <label><input type="checkbox" id="autoshot"> kas 5 s</label><span id="shoterr"></span></div>
+    </div>
+  </section>
+  <section class="side">
+    <div class="card">
+      <h2>Komanda Jarviui <span class="busy" id="busy">· vykdoma…</span></h2>
+      <form id="form">
+        <input id="text" autocomplete="off" placeholder="pvz. paleisk YouTube televizoriuje Imagine Dragons" autofocus>
+        <select id="mode" title="Kaip Jarvis supras komandą">
+          <option value="auto">Kaip tikras Jarvis</option>
+          <option value="quick">Tik greitos komandos</option>
+          <option value="claude">Tik per Claude</option>
+        </select>
+        <button>Siųsti</button>
+      </form>
+      <p class="hint">„Kaip tikras Jarvis“: pirma greitos komandos be AI, neatpažinus – Claude (mato tik televizorių). Komandos vykdomos televizoriuje, kurį rodo viršus.</p>
+      <div class="examples" id="examples"></div>
+      <div class="chat" id="chat"></div>
+    </div>
+    <div class="card">
+      <h2>Ką Jarvis siuntė ir ką televizorius atsakė</h2>
+      <div class="log" id="log"></div>
+    </div>
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
+const COLORS = ["#e2553f","#3f8be2","#3fbf6a","#c63fe2","#e2a93f","#3fd0c8"];
+const EXAMPLES = ["įjunk televizorių", "išjunk televizorių", "televizorius garsiau", "televizoriaus garsas 20",
+  "nutildyk televizorių", "paleisk YouTube televizoriuje Imagine Dragons", "pasirink antrą paskyrą",
+  "kita daina", "pauzė televizoriuje", "įjunk Go3", "Go3 įjunk LNK", "Go3 kitas kanalas",
+  "atidaryk Netflix televizoriuje", "perjunk televizorių į HDMI 2", "parodyk televizoriuje vakarienė paruošta",
+  "kas dabar rodoma per televizorių?"];
+const REMOTE = [["POWER","⏻","pw"],["VOLUMEDOWN","🔉"],["VOLUMEUP","🔊"],["MUTE","🔇"],["CHANNELDOWN","CH−"],
+  ["CHANNELUP","CH+"],["HOME","⌂"],["BACK","↩"],["ENTER","OK"],["LEFT","◀"],["RIGHT","▶"],["UP","▲"],["DOWN","▼"],
+  ["1","1"],["2","2"],["3","3"],["4","4"],["5","5"]];
+
+let lastEvent = 0, state = null, shownVideo = null;
+
+for (const [b, label, cls] of REMOTE) {
+  const el = document.createElement("button");
+  el.textContent = label; el.title = b; if (cls) el.className = cls;
+  el.addEventListener("click", () => post("/api/remote", {button: b}).then(poll));
+  $("remote").appendChild(el);
+}
+for (const ex of EXAMPLES) {
+  const el = document.createElement("button");
+  el.textContent = ex;
+  el.addEventListener("click", () => { $("text").value = ex; send(); });
+  $("examples").appendChild(el);
+}
+$("form").addEventListener("submit", e => { e.preventDefault(); send(); });
+$("reset").addEventListener("click", () => post("/api/reset", {}).then(poll));
+async function capture() {
+  const r = await post("/api/capture", {});
+  $("shoterr").textContent = r.ok ? "" : r.error;
+  if (!r.ok) $("autoshot").checked = false;
+  poll();
+}
+$("capture").addEventListener("click", capture);
+setInterval(() => { if ($("autoshot").checked && state && state.power) capture(); }, 5000);
+
+function post(url, body) {
+  return fetch(url, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)}).then(r => r.json());
+}
+
+async function send() {
+  const text = $("text").value.trim();
+  if (!text) return;
+  $("text").value = "";
+  const row = document.createElement("div");
+  row.className = "msg";
+  row.innerHTML = `<div class="you">Jūs: ${esc(text)}</div><div class="jar">…</div>`;
+  $("chat").prepend(row);
+  try {
+    const r = await post("/api/command", {text, mode: $("mode").value});
+    row.querySelector(".jar").outerHTML =
+      `<div class="jar ${r.ok ? "" : "err"}">Jarvis: ${esc(r.reply)}</div><div class="how">${esc(r.how)} · ${r.took} s</div>`;
+  } catch (e) {
+    row.querySelector(".jar").textContent = "Ryšys su testine aplinka nutrūko.";
+  }
+}
+
+function avatar(name, i, sel) {
+  return `<div class="person ${i === sel ? "sel" : ""}"><div class="av" style="background:${COLORS[i % COLORS.length]}">${esc(name[0] || "?")}</div>${esc(name)}</div>`;
+}
+
+function renderReal(s) {
+  const scr = $("screen");
+  $("sub").textContent = `testinė aplinka · tikras LG televizorius ${s.ip}`;
+  $("reset").textContent = "Išvalyti žurnalą";
+  $("shotbar").className = "shotbar on";
+  $("led").className = "led" + (s.power ? "" : " on");
+  let key, html;
+  if (s.shot_n && s.power) {
+    key = "shot" + s.shot_n;
+    html = `<div class="layer real"><img alt="Televizoriaus ekranas" src="/api/shot?n=${s.shot_n}"></div>`;
+  } else if (!s.power) {
+    key = "off"; html = `<div class="layer off">Išjungtas arba nepasiekiamas</div>`;
+  } else {
+    const yt = s.app === "youtube.leanback.v4" && s.yt && s.yt.query ? `Paskutinį kartą Jarvis leido: ${s.yt.query}` : "";
+    const title = s.app_title || (s.app ? s.app : "Pagrindinis ekranas");
+    key = "info" + title + yt + s.error;
+    html = `<div class="layer real"><div class="small">Ekrane dabar</div><div class="big">${esc(title)}</div>
+      <div class="small">${esc(yt)}</div>${s.error ? `<div class="small" style="color:#fbbf24">${esc(s.error)}</div>` : ""}</div>`;
+  }
+  if (scr.dataset.key !== key) { scr.innerHTML = html + `<div id="osd"></div>`; scr.dataset.key = key; }
+  const checked = s.checked ? new Date(s.checked * 1000).toLocaleTimeString("lt-LT") : "—";
+  $("status").innerHTML = `<span>Maitinimas: <b>${s.power ? "įjungtas" : "išjungtas"}</b></span>
+    <span>Ekrane: <b>${esc(s.power ? (s.app_title || s.app || "pagrindinis ekranas") : "—")}</b></span>
+    <span>Garsas: <b>${s.volume ?? "—"}${s.muted ? " (nutildyta)" : ""}</b></span><span>Tikrinta: <b>${checked}</b></span>`;
+  $("busy").className = "busy" + (s.busy ? " on" : "");
+}
+
+function render(s) {
+  if (s.real) return renderReal(s);
+  $("sub").textContent = "testinė aplinka · netikras LG televizorius";
+  const scr = $("screen");
+  $("led").className = "led" + (s.power ? "" : " on");
+  let html = "", key = "";
+  if (!s.power) {
+    key = s.booting ? "boot" : "off";
+    html = s.booting ? `<div class="layer"><div class="boot">LG</div></div>` : `<div class="layer off">Išjungtas</div>`;
+  } else if (s.app === "com.webos.app.home") {
+    key = "home" + s.sel;
+    const t = new Date();
+    html = `<div class="layer home"><div class="clock">${t.toLocaleTimeString("lt-LT",{hour:"2-digit",minute:"2-digit"})}</div>
+      <div class="tiles">${s.apps.map(([id, title], i) => `<div class="tile ${i === s.sel ? "sel" : ""}" style="background:${COLORS[i % COLORS.length]}55">${esc(title)}</div>`).join("")}</div></div>`;
+  } else if (s.app === "youtube.leanback.v4") {
+    const yt = s.yt;
+    if (yt.screen === "picker") {
+      key = "ytp" + s.sel;
+      html = `<div class="layer yt picker"><h3>Kas žiūri?</h3><div class="people">${s.picker.map((n, i) => avatar(n, i, s.sel)).join("")}</div></div>`;
+    } else if (yt.screen === "watch" && yt.video) {
+      key = "watch";
+      html = null; // video rodomas atskirai, kad neperkrautų kas pusę sekundės
+    } else {
+      const who = yt.account ? (s.accounts[yt.account - 1] || `${yt.account}-a paskyra`) : "";
+      key = "ythome" + who;
+      html = `<div class="layer yt"><div class="bar"><span class="logo">▶</span>YouTube${who ? ` · ${esc(who)}` : ""}</div>
+        <div class="ythome"><div class="grid">${"<div></div>".repeat(8)}</div></div></div>`;
+    }
+  } else if (s.app === "lt.go3.tv") {
+    const g = s.go3;
+    if (g.screen === "picker") {
+      key = "g3p" + s.sel;
+      html = `<div class="layer go3 picker"><div class="brand">Go3</div><h3>Pasirinkite profilį</h3><div class="people">${s.picker.map((n, i) => avatar(n, i, s.sel)).join("")}</div></div>`;
+    } else {
+      const name = s.go3_channels[g.channel - 1] || "";
+      const prof = g.profile ? (s.go3_profiles[g.profile - 1] || "") : "";
+      key = "g3l" + g.channel + prof;
+      html = `<div class="layer go3"><div class="brand">Go3${prof ? ` · ${esc(prof)}` : ""}</div><div class="live">TIESIOGIAI</div>
+        <div class="channel">${g.channel}</div><div class="chname">${esc(name)}</div></div>`;
+    }
+  } else if (s.app === "com.webos.app.livetv") {
+    key = "tv" + s.channel;
+    html = `<div class="layer go3"><div class="brand" style="color:#fff">Live TV</div><div class="channel">${s.channel}</div><div class="chname">kanalas</div></div>`;
+  } else if (s.app === "input") {
+    key = "in" + s.input;
+    html = `<div class="layer"><div class="appsplash">${esc(s.input.replace("_", " "))}</div><div style="color:#888">Nėra signalo</div></div>`;
+  } else {
+    key = "app" + s.app;
+    html = `<div class="layer" style="background:#141414"><div class="appsplash">${esc(s.app_title || s.app)}</div></div>`;
+  }
+  if (html === null) {
+    const id = s.yt.video, list = s.yt.list;
+    if (shownVideo !== id + list) {
+      shownVideo = id + list;
+      scr.innerHTML = `<div class="layer watch"><img alt="" src="https://i.ytimg.com/vi/${encodeURIComponent(id)}/hqdefault.jpg">
+        <iframe allow="autoplay; encrypted-media" src="https://www.youtube.com/embed/${encodeURIComponent(id)}?autoplay=1&mute=1${list ? "&list=" + encodeURIComponent(list) : ""}"></iframe>
+        <div class="cap">▶ YouTube · ${esc(id)}${list ? " · grojaraštis" : ""}</div></div><div id="osd"></div>`;
+    }
+  } else if (scr.dataset.key !== key) {
+    shownVideo = null;
+    scr.innerHTML = html + `<div id="osd"></div>`;
+  }
+  scr.dataset.key = html === null ? "watch" : key;
+  let osd = "";
+  if (s.power && s.paused && s.app === "youtube.leanback.v4" && s.yt.screen === "watch") osd += `<div class="paused">❚❚</div>`;
+  if (s.power && (s.show_volume || s.muted)) osd += `<div class="osd-vol"><div class="fill" style="height:${s.muted ? 0 : s.volume}%"></div><span>${s.muted ? "🔇" : s.volume}</span></div>`;
+  if (s.power && s.toast) osd += `<div class="toast">${esc(s.toast)}</div>`;
+  if (s.power && s.digits) osd += `<div class="digits">${esc(s.digits)}</div>`;
+  const o = document.getElementById("osd");
+  if (o && o.innerHTML !== osd) o.innerHTML = osd;
+
+  const fg = !s.power ? "—" : s.app === "input" ? s.input : (s.app_title || (s.app === "com.webos.app.home" ? "Pagrindinis ekranas" : s.app));
+  $("status").innerHTML = `<span>Maitinimas: <b>${s.power ? "įjungtas" : (s.booting ? "įsijungia…" : "išjungtas")}</b></span>
+    <span>Ekrane: <b>${esc(fg)}</b></span><span>Garsas: <b>${s.volume}${s.muted ? " (nutildyta)" : ""}</b></span>
+    ${s.yt.account ? `<span>YouTube paskyra: <b>${esc(s.accounts[s.yt.account - 1] || s.yt.account)}</b></span>` : ""}`;
+  $("busy").className = "busy" + (s.busy ? " on" : "");
+}
+
+function addEvents(events) {
+  const box = $("log");
+  for (const e of events) {
+    const t = new Date(e.t * 1000).toLocaleTimeString("lt-LT");
+    const row = document.createElement("div");
+    row.className = "ev " + e.kind;
+    const detail = e.detail ? `<details><summary><span>${esc(e.text)}</span></summary><pre>${esc(JSON.stringify(e.detail, null, 1))}</pre></details>` : `<span>${esc(e.text)}</span>`;
+    row.innerHTML = `<time>${t}</time><div>${detail}</div>`;
+    box.prepend(row);
+    lastEvent = Math.max(lastEvent, e.n);
+  }
+  while (box.children.length > 300) box.lastChild.remove();
+}
+
+async function poll() {
+  try {
+    const s = await fetch("/api/state?after=" + lastEvent).then(r => r.json());
+    state = s;
+    addEvents(s.events);
+    render(s);
+  } catch (e) { /* testinė aplinka išjungta */ }
+}
+poll();
+setInterval(poll, 400);
+</script>
+</body>
+</html>

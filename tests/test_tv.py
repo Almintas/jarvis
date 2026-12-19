@@ -119,7 +119,7 @@ def test_power_on_uses_remembered_mac(tmp_path):
 
 def test_commands(tmp_path):
     tv, fake, _ = make_tv(tmp_path)
-    assert tv.run("status") == "Televizorius įjungtas, garsas 12."
+    assert tv.run("status") == "Televizorius įjungtas, rodoma YouTube, garsas 12."
     assert tv.run("set_volume", amount=150) == "Televizoriaus garsas 100."
     assert tv.run("input", "HDMI 2") == "Perjungiu į HDMI 2."
     assert fake.sent[-1]["payload"] == {"inputId": "HDMI_2"}
