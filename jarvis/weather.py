@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from typing import Callable
@@ -14,6 +15,9 @@ from .tools.base import Tool, ToolError, tool
 GEOCODE_URL = "https://geocoding-api.open-meteo.com/v1/search"
 FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
 CACHE_S = 10 * 60
+RETRIES = 2  # trumpas tinklo trūkis (pvz. antivirusinė, Wi-Fi) neturi iškart virsti klaida
+
+log = logging.getLogger("jarvis")
 
 # WMO orų kodai -> trumpas aprašymas
 WMO = {
@@ -33,10 +37,17 @@ DAY_WORDS = {"today": "Šiandien", "tomorrow": "Rytoj", "day_after": "Poryt"}
 Fetch = Callable[[str, dict], dict]
 
 
-def _http_get(url: str, params: dict) -> dict:
-    r = httpx.get(url, params=params, timeout=8)
-    r.raise_for_status()
-    return r.json()
+def _http_get(url: str, params: dict, retries: int = RETRIES, pause: float = 1.0) -> dict:
+    for attempt in range(retries + 1):
+        try:
+            r = httpx.get(url, params=params, timeout=8)
+            r.raise_for_status()
+            return r.json()
+        except httpx.TransportError:
+            if attempt >= retries:
+                raise
+            time.sleep(pause)
+    raise AssertionError("unreachable")
 
 
 class Weather:
@@ -78,13 +89,21 @@ class Weather:
             self._cache[(lat, lon)] = (now, data)
         return data
 
+    @staticmethod
+    def _failed(exc: httpx.HTTPError) -> ToolError:
+        # Tikra priežastis į logą, kad būtų matyti, ar tai SSL, DNS, laikas baigėsi ar serverio atsakymas
+        log.warning("Orai: nepavyko gauti iš Open-Meteo: %s: %s", type(exc).__name__, exc)
+        if isinstance(exc, httpx.HTTPStatusError):
+            return ToolError("Orų tarnyba šiuo metu neatsako, pabandysiu vėliau.")
+        return ToolError("Nepavyko gauti orų (ar yra internetas?).")
+
     def report(self, city: str = "", day: str = "now") -> str:
         city = (city or "").strip() or self.default_city
         try:
             lat, lon, name = self._place(city)
             data = self._forecast(lat, lon)
         except httpx.HTTPError as exc:
-            raise ToolError("Nepavyko gauti orų (ar yra internetas?).") from exc
+            raise self._failed(exc) from exc
         where = locative(name) if name == city or city == self.default_city else city
         idx = DAYS.get(day, 0)
         daily = data.get("daily", {})
@@ -118,7 +137,7 @@ class Weather:
             lat, lon, name = self._place(city)
             data = self._forecast(lat, lon)
         except httpx.HTTPError as exc:
-            raise ToolError("Nepavyko gauti orų (ar yra internetas?).") from exc
+            raise self._failed(exc) from exc
         cur = data.get("current") or {}
         out: dict = {"city": name, "now": None, "days": []}
         if "temperature_2m" in cur:

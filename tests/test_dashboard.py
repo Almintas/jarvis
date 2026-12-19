@@ -173,3 +173,67 @@ def test_device_buttons_are_known_commands(tmp_path):
     assert vac.match("siurbly, grįžk į bazę") is not None
     assert tv.match("įjunk televizorių") is not None
     assert tv.match("išjunk televizorių") is not None
+
+
+class FlakyFetch:
+    """Orų fetch, kuris lūžta, kol fail=True (pvz. AVG/SSL ar trumpas tinklo trūkis)."""
+
+    def __init__(self):
+        self.fail = False
+        self.calls = 0
+        self.ok = fake_fetch([])
+
+    def __call__(self, url, params):
+        self.calls += 1
+        if self.fail:
+            import httpx
+
+            raise httpx.ConnectError("CERTIFICATE_VERIFY_FAILED")
+        return self.ok(url, params)
+
+
+def make_weather_dash(tmp_path, fetch):
+    dash = make_dash(tmp_path)
+    dash.daily.weather = Weather("Vilnius", fetch=fetch, clock=dash.test_clock)
+    return dash
+
+
+def test_weather_error_is_retried_soon_not_after_ten_minutes(tmp_path):
+    fetch = FlakyFetch()
+    fetch.fail = True
+    dash = make_weather_dash(tmp_path, fetch)
+    assert "error" in dash.snapshot()["weather"]
+    fetch.fail = False
+    dash.test_clock.t += 31  # ne 600 s
+    dash.snapshot()  # pradeda atnaujinti fone
+    dash._pool.shutdown(wait=True)
+    assert dash._cache["weather"][1]["now"]["temp"] == -2.6
+
+
+def test_weather_failure_keeps_last_good_data(tmp_path):
+    fetch = FlakyFetch()
+    dash = make_weather_dash(tmp_path, fetch)
+    assert dash.snapshot()["weather"]["now"]["temp"] == -2.6
+    fetch.fail = True
+    dash.test_clock.t += 601
+    dash.snapshot()
+    dash._pool.shutdown(wait=True)
+    assert dash._cache["weather"][1]["now"]["temp"] == -2.6  # rodom paskutinius gerus, ne klaidą
+
+
+def test_weather_http_get_retries_transport_errors(monkeypatch):
+    import httpx
+
+    from jarvis import weather
+
+    calls = []
+
+    def fake_get(url, params, timeout):
+        calls.append(url)
+        if len(calls) < 3:
+            raise httpx.ConnectError("trūkis")
+        return httpx.Response(200, json={"ok": True}, request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(weather.httpx, "get", fake_get)
+    assert weather._http_get("https://x", {}, pause=0) == {"ok": True}
+    assert len(calls) == 3

@@ -20,6 +20,8 @@ log = logging.getLogger("jarvis")
 
 # Kiek sekundžių dalis laikoma šviežia (0 – skaičiuojama kiekvieną kartą, nes pigu)
 TTL = {"weather": 600, "calendar": 300, "reminders": 0, "notes": 0, "pc": 30, "devices": 30, "guard": 0, "phone": 0, "car": 0}
+# Nepavykusi dalis bandoma iš naujo greičiau nei po viso TTL (kitaip orų klaida kabotų 10 min.)
+ERROR_RETRY_S = 30.0
 # Kiek laiko laukti pirmo (dar neturimo) atsakymo, kol grąžinama be jo
 FIRST_WAIT_S = 8.0
 MAX_EVENTS = 6
@@ -95,8 +97,16 @@ class Dashboard:
     def _compute(self, name: str) -> None:
         try:
             value = self._safe(name)
+            now = self.clock()
             with self._lock:
-                self._cache[name] = (self.clock(), value)
+                if isinstance(value, dict) and "error" in value:
+                    # Klaidą bandome vėl po ERROR_RETRY_S; jei turėjome gerą reikšmę, rodome ją toliau
+                    prev = self._cache.get(name)
+                    if prev is not None and not (isinstance(prev[1], dict) and "error" in prev[1]):
+                        value = prev[1]
+                    self._cache[name] = (now - TTL[name] + min(ERROR_RETRY_S, TTL[name]), value)
+                else:
+                    self._cache[name] = (now, value)
         finally:
             with self._lock:
                 self._running.pop(name, None)
