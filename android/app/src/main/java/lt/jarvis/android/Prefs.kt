@@ -18,6 +18,15 @@ class Prefs(context: Context) {
      * Jarvio serveris debesyje (JARVIS_ROLE=cloud), pvz. https://jarvis.up.railway.app. Kai kompiuteris išjungtas,
      * telefonas klausia jo (Claude, atmintis, užrašai, priminimai). Slaptažodis tas pats JARVIS_TOKEN.
      */
+    /** OBDeleven adapterio Bluetooth adresas („Rasti OBDeleven“ nustatymuose); tuščia – nenaudojamas. */
+    var obdAddress: String
+        get() = sp.getString("obd_address", "") ?: ""
+        set(v) = sp.edit().putString("obd_address", v).apply()
+
+    var obdName: String
+        get() = sp.getString("obd_name", "") ?: ""
+        set(v) = sp.edit().putString("obd_name", v).apply()
+
     var cloudUrl: String
         get() = sp.getString("cloud_url", "") ?: ""
         set(v) = sp.edit().putString("cloud_url", v.trim().trimEnd('/')).apply()

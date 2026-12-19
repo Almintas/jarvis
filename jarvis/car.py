@@ -24,7 +24,11 @@ log = logging.getLogger("jarvis")
 
 # Važiuojant telefonas praneša kas minutę; po tiek sekundžių tylos nebežinome, ar dar važiuojama
 ONLINE_S = 5 * 60.0
-FIELDS = ("make", "model", "year", "fuel_pct", "range_km", "odometer_km")
+FIELDS = ("make", "model", "year", "fuel_pct", "range_km", "odometer_km",
+          "coolant_c", "rpm", "speed_kmh", "voltage", "ambient_c", "dtc_count")
+# OBDeleven duomenys (variklio temperatūra, įtampa…) laikomi šviežiais tiek laiko
+OBD_FRESH_S = 15 * 60.0
+OBD_FIELDS = ("coolant_c", "rpm", "speed_kmh", "voltage", "ambient_c", "dtc_count")
 
 
 def _ago(seconds: float) -> str:
@@ -82,6 +86,8 @@ class Car:
                 value = info.get(key)
                 if value not in (None, ""):
                     s[key] = value
+            if any(info.get(k) is not None for k in OBD_FIELDS):
+                s["obd_at"] = now
             if location and isinstance(location.get("lat"), (int, float)) and isinstance(location.get("lon"), (int, float)):
                 spot = {"lat": round(float(location["lat"]), 6), "lon": round(float(location["lon"]), 6), "at": now}
                 if isinstance(location.get("accuracy_m"), (int, float)):
@@ -118,9 +124,16 @@ class Car:
         fresh = now - s["last_seen"] <= ONLINE_S
         out: dict[str, Any] = {"seen": True, "name": self.name, "driving": bool(s.get("connected")) and fresh,
                                "ago_s": max(0, round(now - s["last_seen"]))}
-        for key in ("year", "fuel_pct", "range_km", "odometer_km"):
+        for key in ("year", "fuel_pct", "range_km", "odometer_km", "dtc_count"):
             if s.get(key) is not None:
                 out[key] = s[key]
+        obd_at = s.get("obd_at")
+        if isinstance(obd_at, (int, float)):
+            out["obd_ago_s"] = max(0, round(now - obd_at))
+            fresh_obd = now - obd_at <= OBD_FRESH_S
+            for key in ("coolant_c", "voltage", "ambient_c") + (("rpm", "speed_kmh") if fresh_obd and out["driving"] else ()):
+                if s.get(key) is not None:
+                    out[key] = s[key]
         if out["driving"] and isinstance(s.get("drive_started"), (int, float)):
             out["drive_s"] = max(0, round(now - s["drive_started"]))
         if s.get("connected") and not fresh:
@@ -168,16 +181,31 @@ class Car:
             parts.append(f"Kuro liks maždaug {_km(st['range_km'])}")
         if st.get("odometer_km") is not None:
             parts.append(f"Rida {_km(st['odometer_km'])}")
+        if st.get("obd_ago_s") is not None:
+            obd = []
+            if st.get("coolant_c") is not None:
+                obd.append(f"variklio temperatūra {int(round(st['coolant_c']))} °C")
+            if st.get("voltage") is not None:
+                obd.append(f"akumuliatorius {st['voltage']:.1f} V".replace(".", ","))
+            if st.get("ambient_c") is not None:
+                obd.append(f"lauke {int(round(st['ambient_c']))} °C")
+            if obd:
+                parts.append(f"OBDeleven ({_ago(st['obd_ago_s'])}): " + ", ".join(obd))
+            dtc = st.get("dtc_count")
+            if dtc is not None:
+                parts.append("Variklio klaidų nėra" if not dtc else f"Variklio blokas turi klaidų: {int(dtc)}")
         if st.get("fuel_pct") is None and st.get("range_km") is None and st.get("odometer_km") is None:
-            parts.append("Kuro ir ridos ši mašina per Android Auto nepraneša")
+            parts.append("Kuro ir ridos ši mašina per Android Auto nepraneša (galima prijungti OBDeleven)")
         return ". ".join(parts) + "."
 
     def tool(self) -> Tool:
         return tool(
             "car_status",
             "Vartotojo mašina (Android Auto per telefoną): ar dabar važiuoja ir kiek laiko, kur mašina pastatyta "
-            "(nuoroda į žemėlapį), markė ir modelis, o jei mašina praneša – kuras, likęs atstumas ir rida. Naudok, kai "
-            "klausia „kur mano mašina“, „kur pastačiau mašiną“, „kiek kuro“, „kokia mano mašina“, „ar važiuoju“.",
+            "(nuoroda į žemėlapį), markė ir modelis, o jei mašina ar OBDeleven adapteris praneša – kuras, likęs atstumas, "
+            "rida, variklio temperatūra, akumuliatoriaus įtampa ir variklio klaidų skaičius. Naudok, kai klausia „kur mano "
+            "mašina“, „kur pastačiau mašiną“, „kiek kuro“, „kokia mano mašina“, „ar važiuoju“, „ar yra klaidų mašinoje“, "
+            "„kokia akumuliatoriaus įtampa“.",
             {},
             lambda _args: self.describe(),
         )

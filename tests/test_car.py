@@ -85,3 +85,26 @@ def test_car_image_from_data_dir(tmp_path):
         r = c.get("/car/image", headers=PHONE)
         assert r.status_code == 200 and r.headers["content-type"] == "image/png"
         assert c.get("/car/image").status_code == 401  # tik su slaptažodžiu
+
+
+def test_obdeleven_values(tmp_path):
+    clock = Clock()
+    car = Car(None, name="Audi A6", clock=clock)
+    car.report(True, {"fuel_pct": 37.6, "coolant_c": 91, "voltage": 14.2, "rpm": 850, "speed_kmh": 0,
+                      "ambient_c": 4, "odometer_km": 182346.4, "dtc_count": 0})
+    st = car.status()
+    assert st["coolant_c"] == 91 and st["rpm"] == 850 and st["dtc_count"] == 0
+    text = car.describe()
+    assert "variklio temperatūra 91 °C" in text and "akumuliatorius 14,2 V" in text
+    assert "Variklio klaidų nėra" in text and "Kuro 38 %" in text
+    car.report(False)
+    st = car.status()
+    assert "rpm" not in st and st["voltage"] == 14.2  # pastačius apsukos nebeaktualios
+
+
+def test_obd_fields_via_api(tmp_path):
+    app = create_app(make_settings(tmp_path))
+    with TestClient(app) as c:
+        r = c.post("/car/status", headers=PHONE, json={"connected": True, "info": {"coolant_c": 88, "dtc_count": 2}})
+        assert r.status_code == 200 and r.json()["dtc_count"] == 2
+        assert "klaidų: 2" in c.get("/car", headers=PHONE).json()["text"]

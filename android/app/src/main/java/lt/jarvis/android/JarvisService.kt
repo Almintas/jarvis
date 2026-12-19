@@ -109,6 +109,10 @@ class JarvisService : Service() {
     }
     @Volatile private var carSentAt = 0L
     @Volatile private var carReported: Boolean? = null
+    // OBDeleven: važiuojant kas OBD_EVERY_MS skaitomi variklio duomenys (atskira gija, Bluetooth lėtas)
+    private val obdWorker = Executors.newSingleThreadExecutor()
+    @Volatile private var obdAt = 0L
+    @Volatile private var obdBusy = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -163,6 +167,7 @@ class JarvisService : Service() {
         thinking.shutdownNow()
         hearing.shutdownNow()
         monitor.shutdownNow()
+        obdWorker.shutdownNow()
         phoneSpeech?.close()
         phoneSpeech = null
         super.onDestroy()
@@ -192,6 +197,29 @@ class JarvisService : Service() {
             carConnection = CarConnection(this).also { it.type.observeForever(carObserver) }
         } catch (e: Exception) {
             Log.w(TAG, "car connection", e)
+        }
+    }
+
+    /** OBDeleven: kol telefonas prijungtas prie mašinos, kas minutę perskaito kurą, temperatūras, įtampą ir kt. */
+    private fun readObd() {
+        val address = prefs.obdAddress
+        if (address.isBlank() || !CarLink.state.value.connected || obdBusy) return
+        if (System.currentTimeMillis() - obdAt < OBD_EVERY_MS) return
+        if (!lt.jarvis.android.car.ObdEleven.hasPermission(this)) return
+        obdBusy = true
+        obdAt = System.currentTimeMillis()
+        obdWorker.execute {
+            try {
+                val values = lt.jarvis.android.car.ObdEleven.readOnce(this, address)
+                if (values.isNotEmpty()) {
+                    CarLink.updateInfo { it.copy(obd = it.obd + values, obdAt = System.currentTimeMillis()) }
+                }
+                Log.i(TAG, "OBD: $values")
+            } catch (e: Exception) {
+                Log.w(TAG, "OBD", e) // adapteris miega, užimtas OBDeleven programėlės ar mašina neužvesta
+            } finally {
+                obdBusy = false
+            }
         }
     }
 
@@ -267,6 +295,7 @@ class JarvisService : Service() {
         val api = if (cloud) cloudApi() else JarvisApi(prefs.serverUrl, prefs.token)
         if (!cloud) {
             reportStatus(api)
+            readObd()
             reportCar(api)
         }
         if (prefs.phoneAlerts) {
@@ -1206,6 +1235,7 @@ class JarvisService : Service() {
         private const val PRESENCE_CHECK_S = 60L
         private const val PRESENCE_REPORT_MS = 5 * 60_000L
         private const val STATUS_REPORT_MS = 60_000L
+        private const val OBD_EVERY_MS = 60_000L
         // Pokalbio tęsinio laukiama ~6 s (gabalas = 80 ms); gyvas vertimas baigiasi po 5 min. tylos
         private const val FOLLOW_UP_CHUNKS = 75
         private const val INTERPRET_IDLE_CHUNKS = 5 * 60 * 1000 / 80

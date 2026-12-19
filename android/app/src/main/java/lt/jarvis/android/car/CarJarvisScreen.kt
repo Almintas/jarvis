@@ -133,9 +133,12 @@ class CarJarvisScreen(carContext: CarContext) : Screen(carContext) {
 
     private fun carLine(c: CarInfo): String {
         val parts = buildList {
-            c.fuelPct?.let { add("kuras ${it.toInt()} %") }
+            (c.fuelPct?.toDouble() ?: c.obd["fuel_pct"])?.let { add("kuras ${it.toInt()} %") }
             c.rangeKm?.let { add("liks ~${it.toInt()} km") }
-            c.odometerKm?.let { add("rida ${"%,d".format(it.toLong()).replace(',', ' ')} km") }
+            (c.odometerKm?.toDouble() ?: c.obd["odometer_km"])?.let { add("rida ${"%,d".format(it.toLong()).replace(',', ' ')} km") }
+            c.obd["coolant_c"]?.let { add("variklis ${it.toInt()} °C") }
+            c.obd["voltage"]?.let { add("akum. ${"%.1f".format(it)} V") }
+            c.obd["dtc_count"]?.takeIf { it > 0 }?.let { add("klaidų ${it.toInt()}") }
         }
         return if (parts.isEmpty()) "Prijungta. Kuro ir ridos mašina nepraneša." else parts.joinToString(" · ")
     }
