@@ -224,7 +224,12 @@ function renderReal(s) {
   let key, html;
   const yt = s.youtube || {};
   const onYt = s.power && s.app === "youtube.leanback.v4";
-  if (onYt && yt.video) {
+  const freshShot = s.shot_n && s.power && s.shot_age !== null && s.shot_age < 10;
+  if (freshShot) {
+    key = "shot" + s.shot_n;
+    html = `<div class="layer real"><img alt="Televizoriaus ekranas" src="/api/shot?n=${s.shot_n}"></div>` +
+      (onYt && yt.video ? `<div class="layer watch" style="background:none"><div class="cap" id="ytcap"></div></div>` : "");
+  } else if (onYt && yt.video) {
     key = "ytnow" + yt.video + yt.title;
     html = `<div class="layer watch"><img alt="" src="https://i.ytimg.com/vi/${encodeURIComponent(yt.video)}/hqdefault.jpg">
       <div class="cap" id="ytcap"></div></div>`;
