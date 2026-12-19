@@ -2,7 +2,8 @@
 
 Klausimų rūšys:
 - vieta: „Paleisk Samoškos naujausią video“, kai televizorius įjungtas – „Kompiuteryje ar televizoriuje?“
-  (atsakymas „televizoriuje“, „per kompiuterį“). Jei televizorius išjungtas arba vieta pasakyta – vykdoma iškart.
+  (atsakymas „televizoriuje“, „per kompiuterį“). Jei televizorius išjungtas arba vieta pasakyta – vykdoma iškart;
+  jei televizorius naudotas per paskutines 15 min. – rodoma jame, neklausiant.
 - patvirtinimas: kreivai išgirsta programa („paleisk Raidas Šedou“) – „Ar norėjai paleisti Raid?“; frazė, kuri
   anksčiau nepavyko ir buvo išmokta iš vakaro peržiūros – „Ar turėjai omeny „...“?“. Atsakymas „taip“ / „ne“.
 - pasirinkimas: du panašūs pavadinimai – „Raid ar Rider?“; atsakoma vienu iš jų.
@@ -20,6 +21,7 @@ from .tv import _port_open, is_tv_word, plain
 
 ASK = "Kompiuteryje ar televizoriuje?"
 PENDING_S = 60.0  # tiek laiko laukiame atsakymo; vėliau klausimas pamirštamas
+RECENT_TV_S = 15 * 60  # televizorius ką tik naudotas – video rodome jame, neklausdami „Kompiuteryje ar televizoriuje?“
 MAX_ANSWER_WORDS = 5
 PC_WORDS = ("kompiuter", "kompa", "kompe", "kompu", "pc", "ekran", "monitor", "cia")
 YES = {"taip", "jo", "aha", "taigi", "teisingai", "tiksliai", "butent", "gerai", "yes", "ok", "okei", "ta", "tas",
@@ -88,6 +90,15 @@ class Clarifier:
         self._is_on = is_on or self._tv_on
         self.clock = clock
         self.pending: Question | None = None
+        self.last_tv = 0.0  # kada paskutinį kartą komanda buvo televizoriui
+
+    def used(self, place: str) -> None:
+        """Komanda įvykdyta televizoriuje („tv“) arba vartotojas pasirinko kompiuterį („pc“)."""
+        self.last_tv = self.clock() if place == "tv" else 0.0
+
+    def tv_recent(self) -> bool:
+        """Televizorius naudotas per paskutines 15 min. (įjungtas, YouTube jame, atsakyta „televizoriuje“)."""
+        return bool(self.last_tv) and self.clock() - self.last_tv < RECENT_TV_S
 
     def _tv_on(self) -> bool:
         ip = getattr(self.tv, "ip", "") if self.tv is not None else ""

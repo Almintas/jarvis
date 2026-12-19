@@ -493,7 +493,8 @@ def test_router_asks_pc_or_tv_when_tv_is_on(apps, log, sites, tmp_path):
     router = CommandRouter(rec.launcher(apps), log, tb, QuickCommands(sites))
     router.home = [tv]
     tv_on = [True]
-    router.clarifier = Clarifier(tv, is_on=lambda: tv_on[0])
+    now = [1000.0]
+    router.clarifier = Clarifier(tv, is_on=lambda: tv_on[0], clock=lambda: now[0])
 
     reply = router.handle("paleisk YouTube Believer")
     assert reply.text == ASK and not opened
@@ -503,6 +504,10 @@ def test_router_asks_pc_or_tv_when_tv_is_on(apps, log, sites, tmp_path):
     assert router.handle("paleisk YouTube Believer").text == ASK
     reply = router.handle("per televizorių")
     assert reply.actions[0]["tool"] == "lg_tv"
+    # televizorius ką tik naudotas – kitas video irgi jame, neklausiant
+    reply = router.handle("paleisk YouTube Believer")
+    assert reply.actions[0]["tool"] == "lg_tv" and reply.actions[0]["action"] == "youtube"
+    now[0] += 16 * 60  # po 15 min. vėl klausiama
 
     # vieta jau pasakyta – neklausiama
     reply = router.handle("paleisk YouTube Believer kompiuteryje")
@@ -517,3 +522,13 @@ def test_router_asks_pc_or_tv_when_tv_is_on(apps, log, sites, tmp_path):
     assert router.clarifier.pending is None
 
     assert place_of("televizoriuje") == "tv" and place_of("per kompą") == "pc" and place_of("garsiau") is None
+
+    # „įjunk televizorių“, tada „paleisk YouTube Believer“ – televizoriuje, neklausiant
+    tv.webos._save(mac="A8:23:FE:12:34:56")
+    assert router.handle("įjunk televizorių").text == "Įjungiu televizorių."
+    assert router.handle("paleisk YouTube Believer").actions[0]["tool"] == "lg_tv"
+    # pasirinkus kompiuterį – vėl klausiama
+    now[0] += 16 * 60
+    assert router.handle("paleisk YouTube Believer").text == ASK
+    router.handle("kompiuteryje")
+    assert router.handle("paleisk YouTube Believer").text == ASK

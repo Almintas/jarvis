@@ -130,3 +130,22 @@ def test_real_mode_wake_reports_when_tv_does_not_wake(tmp_path, monkeypatch):
     texts = [e["text"] for e in real.events]
     assert texts[0].startswith("Wake-on-LAN: MAC AA:BB:CC:00:11:22, į 255.255.255.255, 192.168.1.255 ir tiesiai 192.168.1.7")
     assert "neatsibudo" in texts[-1]
+
+
+def test_tv_is_default_and_answers_join_the_request(bench):
+    """Ekrano nuotraukos atvejis: „įjunk youtube“, „televizoriuje“, „kalėdinių dainų playlista“ – be klausimų ratu."""
+    out = bench.command("įjunk youtube")
+    assert out["ok"] and out["how"].startswith("greita komanda: youtube") and bench.fake.app == te.YOUTUBE
+    out = bench.command("kalėdinių dainų playlista")
+    assert out["ok"] and "youtube_playlist" in out["how"]
+    # atsakymas į Jarvio klausimą sujungiamas su ankstesniu prašymu
+    bench.chat.append({"text": "paleisk kalėdinių dainų dainas", "reply": "Kompiuteryje ar televizoriuje?",
+                       "at": te.time.time()})
+    assert bench._quick("televizoriuje") == ("lg_tv", {"action": "youtube", "value": "kalėdinių dainų dainas",
+                                                       "amount": 0})
+
+
+def test_claude_gets_tv_only_note_and_recent_conversation(bench):
+    bench.command("televizorius garsiau")
+    ctx = bench.context()
+    assert "valdai tik televizorių" in ctx and "Vartotojas: televizorius garsiau" in ctx

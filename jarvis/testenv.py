@@ -33,7 +33,8 @@ GO3 = "lt.go3.tv"
 HOME = "com.webos.app.home"
 LIVETV = APPS["tv"][0]
 FAKE_MAC = "AA:BB:CC:00:11:22"
-BOOT_S = 3.0  # kiek sekundžių netikras televizorius „krausis“ po Wake-on-LAN
+BOOT_S = 3.0
+CONVERSATION_S = 10 * 60  # tiek laiko Jarvis prisimena, ką ką tik kalbėjomės  # kiek sekundžių netikras televizorius „krausis“ po Wake-on-LAN
 
 DEMO_ACCOUNTS = ["Almintas", "Ingrida", "Svečias"]
 DEMO_GO3_PROFILES = ["Almintas", "Ingrida", "Vaikai"]
@@ -665,9 +666,34 @@ class TestBench:
                     from .brain_pro import ProBrain
 
                     self._brain = ProBrain(_NoApps(), alog, s.model, self.toolbox)
+                self._brain.context = self.context
             except Exception as exc:
                 self.brain_error = f"Claude nepasiekiamas: {exc}"
         return self._brain
+
+    def context(self) -> str:
+        """Claude'ui: čia valdomas tik televizorius, ir ką ką tik kalbėjomės (kad atsakymą sujungtų su prašymu)."""
+        lines = ["TESTINĖ APLINKA: valdai tik televizorių (įrankis lg_tv). „Įjunk YouTube“, „paleisk dainą“ ir pan. "
+                 "visada reiškia televizoriuje – neklausk „Kompiuteryje ar televizoriuje?“."]
+        recent = [c for c in self.chat if time.time() - c.get("at", 0) < CONVERSATION_S][-6:]
+        if recent:
+            lines.append("Paskutinis pokalbis (seniausias pirmas):")
+            lines += [f"Vartotojas: {c['text']}\nJarvis: {c['reply']}" for c in recent]
+        return "\n".join(lines)
+
+    def _quick(self, text: str) -> tuple[str, dict] | None:
+        """Greita komanda; testinėje aplinkoje viskas – televizoriui, o atsakymas į klausimą sujungiamas su prašymu."""
+        last = self.chat[-1] if self.chat else None
+        tries = [text, f"{text} per televizorių"]
+        if last and last["reply"].rstrip().endswith("?") and time.time() - last.get("at", 0) < CONVERSATION_S \
+                and len(text.split()) <= 6:
+            # „Ką paleisti televizoriuje?“ -> „kalėdinių dainų grojaraštį“: kartu su ankstesniu prašymu
+            tries.append(f"{last['text']} {text} per televizorių")
+        for t in tries:
+            found = self.tv.match(t)
+            if found and not (found[1].get("action") == "on" and t != text):
+                return found
+        return None
 
     def command(self, text: str, mode: str = "auto") -> dict:
         from .brain import run_tool
@@ -679,7 +705,7 @@ class TestBench:
             self.fake.note("user", f"Jūs: {text}")
             started = time.monotonic()
             how, reply, ok = "", "", True
-            matched = self.tv.match(text) if mode in ("auto", "quick") else None
+            matched = self._quick(text) if mode in ("auto", "quick") else None
             if matched:
                 name, args = matched
                 how = f"greita komanda: {args.get('action')}" + (f" „{args['value']}“" if args.get("value") else "")
@@ -702,7 +728,7 @@ class TestBench:
                     except Exception as exc:
                         reply, ok = f"Klaida: {exc}", False
             took = time.monotonic() - started
-            entry = {"text": text, "reply": reply, "how": how, "ok": ok, "took": round(took, 1)}
+            entry = {"text": text, "reply": reply, "how": how, "ok": ok, "took": round(took, 1), "at": time.time()}
             self.chat.append(entry)
             self.fake.note("reply", f"Jarvis: {reply}", {"how": how})
             if hasattr(self.fake, "refresh"):  # tikras televizorius: iškart parodyti, kas pasikeitė ekrane
