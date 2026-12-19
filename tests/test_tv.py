@@ -92,7 +92,7 @@ def make_tv(tmp_path, fake=None, **kw):
               webos=WebOS("192.168.1.60", tmp_path / "lg_tv.json", link=fake, sleep=sleep),
               wake=woken.append, find_video=lambda q: "dQw4w9WgXcQ", arp=lambda ip: "A8:23:FE:12:34:56",
               port_open=lambda ip, port: fake.online, clock=lambda: now[0],
-              **{"find_ip": lambda mac, near: "", "title_of": lambda v, p: ""} | kw)
+              **{"find_ip": lambda mac, near: "", "title_of": lambda v, p: "", "translate": lambda t: t} | kw)
     return tv, fake, woken
 
 
@@ -178,7 +178,7 @@ def test_tv_found_at_new_ip_after_dhcp_change(tmp_path):
 
     tv, _, woken = make_tv(tmp_path, fake, mac="A8:23:FE:12:34:56", find_ip=find_ip)
     tv.port_open = lambda ip, port: ip == "192.168.1.23"
-    assert tv.run("youtube", "kalėdinės dainos") == "Paleidžiu YouTube televizoriuje: kalėdinės dainos."
+    assert tv.run("youtube", "Mariah Carey dainos") == "Paleidžiu YouTube televizoriuje: Mariah Carey dainos."
     assert woken == []
     assert searched == [("A8:23:FE:12:34:56", "192.168.1.60")]
     assert tv.ip == tv.webos.ip == "192.168.1.23"
@@ -404,8 +404,8 @@ def test_youtube_account_by_name_moves_right_and_selects(tmp_path):
 def test_youtube_with_account_picks_profile_then_plays(tmp_path):
     """„Pasirink Almintas paskyrą ir paleisk kalėdines dainas“: paskyra, tada video, viena komanda."""
     tv, fake, _ = make_tv(tmp_path, accounts="Almintas, Ingrida")  # YouTube jau atidarytas
-    assert tv.run("youtube", "kalėdinės dainos", account="Ingridos") == \
-        "Paleidžiu YouTube televizoriuje („Ingrida“): kalėdinės dainos."
+    assert tv.run("youtube", "Mariah Carey dainos", account="Ingridos") == \
+        "Paleidžiu YouTube televizoriuje („Ingrida“): Mariah Carey dainos."
     uris = fake.uris()
     assert uris.index("ssap://system.launcher/close") < uris.index("ssap://system.launcher/launch")
     assert fake.pressed == ["LEFT"] * 4 + ["RIGHT", "ENTER"]
@@ -672,10 +672,10 @@ def test_youtube_next_and_previous_song(tmp_path):
     tv, fake, searches, clock = make_yt(tmp_path)
     with pytest.raises(ToolError, match="Nežinau, kas dabar groja"):
         tv.run("youtube_next")
-    assert tv.run("youtube", "kaledinės dainos") == "Paleidžiu YouTube televizoriuje: kalėdinės dainos."
+    assert tv.run("youtube", "Mariah Carey dainos") == "Paleidžiu YouTube televizoriuje: Mariah Carey dainos."
     assert tv.run("youtube_next") == "Kita daina."
     assert target(fake) == "v=VID00000002"
-    assert searches == [("kalėdinės dainos", False)]
+    assert searches == [("Mariah Carey dainos", False)]
     tv.run("youtube_next")
     assert target(fake) == "v=VID00000003"
     assert tv.run("youtube_previous") == "Ankstesnė daina."
@@ -793,3 +793,29 @@ def test_youtube_title_from_page():
 
     page = '<meta name="title" content="Mariah Carey - All I Want For Christmas Is You &amp; more">'
     assert youtube_title("aAkMkVFwAoo", "", lambda url: page) == "Mariah Carey - All I Want For Christmas Is You & more"
+
+
+@pytest.mark.parametrize("text,generic", [
+    ("geriausias pasaulyje kalėdines dainas", True),
+    ("pasaulyje populiariausias kalėdines dainas", True),
+    ("populiariausių kalėdinių dainų", True),
+    ("kalėdinės dainos", True),
+    ("lietuviškos kalėdinės dainos", False),       # lietuviškai – ir ieškome lietuviškai
+    ("Katažina ir Irūna kalėdinė daina", False),   # konkretūs atlikėjai
+    ("Imagine Dragons Believer", False),
+])
+def test_generic_music_detection(text, generic):
+    from jarvis.tv import generic_music
+
+    assert generic_music(text) is generic
+
+
+def test_generic_songs_search_in_english_as_playlist(tmp_path):
+    searched = []
+    tv, fake, _ = make_tv(tmp_path, translate=lambda t: "Christmas songs in the world",
+                          search=lambda q, pl: searched.append((q, pl)) or [("XMASVIDEO01", "PLhits")])
+    tv.run("youtube", "geriausias pasaulyje kalėdines dainas")
+    assert searched == [("best Christmas songs in the world", True)]
+    searched.clear()
+    tv.run("youtube_playlist", "lietuviškos kalėdinės dainos")
+    assert searched == [("lietuviškos kalėdinės dainos", True)]

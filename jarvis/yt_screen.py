@@ -24,6 +24,7 @@ log = logging.getLogger("jarvis.yt_screen")
 DIAL_SEARCH = ("M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\n"
                "ST: urn:dial-multiscreen-org:service:dial:1\r\n\r\n").encode()
 RETRY_S = 15.0
+PING_S = 4.0  # kas kiek sekundžių paklausti, kas groja
 
 
 def dial_locations(tv_ip: str, timeout: float = 3.0) -> list[str]:
@@ -90,6 +91,12 @@ class YouTubeScreen:
             return None
         with self.lock:
             return str(self.now.get("video") or "")
+
+    def refresh(self) -> None:
+        """Paprašyti YouTube iškart pranešti, kas groja (atsakymas ateina įvykiu)."""
+        api, loop = self._api, self._loop
+        if api is not None and loop is not None:
+            asyncio.run_coroutine_threadsafe(api.get_now_playing(), loop)
 
     def play(self, video: str, playlist: str = "", index: int | None = None, timeout: float = 8.0) -> bool:
         """Paleidžia video (ir grojaraštį) per YouTube ryšį – kaip telefono „Žiūrėti per TV“."""
@@ -185,9 +192,20 @@ class YouTubeScreen:
                     self.status = "prijungta"
                     self.note("tv", "Prisijungta prie YouTube televizoriuje: matysiu, kas groja")
                     await api.get_now_playing()
+                    async def ping() -> None:
+                        # YouTube ne visada praneša apie video, paleistą ne per šį ryšį – klausiame patys
+                        while True:
+                            await asyncio.sleep(PING_S)
+                            try:
+                                await api.get_now_playing()
+                            except Exception as exc:
+                                log.debug("YouTube getNowPlaying: %s", exc)
+
+                    pinger = asyncio.create_task(ping())
                     try:
                         await api.subscribe()  # laukia, kol ryšys nutrūks
                     finally:
+                        pinger.cancel()
                         self._api = None
                     self.status = "ryšys nutrūko, jungiamasi iš naujo"
             except Exception as exc:
