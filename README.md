@@ -267,6 +267,18 @@ Valdoma tiesiai namų Wi-Fi tinkle, nemokamai. Jarvis pats nustato, koks televiz
 
 Televizoriaus MAC adresą įjungimui Jarvis sužino pats pirmą kartą prisijungęs. Jei „įjunk televizorių“ neveikia, įrašykite jį ranka: `JARVIS_TV_MAC` (*Nustatymai → Tinklas → Wi-Fi → Išplėstiniai nustatymai*). Kad IP nepasikeistų, maršrutizatoriuje televizoriui galima priskirti pastovų adresą.
 
+### Testinė aplinka
+
+Dukart spustelėkite **`testas.bat`** (arba `python -m jarvis.testenv`). Naršyklėje atsidaro http://127.0.0.1:8790, kur matote, ką Jarvis žino apie televizorių, ir valdote jį:
+
+- **Jūsų tikras televizorius** (numatyta, jei `.env` yra `JARVIS_TV_IP`): kas dabar atidaryta ekrane (YouTube, Netflix, Go3, pagrindinis ekranas…), ar įjungtas, garsas; atnaujinama kas 3 s. Mygtukas **„Nufotografuoti ekraną“** paprašo televizoriaus ekrano nuotraukos (webOS tai leidžia ne visada: dažniausiai tik televizijai, programėlių vaizdas būna juodas arba atmetamas). Pultelis puslapyje valdo tikrą televizorių.
+- **Komandos laukelis**: rašote tą patį, ką sakytumėte („paleisk YouTube televizoriuje Imagine Dragons“, „Go3 įjunk LNK“). Režimas „Kaip tikras Jarvis“: pirma greitos komandos be AI, neatpažinus – Claude, kuris čia mato tik televizorių (kompiuterio programų neliečia). Prie atsakymo parašyta, kaip Jarvis komandą suprato.
+- **Žurnalas**: kiekviena užklausa, kurią Jarvis siuntė televizoriui (paspauskite eilutę – matysite tikrą SSAP užklausą), ir ką televizorius atsakė.
+
+Naudojamas tas pats susiejimo raktas (`data/lg_tv.json`) kaip pagrindinio Jarvio, todėl televizoriuje nieko patvirtinti nereikia. Veikiantis Jarvis netrukdo.
+
+**Be televizoriaus:** `testas.bat --fake` paleidžia netikrą LG televizorių, kuris kalba tuo pačiu webOS protokolu ir elgiasi kaip tikras (pvz. paleistas YouTube rodo „Kas žiūri?“, o nuoroda į video tada pasimeta). Ekrane piešiama, ką jis rodytų. Paskyrų, Go3 profilių ir kanalų vardai imami iš `.env` (jei nenustatyta – pavyzdiniai), duomenys laikomi `data/testenv/`.
+
 ## Užrašai, sąrašai ir failai
 
 | Sritis | Pavyzdžiai (veikia be AI) |
@@ -399,6 +411,7 @@ jarvis/
   vacuum.py            Xiaomi siurblys robotas (miio tinkle, MIoT specifikacija)
   home_assistant.py    Išmanieji namai per Home Assistant: šviesos, šildymas, žaliuzės, spynos, kameros, durų skambutis
   tv.py                LG televizorius (webOS WebSocket, NetCast, Wake-on-LAN)
+  testenv.py           testinė aplinka naršyklėje: tikras arba netikras LG televizorius (testas.bat)
   weather.py           Orai iš Open-Meteo
   notes.py             Užrašai ir sąrašai (data/notes.json), bendri su telefonu
   files.py             Failų paieška vartotojo aplankuose
