@@ -69,6 +69,7 @@ object CarLink {
     @Volatile private var parkedAt: JSONObject? = null
     private val worker = Executors.newSingleThreadExecutor()
 
+    @Synchronized
     fun setConnected(context: Context, connected: Boolean) {
         val old = _state.value
         if (old.connected == connected) return

@@ -6,9 +6,11 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.app.UiModeManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.content.res.Configuration
 import android.media.AudioFormat
 import android.net.ConnectivityManager
 import android.net.Network
@@ -104,8 +106,10 @@ class JarvisService : Service() {
     @Volatile private var statusCharging: Boolean? = null
     // Mašina (Android Auto): ar prijungta ir kada paskutinį kartą pranešta kompiuteriui
     private var carConnection: CarConnection? = null
+    @Volatile private var carType = CarConnection.CONNECTION_TYPE_NOT_CONNECTED
     private val carObserver = Observer<Int> { type ->
-        CarLink.setConnected(this, type != CarConnection.CONNECTION_TYPE_NOT_CONNECTED)
+        carType = type
+        updateCarConnected()
     }
     @Volatile private var carSentAt = 0L
     @Volatile private var carReported: Boolean? = null
@@ -287,7 +291,31 @@ class JarvisService : Service() {
     }
 
     /** Parodo naujus kompiuterio pranešimus ir sinchronizuoja užrašus bei sąrašus. */
+    /**
+     * Ar tikrai mašinoje. Android Auto kartais palieka CarConnection „PROJECTION“ ir po atsijungimo,
+     * todėl projekcija skaitoma tik kai telefonas dar ir automobilio režime (jį Android Auto įjungia
+     * važiuojant). Tikrinama ir kas sinchronizaciją, nes CarConnection pasikeitimo gali ir neatsiųsti.
+     */
+    private fun updateCarConnected() {
+        val type = carType
+        val connected = when (type) {
+            CarConnection.CONNECTION_TYPE_NATIVE -> true
+            CarConnection.CONNECTION_TYPE_PROJECTION -> inCarMode()
+            else -> false
+        }
+        if (type == CarConnection.CONNECTION_TYPE_PROJECTION && !connected && CarLink.state.value.connected) {
+            WakeLog.add(this, "Android Auto rodo prijungtą, bet telefonas ne automobilio režime: laikau atjungtu")
+        }
+        CarLink.setConnected(this, connected)
+    }
+
+    private fun inCarMode(): Boolean {
+        val ui = getSystemService(UiModeManager::class.java) ?: return true
+        return ui.currentModeType == Configuration.UI_MODE_TYPE_CAR
+    }
+
     private fun syncPhone() {
+        if (carConnection != null) updateCarConnected()
         AppUpdater.checkAsync(this)  // naujos programėlės versijos (kas 6 val., per GitHub)
         val cloud = !laptopOnline && cloudOnline
         if (!(laptopOnline && prefs.isConfigured) && !cloud) return
