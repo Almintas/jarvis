@@ -827,7 +827,9 @@ class LgTv:
                             "„paleisk kalėdines dainas per televizorių“.")
         if yt.get("playlist"):
             items = self.playlist_items(yt["playlist"])
-            pos = int(yt.get("pos", 0)) + step
+            # vieta pagal dabar grojantį video (patikimiau nei saugomas numeris)
+            current = items.index(yt["video"]) if yt.get("video") in items else int(yt.get("pos", 0))
+            pos = current + step
             if not items or not 0 <= pos < len(items):
                 raise ToolError("Tai buvo paskutinė grojaraščio daina." if step > 0 else
                                 "Tai pirma grojaraščio daina.")
@@ -1208,11 +1210,18 @@ def youtube_search_list(query: str, playlist: bool, fetch: Callable[[str], str])
 
 
 def youtube_playlist_items(playlist: str, fetch: Callable[[str], str]) -> list[str]:
-    """Grojaraščio video ID eilės tvarka."""
+    """Grojaraščio video ID eilės tvarka. Imami tik šio grojaraščio įrašai: puslapyje yra ir kitų video
+    (pvz. viršelio ar rekomendacijų), kurie anksčiau pakliūdavo į sąrašo pradžią."""
     html = fetch(YOUTUBE_PLAYLIST.format(id=playlist))
     items: list[str] = []
-    pattern = r'"(?:playlistVideoRenderer|watchEndpoint)":\{"videoId":"([\w-]{11})"(?:,"playlistId":"%s")?' % re.escape(playlist)
-    for vid in re.findall(pattern, html):
+    for vid in re.findall(r'"playlistVideoRenderer":\{"videoId":"([\w-]{11})"', html):
+        if vid not in items:
+            items.append(vid)
+    if items:
+        return items
+    indexed = re.findall(r'"watchEndpoint":\{"videoId":"([\w-]{11})","playlistId":"%s","index":(\d+)'
+                         % re.escape(playlist), html)
+    for vid, _ in sorted(indexed, key=lambda x: int(x[1])):
         if vid not in items:
             items.append(vid)
     return items
