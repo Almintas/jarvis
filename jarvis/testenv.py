@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import tv as tvmod
-from .tv import APPS, LgTv, WebOS, WebSocketLink, _split_names
+from .tv import APPS, LgTv, WebOS, WebSocketLink, _split_names, wake_on_lan
 
 log = logging.getLogger("jarvis.testenv")
 
@@ -458,7 +458,9 @@ class RealTv:
         self.webos = RecordingWebOS(settings.tv_ip, data_dir / "lg_tv.json", link, note=self.note)
         self.tv = LgTv(settings.tv_ip, settings.tv_mac, settings.tv_key, data_dir, settings.tv_kind, webos=self.webos,
                        accounts=settings.tv_youtube_accounts, go3_profiles=settings.tv_go3_profiles,
-                       go3_channels=settings.tv_go3_channels, **({"port_open": port_open} if port_open else {}))
+                       go3_channels=settings.tv_go3_channels, wake=self._wake,
+                       **({"port_open": port_open} if port_open else {}))
+        self.send_wake = wake_on_lan
         self.accounts = self.tv.accounts
         self.go3_profiles = self.tv.go3_profiles
         self.go3_channels = self.tv.go3_channels
@@ -474,6 +476,36 @@ class RealTv:
         with self.lock:
             self.seq += 1
             self.events.append({"n": self.seq, "t": time.time(), "kind": kind, "text": text, "detail": detail})
+
+    # ---------- įjungimas ----------
+    WAKE_WATCH_S = 40.0
+
+    def _wake(self, mac: str) -> None:
+        """Wake-on-LAN kaip pagrindinis Jarvis, tik dar parodo, kur siųsta ir ar televizorius atsibudo."""
+        ip = self.tv.ip
+        net = ip.rsplit(".", 1)[0] + ".255" if ip.count(".") == 3 else ""
+        self.note("jarvis", f"Wake-on-LAN: MAC {mac}, į 255.255.255.255" + (f" ir {net}" if net else "") +
+                  " (prievadai 9 ir 7)")
+        try:
+            self.send_wake(mac, ip=ip)
+        except Exception as exc:
+            self.note("error", f"Wake-on-LAN neišsiųstas: {exc}")
+            raise
+        threading.Thread(target=self._watch_wake, args=(mac,), daemon=True).start()
+
+    def _watch_wake(self, mac: str) -> None:
+        started = time.monotonic()
+        while time.monotonic() - started < self.WAKE_WATCH_S:
+            if self.tv._reachable():
+                self.note("tv", f"Televizorius atsibudo po {time.monotonic() - started:.0f} s")
+                self.refresh()
+                return
+            time.sleep(1.0)
+        self.note("error", f"Per {self.WAKE_WATCH_S:.0f} s televizorius neatsibudo (adresu {self.tv.ip} neatsiliepia). "
+                           "Dažniausios priežastys: televizoriaus nustatymuose išjungta „Įjungti per Wi-Fi“ / "
+                           "„Mobile TV On“ (Nustatymai → Bendrieji → Įrenginiai / Išoriniai įrenginiai), "
+                           f"neteisingas MAC {mac} (palyginkite su Nustatymai → Tinklas → Wi-Fi → Išplėstiniai) "
+                           "arba televizorius po išjungimo jau giliai užmigo.")
 
     # ---------- būsenos tikrinimas fone ----------
     def start(self) -> None:
