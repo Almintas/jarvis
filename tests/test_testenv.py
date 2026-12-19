@@ -128,5 +128,5 @@ def test_real_mode_wake_reports_when_tv_does_not_wake(tmp_path, monkeypatch):
     assert real.tv.run("on") == "Įjungiu televizorių."
     assert sent == [("AA:BB:CC:00:11:22", "192.168.1.7")]
     texts = [e["text"] for e in real.events]
-    assert texts[0].startswith("Wake-on-LAN: MAC AA:BB:CC:00:11:22, į 255.255.255.255 ir 192.168.1.255")
+    assert texts[0].startswith("Wake-on-LAN: MAC AA:BB:CC:00:11:22, į 255.255.255.255, 192.168.1.255 ir tiesiai 192.168.1.7")
     assert "neatsibudo" in texts[-1]
