@@ -601,3 +601,105 @@ def test_go3_channel_uses_last_chosen_profile(tmp_path):
     fake.foreground, fake.pressed = "com.webos.app.livetv", []
     tv.run("go3_channel", "LNK")
     assert fake.pressed == ["LEFT"] * 5 + ["RIGHT", "ENTER", "2"]
+
+
+# ---------------- YouTube valdymas balsu ----------------
+
+@pytest.mark.parametrize("text,action,value,amount", [
+    ("per televizorios YouTube pakeisk dainą", "youtube_next", "", 0),
+    ("kita daina per televizorių", "youtube_next", "", 0),
+    ("ankstesnė daina televizoriuje", "youtube_previous", "", 0),
+    ("per televizorius YouTube suras kitą kaleidinį playlistą.", "youtube_playlist", "kaleidinį", 1),
+    ("paleisk kalėdinių dainų grojaraštį per televizorių", "youtube_playlist", "kalėdinių dainų", 0),
+    ("paleisk kitą kalėdinę dainą per televizorių", "youtube", "kalėdinę dainą", 1),
+    ("uždaryk YouTube televizoriuje", "youtube_close", "", 0),
+    ("atsuk atgal televizoriuje", "rewind", "", 0),
+    ("prasuk į priekį televizoriuje", "forward", "", 0),
+    ("išjunk televizorių", "off", "", 0),
+    ("kitas kanalas televizoriuje", "channel_up", "", 0),
+])
+def test_match_youtube_voice_control(tmp_path, text, action, value, amount):
+    tv, _, _ = make_tv(tmp_path)
+    assert tv.match(text) == ("lg_tv", {"action": action, "value": value, "amount": amount})
+
+
+def make_yt(tmp_path, results=None, items=None):
+    clock = [1000.0]
+    searches = []
+
+    def search(query, playlist):
+        searches.append((query, playlist))
+        if playlist:
+            return [("VIDPL000001", "PLaaaaaaaaaaaa"), ("VIDPL000002", "PLbbbbbbbbbbbb")]
+        return results or [("VID00000001", ""), ("VID00000002", ""), ("VID00000003", "")]
+
+    tv, fake, _ = make_tv(tmp_path, search=search, now=lambda: clock[0],
+                          playlist_items=lambda pl: items or ["VIDPL000001", "VIDPL000011", "VIDPL000012"])
+    tv.find_video = lambda q: "VID00000001"
+    return tv, fake, searches, clock
+
+
+def target(fake):
+    return fake.sent[-1]["payload"]["params"]["contentTarget"]
+
+
+def test_youtube_next_and_previous_song(tmp_path):
+    tv, fake, searches, clock = make_yt(tmp_path)
+    with pytest.raises(ToolError, match="Nežinau, kas dabar groja"):
+        tv.run("youtube_next")
+    assert tv.run("youtube", "kaledinės dainos") == "Paleidžiu YouTube televizoriuje: kalėdinės dainos."
+    assert tv.run("youtube_next") == "Kita daina."
+    assert target(fake) == "v=VID00000002"
+    assert searches == [("kalėdinės dainos", False)]
+    tv.run("youtube_next")
+    assert target(fake) == "v=VID00000003"
+    assert tv.run("youtube_previous") == "Ankstesnė daina."
+    assert target(fake) == "v=VID00000002"
+    # „kita daina“ be „televizorius“ suprantama tik neseniai leidus YouTube televizoriuje
+    assert tv.match("kita daina") == ("lg_tv", {"action": "youtube_next", "value": "", "amount": 0})
+    assert tv.match("pakeisk dainą")[1]["action"] == "youtube_next"
+    assert tv.match("kitas") is None
+    clock[0] += 4 * 3600
+    assert tv.match("kita daina") is None
+
+
+def test_youtube_playlist_next_and_another(tmp_path):
+    tv, fake, searches, _ = make_yt(tmp_path)
+    assert tv.run("youtube_playlist", "kalėdinės dainos") == \
+        "Paleidžiu YouTube televizoriuje: grojaraštį kalėdinės dainos."
+    assert target(fake) == "v=VIDPL000001&list=PLaaaaaaaaaaaa"
+    assert tv.run("youtube_next") == "Kita daina."
+    assert target(fake) == "v=VIDPL000011&list=PLaaaaaaaaaaaa"
+    # „surask kitą kalėdinį grojaraštį“ – jau leistas praleidžiamas
+    tv.run("youtube_playlist", "kalėdinės dainos", amount=1)
+    assert target(fake) == "v=VIDPL000002&list=PLbbbbbbbbbbbb"
+
+
+def test_youtube_not_found_says_so(tmp_path):
+    tv, fake, _, _ = make_yt(tmp_path)
+    tv.find_video = lambda q: None
+    assert "neradau" in tv.run("youtube", "nesąmonė")
+
+
+def test_youtube_close_and_seek(tmp_path):
+    tv, fake, _ = make_tv(tmp_path)
+    assert tv.run("youtube_close") == "Uždarau YouTube televizoriuje."
+    assert fake.sent[-1]["uri"] == "ssap://system.launcher/close"
+    tv.run("rewind")
+    assert fake.uris()[-1] == "ssap://media.controls/rewind"
+    tv.run("forward")
+    assert fake.uris()[-1] == "ssap://media.controls/fastForward"
+
+
+def test_youtube_search_list_parses_videos_and_playlists():
+    from jarvis.tv import youtube_playlist_items, youtube_search_list
+
+    videos = '"videoRenderer":{"videoId":"AAAAAAAAAAA"} "videoRenderer":{"videoId":"BBBBBBBBBBB"}'
+    playlists = ('"watchEndpoint":{"videoId":"CCCCCCCCCCC","playlistId":"PL1234567890ab","params":"x"} '
+                 '"contentId":"PLzzzzzzzzzzzz","contentType":"LOCKUP_CONTENT_TYPE_PLAYLIST"')
+    assert youtube_search_list("x", False, lambda url: videos) == [("AAAAAAAAAAA", ""), ("BBBBBBBBBBB", "")]
+    assert youtube_search_list("x", True, lambda url: playlists) == [("CCCCCCCCCCC", "PL1234567890ab"),
+                                                                    ("", "PLzzzzzzzzzzzz")]
+    page = ('"playlistVideoRenderer":{"videoId":"DDDDDDDDDDD"} '
+            '"watchEndpoint":{"videoId":"EEEEEEEEEEE","playlistId":"PL1234567890ab","index":1}')
+    assert youtube_playlist_items("PL1234567890ab", lambda url: page) == ["DDDDDDDDDDD", "EEEEEEEEEEE"]
