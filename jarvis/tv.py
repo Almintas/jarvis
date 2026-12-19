@@ -590,13 +590,16 @@ class LgTv:
             self._remember_mac()
             return reply
         if action == "status":
-            vol = self.webos.requests([("ssap://audio/getVolume", None)])[0]
+            vol, fg = self.webos.requests([("ssap://audio/getVolume", None),
+                                           ("ssap://com.webos.applicationManager/getForegroundAppInfo", None)])
             self._remember_mac()
             level = vol.get("volume", vol.get("volumeStatus", {}).get("volume"))
             muted = vol.get("mute", vol.get("volumeStatus", {}).get("muteStatus"))
+            shown = self._showing(str(fg.get("appId", "")))
+            head = "Televizorius įjungtas" + (f", rodoma {shown}" if shown else "")
             if level is None:
-                return "Televizorius įjungtas."
-            return f"Televizorius įjungtas, garsas {level}" + (", nutildytas." if muted else ".")
+                return head + "."
+            return f"{head}, garsas {level}" + (", nutildytas." if muted else ".")
         if action == "message":
             self.webos.requests([("ssap://system.notifications/createToast", {"message": value[:200] or "Jarvis"})])
             return "Parodžiau televizoriuje."
@@ -631,6 +634,20 @@ class LgTv:
             self.webos.requests([(f"ssap://media.controls/{'rewind' if action == 'rewind' else 'fastForward'}", None)])
             return "Atsuku atgal." if action == "rewind" else "Prasuku į priekį."
         raise ToolError("Šios komandos televizorius nepalaiko.")
+
+    def _showing(self, app_id: str) -> str:
+        """Kas rodoma ekrane („YouTube: Imagine Dragons“, „Go3“), kad Claude žinotų, ką žmogus mato."""
+        if not app_id or app_id in ("com.webos.app.home", "com.webos.app.launcher"):
+            return ""
+        titles = {"youtube.leanback.v4": "YouTube", "com.webos.app.livetv": "televizija"}
+        titles |= {i: t for i, t in APPS.values() if i not in titles}
+        if app_id == self.webos._state().get("go3_app"):
+            return "Go3"
+        title = titles.get(app_id, app_id)
+        yt = self._yt()
+        if app_id == APPS["youtube"][0] and self.recent_youtube() and yt.get("query"):
+            title += f": {yt['query']}"
+        return title
 
     # ---------------- Go3 ----------------
 
@@ -931,7 +948,8 @@ class LgTv:
             "youtube_close (uždaryti YouTube), rewind / forward (atsukti / prasukti), "
             "youtube_account (value – paskyros vardas arba eilės numeris YouTube „Kas žiūri?“ lange), "
             "button (value: left, right, up, down, ok, back, home; amount – kiek kartų), "
-            "input (value: HDMI 1, HDMI 2...), message (value – tekstas ekrane), pair, status, "
+            "input (value: HDMI 1, HDMI 2...), message (value – tekstas ekrane), pair, status (ar įjungtas, kas rodoma "
+            "ekrane, garsas), "
             "go3 (atidaryti Go3), go3_profile (value – Go3 profilio vardas arba eilės numeris), "
             "go3_channel (value – kanalo pavadinimas, pvz. LRT, TV3, arba amount – kanalo numeris Go3). "
             "channel_up/channel_down, kai atidarytas Go3, perjungia Go3 kanalus. "

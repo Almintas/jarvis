@@ -267,6 +267,16 @@ Valdoma tiesiai namų Wi-Fi tinkle, nemokamai. Jarvis pats nustato, koks televiz
 
 Televizoriaus MAC adresą įjungimui Jarvis sužino pats pirmą kartą prisijungęs. Jei „įjunk televizorių“ neveikia, įrašykite jį ranka: `JARVIS_TV_MAC` (*Nustatymai → Tinklas → Wi-Fi → Išplėstiniai nustatymai*). Kad IP nepasikeistų, maršrutizatoriuje televizoriui galima priskirti pastovų adresą.
 
+### Testinė aplinka (be tikro televizoriaus)
+
+Norite pažiūrėti, ką Jarvis daro su televizoriumi, neįjungę tikro? Dukart spustelėkite **`testas.bat`** (arba `python -m jarvis.testenv`). Naršyklėje atsidaro http://127.0.0.1:8790:
+
+- **Televizoriaus ekranas**: kas dabar rodoma (pagrindinis ekranas, YouTube „Kas žiūri?“, grojantis video, Go3 profiliai ir kanalas, HDMI), garsas, pranešimai ekrane. Apačioje – pultelis, kuriuo galite spaudinėti patys.
+- **Komandos laukelis**: rašote tą patį, ką sakytumėte („paleisk YouTube televizoriuje Imagine Dragons“, „Go3 įjunk LNK“). Režimas „Kaip tikras Jarvis“: pirma greitos komandos be AI, neatpažinus – Claude, kuris testinėje aplinkoje mato tik televizorių (kompiuterio programų neliečia). Prie atsakymo parašyta, kaip Jarvis komandą suprato.
+- **Žurnalas**: kiekviena užklausa, kurią Jarvis siuntė televizoriui (paspauskite eilutę – matysite tikrą SSAP užklausą), ir ką televizorius atsakė.
+
+Netikras televizorius kalba tuo pačiu webOS protokolu, kaip tikras LG, ir elgiasi kaip jis (pvz. paleistas YouTube rodo „Kas žiūri?“, o nuoroda į video tada pasimeta), todėl testuojamas tikras Jarvio kodas. Paskyrų, Go3 profilių ir kanalų vardai imami iš `.env` (jei nenustatyta – pavyzdiniai). Tikras televizorius ir veikiantis Jarvis nepaliečiami, duomenys laikomi `data/testenv/`. Laukimai sutrumpinti; `--real-time` – laukti kaip su tikru televizoriumi.
+
 ## Užrašai, sąrašai ir failai
 
 | Sritis | Pavyzdžiai (veikia be AI) |
@@ -399,6 +409,7 @@ jarvis/
   vacuum.py            Xiaomi siurblys robotas (miio tinkle, MIoT specifikacija)
   home_assistant.py    Išmanieji namai per Home Assistant: šviesos, šildymas, žaliuzės, spynos, kameros, durų skambutis
   tv.py                LG televizorius (webOS WebSocket, NetCast, Wake-on-LAN)
+  testenv.py           testinė aplinka: netikras LG televizorius naršyklėje (testas.bat)
   weather.py           Orai iš Open-Meteo
   notes.py             Užrašai ir sąrašai (data/notes.json), bendri su telefonu
   files.py             Failų paieška vartotojo aplankuose
