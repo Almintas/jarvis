@@ -113,10 +113,10 @@ object ObdFrame {
                         if (rx.size < 2) break
                         val err = rx[1].toInt() and 0xFF
                         if (err != 0) { out.add(Reply(op, err, ByteArray(0))); drop(2); continue }
-                        if (rx.size == 2) { drop(2); continue } // patvirtinimas
-                        if (rx.size < 4) break
+                        // „21 00“ be ilgio ar su ilgiu, kuris netelpa į rėmelį, yra patvirtinimas
+                        if (rx.size < 4) { drop(2); continue }
                         val len = (rx[2].toInt() and 0xFF) or ((rx[3].toInt() and 0xFF) shl 8)
-                        if (rx.size < 4 + len) break
+                        if (rx.size < 4 + len) { drop(2); continue }
                         out.add(Reply(op, 0, rx.subList(4, 4 + len).toByteArray())); drop(4 + len)
                     }
                     0x22, 0x10, 0x11, 0x12, 0x15, 0x1C -> {
@@ -126,6 +126,7 @@ object ObdFrame {
                     else -> drop(1)
                 }
             }
+            rx.clear() // kiekvienas rėmelis pilnas, nebaigtos liekanos nelaukiame
             return out
         }
 
