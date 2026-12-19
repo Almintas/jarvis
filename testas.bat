@@ -1,5 +1,5 @@
 @echo off
-rem Jarvio testine aplinka: netikras LG televizorius narsykleje (tikras televizorius nelieciamas).
+rem Jarvio testine aplinka narsykleje: tikras LG televizorius (testas.bat --fake - netikras).
 title JARVIS testine aplinka
 cd /d "%~dp0"
 set PY=python

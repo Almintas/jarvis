@@ -1,11 +1,12 @@
-"""Testinė aplinka: Jarvis valdo netikrą LG televizorių, o jūs naršyklėje matote, kas vyksta.
+"""Testinė aplinka: naršyklėje matote, ką Jarvis žino apie televizorių, ir valdote jį komandomis.
 
 Paleidimas: `python -m jarvis.testenv` (arba dukart spustelėkite testas.bat). Atsidaro puslapis
-http://127.0.0.1:8790 su televizoriaus ekranu, komandų laukeliu ir sąrašu, ką Jarvis siuntė televizoriui.
+http://127.0.0.1:8790 su televizoriaus būsena, komandų laukeliu ir sąrašu, ką Jarvis siuntė televizoriui.
 
-Netikras televizorius kalba tuo pačiu webOS protokolu (WebSocket, SSAP užklausos, pultelio mygtukų lizdas),
-kaip tikras LG, todėl testuojamas tikras Jarvio kodas (jarvis/tv.py), tik be tikro televizoriaus.
-Tikras televizorius ir pagrindinis Jarvis nepaliečiami: duomenys laikomi data/testenv/.
+Numatyta – tikras televizorius iš JARVIS_TV_IP: komandos vykdomos jame, puslapis rodo, kas įjungta ekrane,
+garsą ir (jei televizorius leidžia) ekrano nuotrauką. `--fake` – netikras televizorius, kalbantis tuo pačiu
+webOS protokolu (WebSocket, SSAP užklausos, pultelio mygtukų lizdas), todėl testuojamas tikras Jarvio kodas
+(jarvis/tv.py); tada tikras televizorius nepaliečiamas, duomenys laikomi data/testenv/.
 """
 
 from __future__ import annotations
@@ -410,6 +411,164 @@ def serve_tv(fake: FakeTv, port: int):
     return server
 
 
+# ---------------- tikras televizorius ----------------
+
+class RecordingWebOS(WebOS):
+    """Tikras webOS ryšys, kuris kiekvieną Jarvio užklausą ir atsakymą užrašo į puslapio žurnalą."""
+
+    def __init__(self, *args, note: Callable[..., None], **kw):
+        super().__init__(*args, **kw)
+        self.note = note
+        self.quiet = threading.local()  # foninis būsenos tikrinimas žurnalo neužteršia
+
+    def requests(self, calls, pair_timeout: float = 60.0):
+        loud = not getattr(self.quiet, "on", False)
+        if loud:
+            for uri, payload in calls:
+                short = uri.removeprefix("ssap://")
+                self.note("jarvis", DESCRIBE.get(short, short), {"uri": uri, "payload": payload})
+        try:
+            out = super().requests(calls, pair_timeout)
+        except Exception as exc:
+            if loud:
+                self.note("error", f"Televizorius: {exc}")
+            raise
+        if loud:
+            for (uri, _), res in zip(calls, out):
+                if "/get" in uri or uri.endswith("listApps"):
+                    text = json.dumps(res, ensure_ascii=False)
+                    self.note("tv", "Atsakė: " + (text[:300] + "…" if len(text) > 300 else text))
+        return out
+
+    def buttons(self, names, gap: float = 0.35):
+        self.note("jarvis", "Pultelis: " + ", ".join(names))
+        return super().buttons(names, gap)
+
+
+class RealTv:
+    """Tikras LG televizorius: ką Jarvis apie jį žino (įjungtas, kas ekrane, garsas) ir jo valdymas puslapyje."""
+
+    POLL_S = 3.0
+
+    def __init__(self, settings: Any, data_dir: Path, port_open: Callable[[str, int], bool] | None = None,
+                 link: Callable[[str], Any] | None = None):
+        self.events: deque[dict] = deque(maxlen=300)
+        self.seq = 0
+        self.lock = threading.RLock()
+        self.webos = RecordingWebOS(settings.tv_ip, data_dir / "lg_tv.json", link, note=self.note)
+        self.tv = LgTv(settings.tv_ip, settings.tv_mac, settings.tv_key, data_dir, settings.tv_kind, webos=self.webos,
+                       accounts=settings.tv_youtube_accounts, go3_profiles=settings.tv_go3_profiles,
+                       go3_channels=settings.tv_go3_channels, **({"port_open": port_open} if port_open else {}))
+        self.accounts = self.tv.accounts
+        self.go3_profiles = self.tv.go3_profiles
+        self.go3_channels = self.tv.go3_channels
+        self.state: dict[str, Any] = {"power": False, "app": "", "app_title": "", "volume": None, "muted": False,
+                                      "checked": 0.0, "error": ""}
+        self.titles: dict[str, str] = {}
+        self.shot: bytes = b""
+        self.shot_n = 0
+        self.shot_error = ""
+        self._stop = threading.Event()
+
+    def note(self, kind: str, text: str, detail: Any = None) -> None:
+        with self.lock:
+            self.seq += 1
+            self.events.append({"n": self.seq, "t": time.time(), "kind": kind, "text": text, "detail": detail})
+
+    # ---------- būsenos tikrinimas fone ----------
+    def start(self) -> None:
+        threading.Thread(target=self._loop, daemon=True, name="real-tv").start()
+
+    def _loop(self) -> None:
+        while not self._stop.is_set():
+            try:
+                self.refresh()
+            except Exception as exc:
+                log.debug("TV būsena: %s", exc)
+            self._stop.wait(self.POLL_S)
+
+    def refresh(self) -> None:
+        online = self.tv._reachable()
+        st = {"power": online, "checked": time.time(), "error": ""}
+        if online and self.webos.paired and not self.tv._is_netcast():
+            self.webos.quiet.on = True
+            try:
+                vol, fg = self.webos.requests([("ssap://audio/getVolume", None),
+                                               ("ssap://com.webos.applicationManager/getForegroundAppInfo", None)])
+                if not self.titles:
+                    apps = self.webos.requests([("ssap://com.webos.applicationManager/listApps", None)])[0]
+                    self.titles = {str(a.get("id")): str(a.get("title", "")) for a in apps.get("apps", [])}
+                app = str(fg.get("appId", ""))
+                st |= {"app": app, "app_title": self.titles.get(app, app),
+                       "volume": vol.get("volume", vol.get("volumeStatus", {}).get("volume")),
+                       "muted": bool(vol.get("mute", vol.get("volumeStatus", {}).get("muteStatus")))}
+            except Exception as exc:
+                st["error"] = str(exc)
+            finally:
+                self.webos.quiet.on = False
+        elif online and not self.webos.paired:
+            st["error"] = "Jarvis dar nesusietas su televizoriumi: parašykite „susiek televizorių“."
+        with self.lock:
+            changed = (self.state.get("power"), self.state.get("app")) != (st["power"], st.get("app", ""))
+            self.state.update(st)
+            if not online:
+                self.state.update(app="", app_title="")
+        if changed:
+            self.note("tv", "Televizorius įjungtas" + (f", ekrane: {st.get('app_title') or 'pagrindinis ekranas'}"
+                                                     if online else "") if online else "Televizorius išjungtas")
+
+    def capture(self) -> str:
+        """Ekrano nuotrauka (webOS tv/executeOneShot). Daug LG ją leidžia tik televizijai, ne programėlėms."""
+        try:
+            res = self.webos.requests([("ssap://tv/executeOneShot", None)])[0]
+            uri = str(res.get("imageUri", ""))
+            if not uri:
+                raise RuntimeError("televizorius negrąžino nuotraukos")
+            import httpx
+
+            r = httpx.get(uri, timeout=8, verify=False)
+            r.raise_for_status()
+            with self.lock:
+                self.shot, self.shot_error = r.content, ""
+                self.shot_n += 1
+            self.note("tv", "Ekrano nuotrauka gauta")
+            return ""
+        except Exception as exc:
+            with self.lock:
+                self.shot_error = f"Šis televizorius ekrano nuotraukos nedavė ({exc})."
+            return self.shot_error
+
+    # ---------- pultelis puslapyje ----------
+    def press(self, name: str, source: str = "remote") -> None:
+        name = name.upper()
+        self.note(source, f"Pultelis puslapyje: {name}")
+        simple = {"VOLUMEUP": ("volume_up", 1), "VOLUMEDOWN": ("volume_down", 1),
+                  "CHANNELUP": ("channel_up", 1), "CHANNELDOWN": ("channel_down", 1)}
+        try:
+            if name == "POWER":
+                self.tv.run("off" if self.state.get("power") else "on")
+            elif name == "MUTE":
+                self.tv.run("unmute" if self.state.get("muted") else "mute")
+            elif name in simple:
+                self.tv.run(simple[name][0], amount=simple[name][1])
+            else:
+                self.webos.buttons([name])
+        except Exception as exc:
+            self.note("error", str(exc))
+        threading.Thread(target=self.refresh, daemon=True).start()
+
+    def reset(self) -> None:
+        with self.lock:
+            self.events.clear()
+        self.note("tv", "Žurnalas išvalytas")
+
+    def snapshot(self, after: int = 0) -> dict:
+        with self.lock:
+            return {"real": True, "ip": self.tv.ip, **self.state, "accounts": self.accounts,
+                    "go3_profiles": self.go3_profiles, "shot_n": self.shot_n, "shot_error": self.shot_error,
+                    "yt": self.tv._yt(), "events": [e for e in self.events if e["n"] > after]}
+
+
 # ---------------- Jarvis prieš netikrą televizorių ----------------
 
 class _NoApps:
@@ -425,11 +584,22 @@ class _NoApps:
 
 
 class TestBench:
-    def __init__(self, fake: FakeTv, data_dir: Path, find_video: Callable[[str], str | None] | None = None,
-                 search=None, playlist_items=None, brain=None):
-        self.fake = fake
+    def __init__(self, fake, data_dir: Path, find_video: Callable[[str], str | None] | None = None,
+                 search=None, playlist_items=None, brain=None, tv: LgTv | None = None):
+        self.log_dir = data_dir / "testenv" if tv is not None else data_dir
+        self.fake = fake  # FakeTv arba RealTv: žurnalas, būsena, pultelis
         self.data_dir = data_dir
         data_dir.mkdir(parents=True, exist_ok=True)
+        self.chat: deque[dict] = deque(maxlen=100)
+        self.busy = threading.Lock()
+        self._brain = brain
+        self.brain_error = ""
+        from .tools.base import Toolbox
+
+        if tv is not None:
+            self.tv = tv
+            self.toolbox = Toolbox(_NoApps(), [tv.tool()])
+            return
         key_file = data_dir / "lg_tv.json"
         if key_file.exists():
             key_file.unlink()  # kiekvienas paleidimas – nuo švaraus lapo
@@ -442,13 +612,7 @@ class TestBench:
                        wake=lambda mac: fake.wake(), port_open=lambda ip, p: fake.online,
                        arp=lambda ip: FAKE_MAC, find_ip=lambda mac, near: "", accounts=fake.accounts,
                        go3_profiles=fake.go3_profiles, go3_channels=fake.go3_channels, **extra)
-        from .tools.base import Toolbox
-
         self.toolbox = Toolbox(_NoApps(), [self.tv.tool()])
-        self._brain = brain
-        self.brain_error = ""
-        self.chat: deque[dict] = deque(maxlen=100)
-        self.busy = threading.Lock()
 
     def brain(self):
         if self._brain is None:
@@ -458,7 +622,7 @@ class TestBench:
                 from .config import load_settings
 
                 s = load_settings()
-                alog = ActionLog(self.data_dir / "actions.jsonl")
+                alog = ActionLog(self.log_dir / "actions.jsonl")
                 if s.brain == "api":
                     import anthropic
 
@@ -509,6 +673,8 @@ class TestBench:
             entry = {"text": text, "reply": reply, "how": how, "ok": ok, "took": round(took, 1)}
             self.chat.append(entry)
             self.fake.note("reply", f"Jarvis: {reply}", {"how": how})
+            if hasattr(self.fake, "refresh"):  # tikras televizorius: iškart parodyti, kas pasikeitė ekrane
+                threading.Thread(target=self.fake.refresh, daemon=True).start()
             return entry
 
 
@@ -555,7 +721,14 @@ def make_http(bench: TestBench, host: str, port: int) -> ThreadingHTTPServer:
                         after = int(self.path.split("after=", 1)[1].split("&")[0])
                     except ValueError:
                         pass
-                self._json(fake.snapshot(after) | {"busy": bench.busy.locked()})
+                self._json({"real": False} | fake.snapshot(after) | {"busy": bench.busy.locked()})
+            elif self.path.startswith("/api/shot") and getattr(fake, "shot", b""):
+                self.send_response(200)
+                self.send_header("Content-Type", "image/jpeg" if fake.shot[:2] == b"\xff\xd8" else "image/png")
+                self.send_header("Content-Length", str(len(fake.shot)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(fake.shot)
             else:
                 self._json({"error": "nėra"}, 404)
 
@@ -571,9 +744,13 @@ def make_http(bench: TestBench, host: str, port: int) -> ThreadingHTTPServer:
             elif self.path == "/api/remote":
                 fake.press(str(body.get("button", ""))[:20], source="remote")
                 self._json({"ok": True})
+            elif self.path == "/api/capture" and hasattr(fake, "capture"):
+                err = fake.capture()
+                self._json({"ok": not err, "error": err})
             elif self.path == "/api/reset":
                 fake.reset()
-                fake.note("tv", "Televizorius atstatytas į pradinę būseną")
+                if isinstance(fake, FakeTv):
+                    fake.note("tv", "Televizorius atstatytas į pradinę būseną")
                 self._json({"ok": True})
             else:
                 self._json({"error": "nėra"}, 404)
@@ -586,12 +763,13 @@ def _names(env: str, demo: list[str]) -> list[str]:
 
 
 def main(argv: list[str] | None = None) -> None:
-    ap = argparse.ArgumentParser(description="Jarvio testinė aplinka su netikru LG televizoriumi")
+    ap = argparse.ArgumentParser(description="Jarvio testinė aplinka: tikras arba netikras LG televizorius naršyklėje")
     ap.add_argument("--port", type=int, default=8790, help="puslapio prievadas (numatyta 8790)")
+    ap.add_argument("--fake", action="store_true", help="netikras televizorius (numatyta – tikras iš JARVIS_TV_IP)")
     ap.add_argument("--tv-port", type=int, default=3790, help="netikro televizoriaus prievadas (numatyta 3790)")
     ap.add_argument("--no-browser", action="store_true", help="neatidaryti naršyklės")
     ap.add_argument("--real-time", action="store_true",
-                    help="laukti tiek, kiek su tikru televizoriumi (numatyta – greičiau)")
+                    help="netikras televizorius: laukti tiek, kiek su tikru (numatyta – greičiau)")
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(message)s")
 
@@ -600,18 +778,32 @@ def main(argv: list[str] | None = None) -> None:
     from .config import ROOT
 
     load_dotenv(ROOT / ".env")
-    if not args.real_time:
-        # Netikras televizorius nesikrauna: trumpiname laukimus, kad testuoti būtų greita
-        tvmod.PICKER_WAIT, tvmod.PROFILE_SETTLE = 1.5, 0.8
-        tvmod.GO3_WAIT, tvmod.GO3_HOME_WAIT, tvmod.BOOT_SETTLE = 1.5, 1.0, 0.5
-    fake = FakeTv(args.tv_port, _names("JARVIS_TV_YOUTUBE_ACCOUNTS", DEMO_ACCOUNTS),
-                  _names("JARVIS_TV_GO3_PROFILES", DEMO_GO3_PROFILES),
-                  _names("JARVIS_TV_GO3_CHANNELS", DEMO_GO3_CHANNELS))
-    serve_tv(fake, args.tv_port)
-    bench = TestBench(fake, ROOT / "data" / "testenv")
+    real_ip = os.environ.get("JARVIS_TV_IP", "").strip()
+    if real_ip and not args.fake:
+        from .config import load_settings
+
+        settings = load_settings()
+        data_dir = settings.data_dir or settings.log_file.parent / "data"
+        backend = RealTv(settings, data_dir)
+        backend.start()
+        bench = TestBench(backend, data_dir, tv=backend.tv)
+        what = f"tikras televizorius {settings.tv_ip}"
+    else:
+        if not args.fake:
+            print("JARVIS_TV_IP .env faile nenustatytas: rodau netikrą televizorių.")
+        if not args.real_time:
+            # Netikras televizorius nesikrauna: trumpiname laukimus, kad testuoti būtų greita
+            tvmod.PICKER_WAIT, tvmod.PROFILE_SETTLE = 1.5, 0.8
+            tvmod.GO3_WAIT, tvmod.GO3_HOME_WAIT, tvmod.BOOT_SETTLE = 1.5, 1.0, 0.5
+        backend = FakeTv(args.tv_port, _names("JARVIS_TV_YOUTUBE_ACCOUNTS", DEMO_ACCOUNTS),
+                         _names("JARVIS_TV_GO3_PROFILES", DEMO_GO3_PROFILES),
+                         _names("JARVIS_TV_GO3_CHANNELS", DEMO_GO3_CHANNELS))
+        serve_tv(backend, args.tv_port)
+        bench = TestBench(backend, ROOT / "data" / "testenv")
+        what = "netikras televizorius"
     http = make_http(bench, "127.0.0.1", args.port)
     url = f"http://127.0.0.1:{args.port}"
-    print(f"JARVIS testinė aplinka: {url}  (Ctrl+C – baigti)")
+    print(f"JARVIS testinė aplinka ({what}): {url}  (Ctrl+C – baigti)")
     if not args.no_browser:
         threading.Timer(0.8, lambda: webbrowser.open(url)).start()
     try:

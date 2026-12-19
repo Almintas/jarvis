@@ -84,3 +84,31 @@ def test_lost_link_when_youtube_shows_picker(bench):
     bench.fake.request("ssap://system.launcher/launch", {"id": te.YOUTUBE, "params": {"contentTarget": "v=XXXXXXXXXXX"}})
     assert bench.fake.yt["screen"] == "picker"
     assert any("pasimetė" in e["text"] for e in bench.fake.events)
+
+
+def test_real_mode_sees_and_controls_tv(tmp_path):
+    """Tikro televizoriaus režimas: tas pats kodas, tik vietoj LG – netikras per tikrą WebSocket ryšį."""
+    from types import SimpleNamespace
+
+    from jarvis.tv import WebSocketLink
+
+    port = _free_port()
+    fake = te.FakeTv(port, [], [], [])
+    server = te.serve_tv(fake, port)
+    try:
+        settings = SimpleNamespace(tv_ip="127.0.0.1", tv_mac="AA:BB:CC:00:11:22", tv_key="", tv_kind="webos",
+                                   tv_youtube_accounts="", tv_go3_profiles="", tv_go3_channels="")
+        real = te.RealTv(settings, tmp_path, port_open=lambda ip, p: fake.online,
+                         link=lambda ip: WebSocketLink(ip if "://" in ip else f"ws://127.0.0.1:{port}"))
+        bench = te.TestBench(real, tmp_path, tv=real.tv)
+        assert bench.command("atidaryk Netflix televizoriuje")["reply"] == "Atidarau Netflix televizoriuje."
+        assert fake.app == "netflix"
+        real.refresh()
+        snap = real.snapshot()
+        assert snap["real"] and snap["power"] and snap["app_title"] == "Netflix" and snap["volume"] == 12
+        assert any(e["text"].startswith("Paleisti programėlę") for e in snap["events"])
+        real.press("VOLUMEUP")
+        assert fake.volume == 13
+        assert "nuotraukos nedavė" in real.capture()  # netikras televizorius ekrano nuotraukos neduoda
+    finally:
+        server.shutdown()
