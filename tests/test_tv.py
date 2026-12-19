@@ -285,6 +285,30 @@ def test_netcast(tmp_path):
     assert "kodas" in LgTv("1.1.1.1", kind="netcast", netcast=NetCast("1.1.1.1", "", post=post)).run("pair")
 
 
+def test_wake_on_lan_also_sends_directly_to_tv(monkeypatch):
+    sent = []
+
+    class Sock:
+        def __init__(self, *a):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def setsockopt(self, *a):
+            pass
+
+        def sendto(self, packet, target):
+            sent.append(target)
+
+    monkeypatch.setattr("jarvis.tv.socket.socket", Sock)
+    wake_on_lan("A8:23:FE:12:34:56", ip="192.168.1.7")
+    assert {t[0] for t in sent} == {"255.255.255.255", "192.168.1.255", "192.168.1.7"}
+
+
 def test_wake_on_lan_validates_mac():
     with pytest.raises(ToolError, match="MAC"):
         wake_on_lan("12:34")

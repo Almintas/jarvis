@@ -484,7 +484,7 @@ class RealTv:
         """Wake-on-LAN kaip pagrindinis Jarvis, tik dar parodo, kur siųsta ir ar televizorius atsibudo."""
         ip = self.tv.ip
         net = ip.rsplit(".", 1)[0] + ".255" if ip.count(".") == 3 else ""
-        self.note("jarvis", f"Wake-on-LAN: MAC {mac}, į 255.255.255.255" + (f" ir {net}" if net else "") +
+        self.note("jarvis", f"Wake-on-LAN: MAC {mac}, į 255.255.255.255" + (f", {net} ir tiesiai {ip}" if net else "") +
                   " (prievadai 9 ir 7)")
         try:
             self.send_wake(mac, ip=ip)

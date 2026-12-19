@@ -269,6 +269,9 @@ def wake_on_lan(mac: str, broadcast: str = "255.255.255.255", ip: str = "") -> N
     targets = [broadcast]
     if re.fullmatch(r"\d+\.\d+\.\d+\.\d+", ip.strip()):
         targets.append(ip.strip().rsplit(".", 1)[0] + ".255")
+        # Ir tiesiai televizoriui: daug Wi-Fi maršrutizatorių transliacijos paketų miegančiam įrenginiui neperduoda,
+        # o tiesioginis paketas nueina (Windows dar prisimena televizoriaus MAC ARP lentelėje)
+        targets.append(ip.strip())
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
         s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
         for target in targets:
