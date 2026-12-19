@@ -119,12 +119,10 @@ class CommandRouter:
         if answer is None:
             return None
         found = answer.found
+        if answer.kind == "place":
+            self.clarifier.used(answer.place or "")
         if answer.kind == "place" and answer.place == "tv":
-            found = None
-            for device in self.home:
-                found = device.match(f"{answer.original} per televizorių")
-                if found:
-                    break
+            found = self._on_tv(answer.original)
             if not found:
                 return None
         if found is None:  # „ne“
@@ -134,6 +132,14 @@ class CommandRouter:
 
             return Reply(NOT_NOW, [entry])
         return self._run_found(answer.original, found)
+
+    def _on_tv(self, text: str) -> tuple[str, dict] | None:
+        """Ta pati komanda, bet televizoriuje („paleisk Believer“ -> lg_tv youtube „Believer“)."""
+        for device in self.home:
+            found = device.match(f"{text} per televizorių")
+            if found:
+                return found
+        return None
 
     def _ask(self, text: str, question: str, kind: str) -> Reply:
         entry = {"tool": "clarify", "ok": True, "via": "router", "kind": kind}
@@ -177,6 +183,10 @@ class CommandRouter:
         if found is None or found[0] not in self.toolbox.names:
             return None
         if self.clarifier is not None and self.clarifier.needs(text, found):
+            # Televizorius ką tik naudotas („įjunk televizorių“, YouTube jame) – rodome jame, neklausdami
+            on_tv = self._on_tv(text) if self.clarifier.tv_recent() else None
+            if on_tv is not None:
+                return self._run_found(text, on_tv)
             entry = {"tool": "clarify", "ok": True, "via": "router", "options": ["pc", "tv"]}
             self.log.write("tool_call", request=text, **entry)
             return Reply(self.clarifier.ask(text, found), [entry])
@@ -218,6 +228,8 @@ class CommandRouter:
             return None
         name, args = found
         result, is_error, entry = run_tool(self.toolbox, name, args)
+        if name == "lg_tv" and not is_error and self.clarifier is not None and args.get("action") != "off":
+            self.clarifier.used("tv")
         if is_error and name == "power_control" and args.get("action") == "confirm":
             # „taip“ be laukiančio išjungimo – atsakymas į Claude klausimą, ne patvirtinimas
             return None
