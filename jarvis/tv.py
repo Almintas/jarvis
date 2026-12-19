@@ -1293,7 +1293,7 @@ STOP = {"per", "i", "in", "on", "ant"}
 ON_VERBS = {"ijunk", "paleisk", "uzdek", "ijungti", "startuok", "pazadink"}
 OFF_VERBS = {"isjunk", "isjungti", "uzgesink", "issijunk"}
 FIND_VERBS = {"surask", "rask", "ieskok", "parodyk", "rodyk", "pastatyk", "uzleisk", "leisk", "paleisti", "paleist",
-              "pales", "paleis", "ijungti"}
+              "pales", "paleis", "ijungti", "atidaryk", "atidaryti", "atidarykit", "atsidaryk"}
 # Žodžiai, rodantys, kad norima vaizdo įrašo („paleisk ... video per televizorių“)
 MEDIA_WORDS = ("video", "vaizdo", "klip", "dain", "filmuk", "irasa", "irasas")
 # Ne paieškos žodžiai prieš „YouTube“ ar be jo

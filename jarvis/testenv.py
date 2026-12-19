@@ -468,7 +468,12 @@ class RealTv:
         self.state: dict[str, Any] = {"power": False, "app": "", "app_title": "", "volume": None, "muted": False,
                                       "checked": 0.0, "error": ""}
         self.titles: dict[str, str] = {}
+        from .yt_screen import YouTubeScreen
+
+        # Ką YouTube televizoriuje rodo iš tiesų (video, pavadinimas, vieta), net jei pasirinkta pulteliu
+        self.youtube = YouTubeScreen(data_dir / "youtube_screen.json", settings.tv_ip, note=self.note)
         self.shot: bytes = b""
+        self.shot_at = 0.0
         self.shot_n = 0
         self.shot_error = ""
         self._stop = threading.Event()
@@ -511,6 +516,7 @@ class RealTv:
     # ---------- būsenos tikrinimas fone ----------
     def start(self) -> None:
         threading.Thread(target=self._loop, daemon=True, name="real-tv").start()
+        self.youtube.start()
 
     def _loop(self) -> None:
         while not self._stop.is_set():
@@ -563,6 +569,7 @@ class RealTv:
             r.raise_for_status()
             with self.lock:
                 self.shot, self.shot_error = r.content, ""
+                self.shot_at = time.time()
                 self.shot_n += 1
             self.note("tv", "Ekrano nuotrauka gauta")
             return ""
@@ -599,6 +606,8 @@ class RealTv:
         with self.lock:
             return {"real": True, "ip": self.tv.ip, **self.state, "accounts": self.accounts,
                     "go3_profiles": self.go3_profiles, "shot_n": self.shot_n, "shot_error": self.shot_error,
+                    "shot_age": time.time() - self.shot_at if self.shot_at else None,
+                    "youtube": self.youtube.snapshot(),
                     "yt": self.tv._yt(), "events": [e for e in self.events if e["n"] > after]}
 
 
@@ -805,6 +814,9 @@ def make_http(bench: TestBench, host: str, port: int) -> ThreadingHTTPServer:
             elif self.path == "/api/capture" and hasattr(fake, "capture"):
                 err = fake.capture()
                 self._json({"ok": not err, "error": err})
+            elif self.path == "/api/youtube_code" and hasattr(fake, "youtube"):
+                fake.youtube.pair_code(str(body.get("code", ""))[:20])
+                self._json({"ok": True})
             elif self.path == "/api/reset":
                 fake.reset()
                 if isinstance(fake, FakeTv):
