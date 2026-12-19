@@ -91,7 +91,8 @@ def make_tv(tmp_path, fake=None, **kw):
     tv = LgTv("192.168.1.60", data_dir=tmp_path, kind="webos",
               webos=WebOS("192.168.1.60", tmp_path / "lg_tv.json", link=fake, sleep=sleep),
               wake=woken.append, find_video=lambda q: "dQw4w9WgXcQ", arp=lambda ip: "A8:23:FE:12:34:56",
-              port_open=lambda ip, port: fake.online, clock=lambda: now[0], **kw)
+              port_open=lambda ip, port: fake.online, clock=lambda: now[0],
+              **{"find_ip": lambda mac, near: ""} | kw)
     return tv, fake, woken
 
 
@@ -165,6 +166,64 @@ def test_wake_gives_up_with_settings_hint(tmp_path):
     assert len(woken) >= 2  # paketas kartojamas
 
 
+def test_tv_found_at_new_ip_after_dhcp_change(tmp_path):
+    """Televizorius įjungtas, bet maršrutizatorius jam davė kitą IP: Jarvis jį suranda tinkle ir įsimena,
+    vietoj beprasmio žadinimo ir „televizorius neatsibudo“."""
+    fake = FakeTv()
+    searched = []
+
+    def find_ip(mac, near):
+        searched.append((mac, near))
+        return "192.168.1.23"
+
+    tv, _, woken = make_tv(tmp_path, fake, mac="A8:23:FE:12:34:56", find_ip=find_ip)
+    tv.port_open = lambda ip, port: ip == "192.168.1.23"
+    assert tv.run("youtube", "kalėdinės dainos") == "Paleidžiu YouTube televizoriuje: kalėdinės dainos."
+    assert woken == []
+    assert searched == [("A8:23:FE:12:34:56", "192.168.1.60")]
+    assert tv.ip == tv.webos.ip == "192.168.1.23"
+    state = json.loads((tmp_path / "lg_tv.json").read_text())
+    assert state["found_ip"] == "192.168.1.23" and state["env_ip"] == "192.168.1.60"
+    # po perkrovimo iškart naudojamas rastas adresas
+    again = LgTv("192.168.1.60", data_dir=tmp_path, kind="webos")
+    assert again.ip == again.webos.ip == "192.168.1.23"
+    assert LgTv("192.168.1.77", data_dir=tmp_path, kind="webos").ip == "192.168.1.77"  # .env pakeistas
+
+
+def test_tv_woken_at_new_ip(tmp_path):
+    fake = FakeTv(online=False)
+    tv, _, woken = make_tv(tmp_path, fake, mac="A8:23:FE:12:34:56",
+                           find_ip=lambda mac, near: "192.168.1.23" if woken else "")
+    tv.port_open = lambda ip, port: ip == "192.168.1.23" and bool(woken)
+    fake.online = True  # WebSocket ryšys pavyks, kai tik bus rastas adresas
+    assert tv.run("youtube", "Believer") == "Paleidžiu YouTube televizoriuje: Believer."
+    assert woken == ["A8:23:FE:12:34:56"]
+    assert tv.ip == "192.168.1.23"
+
+
+def test_find_tv_ip(monkeypatch):
+    from jarvis import tv as tvmod
+
+    tables = [{}, {"24:E8:53:99:31:DA": "192.168.1.23"}]
+    monkeypatch.setattr(tvmod, "arp_table", lambda: tables.pop(0) if len(tables) > 1 else tables[0])
+    monkeypatch.setattr(tvmod, "ssdp_lg_tvs", lambda near="": [])
+    assert tvmod.find_tv_ip("24-e8-53-99-31-da") == "192.168.1.23"
+    monkeypatch.setattr(tvmod, "arp_table", lambda: {})
+    monkeypatch.setattr(tvmod, "ssdp_lg_tvs", lambda near="": ["192.168.1.40"])
+    assert tvmod.find_tv_ip("24:E8:53:99:31:DA") == "192.168.1.40"  # vienintelis LG tinkle
+    monkeypatch.setattr(tvmod, "ssdp_lg_tvs", lambda near="": ["192.168.1.40", "192.168.1.41"])
+    assert tvmod.find_tv_ip("24:E8:53:99:31:DA") == ""
+
+
+def test_arp_table_parses_windows_and_linux(monkeypatch):
+    from jarvis import tv as tvmod
+
+    out = ("Interface: 192.168.1.10 --- 0x5\n  192.168.1.23          24-e8-53-99-31-da     dynamic\n"
+           "? (192.168.1.24) at a8:23:fe:12:34:56 [ether] on eth0\n")
+    monkeypatch.setattr(tvmod.subprocess, "run", lambda *a, **k: type("R", (), {"stdout": out})())
+    assert tvmod.arp_table() == {"24:E8:53:99:31:DA": "192.168.1.23", "A8:23:FE:12:34:56": "192.168.1.24"}
+
+
 def test_off_and_status_do_not_wake(tmp_path):
     tv, _, woken = make_tv(tmp_path, FakeTv(online=False), mac="A8:23:FE:12:34:56")
     for action in ("off", "status"):
@@ -232,6 +291,9 @@ def test_wake_on_lan_validates_mac():
 
 
 @pytest.mark.parametrize("text,action,value,amount", [
+    ("įjunk televizorių, įjunk YouTube per televizorių ir paleis kaledinės dainos", "youtube", "kaledinės dainos", 0),
+    ("televizorius yra įjunktas. Dabar įjunk YouTube ir paleisk kalėdines dainas.", "youtube", "kalėdines dainas", 0),
+    ("įjunk YouTube per televizorių Simon ir Garfunkel", "youtube", "Simon ir Garfunkel", 0),
     ("Jarvis, įjunk televizorių", "on", "", 0),
     ("išjunk televizorių", "off", "", 0),
     ("televizorius garsiau", "volume_up", "", 0),
