@@ -357,8 +357,10 @@ def find_tv_ip(mac: str, near_ip: str = "") -> str:
 # ---------------- Televizorius ----------------
 
 ACTIONS = ["on", "off", "volume_up", "volume_down", "set_volume", "mute", "unmute", "channel_up", "channel_down",
-           "play", "pause", "open_app", "youtube", "youtube_account", "button", "input", "message", "pair", "status",
+           "play", "pause", "open_app", "youtube", "youtube_playlist", "youtube_next", "youtube_previous",
+           "youtube_close", "rewind", "forward", "youtube_account", "button", "input", "message", "pair", "status",
            "go3", "go3_profile", "go3_channel"]
+YOUTUBE_RECENT = 3 * 3600  # „kita daina“ be žodžio „televizorius“ suprantama, jei YouTube televizoriuje leistas neseniai
 
 # Pultelio mygtukai: lietuviški ir angliški pavadinimai -> webOS vardai
 BUTTONS = {
@@ -411,7 +413,9 @@ class LgTv:
                  arp: Callable[[str], str] | None = None, accounts: str | list[str] = "",
                  go3_profiles: str | list[str] = "", go3_channels: str | list[str] = "",
                  port_open: Callable[[str, int], bool] | None = None, clock: Callable[[], float] | None = None,
-                 find_ip: Callable[[str, str], str] | None = None):
+                 find_ip: Callable[[str, str], str] | None = None,
+                 search: Callable[[str, bool], list[tuple[str, str]]] | None = None,
+                 playlist_items: Callable[[str], list[str]] | None = None, now: Callable[[], float] | None = None):
         self.ip = ip.strip()
         self.env_ip = self.ip  # .env JARVIS_TV_IP; tikras adresas gali pasikeisti (DHCP)
         self.accounts = _split_names(accounts)
@@ -428,6 +432,9 @@ class LgTv:
         self.find_video = find_video or _youtube_first
         self.arp = arp or mac_from_arp
         self.find_ip = find_ip or find_tv_ip
+        self.search = search or _youtube_search_list  # (video ID, grojaraščio ID) sąrašas
+        self.playlist_items = playlist_items or _youtube_playlist_items
+        self.now = now or time.time
         state = self.webos._state()
         if self.ip and state.get("env_ip") == self.ip and state.get("found_ip"):
             self._use_ip(str(state["found_ip"]))  # anksčiau rastas naujas adresas
@@ -613,26 +620,16 @@ class LgTv:
                 raise ToolError(f"Televizoriuje neradau programėlės „{value}“.")
             self.webos.requests([("ssap://system.launcher/launch", {"id": app[0]})])
             return f"Atidarau {app[1]} televizoriuje."
-        if action == "youtube":
-            index = self._account_or_fail(account) if account else None
-            video = self.find_video(value) if value else None
-            payload: dict[str, Any] = {"id": APPS["youtube"][0]}
-            running = self._foreground() == APPS["youtube"][0] if (index or video and self.accounts) else False
-            if index or (video and self.accounts and not running):
-                # YouTube paleistas iš naujo rodo „Kas žiūri?“, o ten nuoroda į video pasimeta.
-                # Pirmiausia pasirenkame paskyrą (paprašytą, paskutinę naudotą arba pirmą), tik tada leidžiame video.
-                self._open_youtube_picker(running)
-                self._press_profile(index or self._last("youtube_account"), 4)
-                if index:
-                    self.webos._save(youtube_account=index)
-                self.webos.sleep(PROFILE_SETTLE)
-            if video:
-                payload["contentId"] = video
-                payload["params"] = {"contentTarget": f"v={video}"}
-            if video or not index:
-                self.webos.requests([("ssap://system.launcher/launch", payload)])
-            who = f" ({self._account_name(index)})" if index else ""
-            return f"Paleidžiu YouTube televizoriuje{who}: {value}." if video else f"Atidarau YouTube televizoriuje{who}."
+        if action in ("youtube", "youtube_playlist"):
+            return self._youtube(value, account, playlist=action == "youtube_playlist", another=amount == 1)
+        if action in ("youtube_next", "youtube_previous"):
+            return self._youtube_step(1 if action == "youtube_next" else -1)
+        if action == "youtube_close":
+            self.webos.requests([("ssap://system.launcher/close", {"id": APPS["youtube"][0]})])
+            return "Uždarau YouTube televizoriuje."
+        if action in ("rewind", "forward"):
+            self.webos.requests([(f"ssap://media.controls/{'rewind' if action == 'rewind' else 'fastForward'}", None)])
+            return "Atsuku atgal." if action == "rewind" else "Prasuku į priekį."
         raise ToolError("Šios komandos televizorius nepalaiko.")
 
     # ---------------- Go3 ----------------
@@ -763,6 +760,100 @@ class LgTv:
                 return i
         return None
 
+    # ---------------- YouTube ----------------
+
+    def _yt(self) -> dict:
+        state = self.webos._state().get("yt", {})
+        return state if isinstance(state, dict) else {}
+
+    def _youtube_launch(self, video: str, playlist: str = "", index: int | None = None) -> None:
+        """Paleidžia video (ir grojaraštį) YouTube programėlėje; jei reikia – pirma „Kas žiūri?“ paskyra."""
+        app = APPS["youtube"][0]
+        running = self._foreground() == app if (index or video and self.accounts) else False
+        if index or (video and self.accounts and not running):
+            # YouTube paleistas iš naujo rodo „Kas žiūri?“, o ten nuoroda į video pasimeta.
+            # Pirmiausia pasirenkame paskyrą (paprašytą, paskutinę naudotą arba pirmą), tik tada leidžiame video.
+            self._open_youtube_picker(running)
+            self._press_profile(index or self._last("youtube_account"), 4)
+            if index:
+                self.webos._save(youtube_account=index)
+            self.webos.sleep(PROFILE_SETTLE)
+        payload: dict[str, Any] = {"id": app}
+        target = "&".join(x for x in (f"v={video}" if video else "", f"list={playlist}" if playlist else "") if x)
+        if target:
+            payload["contentId"] = video or playlist
+            payload["params"] = {"contentTarget": target}
+        if target or not index:
+            self.webos.requests([("ssap://system.launcher/launch", payload)])
+
+    def _remember_play(self, query: str, video: str, playlist: str = "", pos: int = 0) -> None:
+        yt = self._yt()
+        history = [h for h in yt.get("history", []) if isinstance(h, str)]
+        played = [x for x in (playlist or video,) if x]
+        self.webos._save(yt={"query": query, "video": video, "playlist": playlist, "pos": pos, "time": self.now(),
+                             "kind": "playlist" if playlist else "video",
+                             "history": (history + ([video] if video else []))[-30:],
+                             "played": ([x for x in yt.get("played", []) if x not in played] + played)[-30:]})
+
+    def _youtube(self, value: str, account: str = "", playlist: bool = False, another: bool = False) -> str:
+        # Whisper „kalėdinės“ dažnai išgirsta kaip „kaledinės“, „kaleidinės“ (o tai jau kaleidoskopai)
+        value = re.sub(r"\bkal(?:ei|e)din", "kalėdin", value, flags=re.I)
+        index = self._account_or_fail(account) if account else None
+        who = f" ({self._account_name(index)})" if index else ""
+        video, plist = "", ""
+        if value and (playlist or another):
+            # „surask kitą kalėdinį grojaraštį“: praleidžiame tai, kas jau buvo leista
+            played = set(self._yt().get("played", [])) if another else set()
+            for vid, pl in self.search(value, playlist):
+                if (pl or vid) not in played:
+                    video, plist = vid, pl
+                    break
+        elif value:
+            video = self.find_video(value) or ""
+        self._youtube_launch(video, plist, index)
+        if video or plist:
+            self._remember_play(value, video, plist)
+            what = "grojaraštį" if plist else ""
+            return f"Paleidžiu YouTube televizoriuje{who}: {(what + ' ') if what else ''}{value}."
+        if value:
+            return f"YouTube neradau „{value}“, tik atidariau YouTube televizoriuje{who}."
+        return f"Atidarau YouTube televizoriuje{who}."
+
+    def _youtube_step(self, step: int) -> str:
+        """„Kita daina“ / „ankstesnė daina“: kitas grojaraščio įrašas arba kitas paieškos rezultatas."""
+        yt = self._yt()
+        if not yt.get("video") and not yt.get("playlist"):
+            raise ToolError("Nežinau, kas dabar groja televizoriuje. Sakykite, ką paleisti, pvz. "
+                            "„paleisk kalėdines dainas per televizorių“.")
+        if yt.get("playlist"):
+            items = self.playlist_items(yt["playlist"])
+            pos = int(yt.get("pos", 0)) + step
+            if not items or not 0 <= pos < len(items):
+                raise ToolError("Tai buvo paskutinė grojaraščio daina." if step > 0 else
+                                "Tai pirma grojaraščio daina.")
+            self._youtube_launch(items[pos], yt["playlist"])
+            self._remember_play(yt.get("query", ""), items[pos], yt["playlist"], pos)
+            return "Kita daina." if step > 0 else "Ankstesnė daina."
+        history = [h for h in yt.get("history", []) if isinstance(h, str)]
+        if step < 0:
+            if len(history) < 2:
+                raise ToolError("Ankstesnės dainos neturiu.")
+            video = history[-2]
+            self._youtube_launch(video)
+            self.webos._save(yt=yt | {"video": video, "history": history[:-1], "time": self.now()})
+            return "Ankstesnė daina."
+        played = set(yt.get("played", [])) | set(history)
+        video = next((vid for vid, pl in self.search(yt.get("query", ""), False) if vid and vid not in played), "")
+        if not video:
+            raise ToolError("Daugiau tinkamų dainų neradau. Sakykite, ką paleisti.")
+        self._youtube_launch(video)
+        self._remember_play(yt.get("query", ""), video)
+        return "Kita daina."
+
+    def recent_youtube(self) -> bool:
+        yt = self._yt()
+        return bool(yt.get("video") or yt.get("playlist")) and self.now() - float(yt.get("time", 0)) < YOUTUBE_RECENT
+
     def _account_or_fail(self, value: str) -> int:
         index = self.account_index(value)
         if index is None:
@@ -832,7 +923,10 @@ class LgTv:
             "LG televizorius tame pačiame tinkle. Veiksmai: on, off, volume_up/volume_down (amount – kiek žingsnių), "
             "set_volume (amount 0–100), mute, unmute, channel_up, channel_down, play, pause, "
             "open_app (value: youtube, netflix, spotify, prime, disney, browser, tv), youtube (value – ką ieškoti; su žodžiu "
-            "„naujausias“, pvz. „naujausias Samoškos video“, paleidžiamas naujausias to kanalo įrašas), "
+            "„naujausias“, pvz. „naujausias Samoškos video“, paleidžiamas naujausias to kanalo įrašas; amount 1 – „kitą“, "
+            "dar neleistą), youtube_playlist (value – kokio grojaraščio ieškoti, pvz. „kalėdinės dainos“; amount 1 – "
+            "kitą grojaraštį), youtube_next / youtube_previous (kita / ankstesnė daina: „pakeisk dainą“), "
+            "youtube_close (uždaryti YouTube), rewind / forward (atsukti / prasukti), "
             "youtube_account (value – paskyros vardas arba eilės numeris YouTube „Kas žiūri?“ lange), "
             "button (value: left, right, up, down, ok, back, home; amount – kiek kartų), "
             "input (value: HDMI 1, HDMI 2...), message (value – tekstas ekrane), pair, status, "
@@ -869,7 +963,8 @@ class LgTv:
         if picked:
             return picked
         if not tv_idx:
-            return None
+            # „kita daina“, „pakeisk dainą“ be „per televizorių“ – tik jei YouTube televizoriuje leistas neseniai
+            return self._match_youtube_control(toks, bare=True) if self.recent_youtube() else None
         rest = [w for i, w in enumerate(words) if i not in tv_idx]
         rest_orig = [o for i, (o, _) in enumerate(toks) if i not in tv_idx]
 
@@ -879,6 +974,9 @@ class LgTv:
         first = rest[0] if rest else ""
         if any(w.startswith(("susiek", "suporuok", "prijunk")) for w in rest):
             return act("pair")
+        control = self._match_youtube_control(list(zip(rest_orig, rest)), bare=False)
+        if control:
+            return control
         if any(w.startswith("youtub") or w in ("jutub", "jutuba", "jutube") for w in rest):
             yt = next(i for i, w in enumerate(rest) if w.startswith("youtub") or w in ("jutub", "jutuba", "jutube"))
             # paieška gali būti ir prieš „YouTube“: „Samoškos naujausią YouTube video per televizorių“
@@ -931,6 +1029,44 @@ class LgTv:
             return act("message", " ".join(rest_orig[1:]).strip(" ,.?!"))
         return None
 
+
+    def _match_youtube_control(self, toks: list[tuple[str, str]], bare: bool):
+        """„pakeisk dainą“, „kita daina“, „ankstesnė daina“, „surask kitą kalėdinį grojaraštį“, „uždaryk YouTube“,
+        „atsuk atgal“, „prasuk į priekį“. bare – be žodžio „televizorius“: tik aiškios valdymo komandos."""
+        def act(action: str, value: str = "", amount: int = 0):
+            return "lg_tv", {"action": action, "value": value, "amount": amount}
+
+        words = [p for _, p in toks]
+        yt_word = any(is_youtube_word(w) for w in words)
+        another = any(w in NEXT_WORDS for w in words)
+        change = any(w in CHANGE_VERBS for w in words)
+        prev = any(w.startswith(PREV_WORDS) for w in words)
+        playlist = any(w.startswith(PLAYLIST_WORDS) for w in words)
+
+        def control_word(p: str) -> bool:
+            return (p in YT_SKIP or p in NEXT_WORDS or p.startswith(PREV_WORDS) or p.startswith(PLAYLIST_WORDS)
+                    or p.startswith(CLOSE_VERBS + REWIND_WORDS + FORWARD_WORDS) or is_youtube_word(p)
+                    or is_tv_word(p) or p in ("tv", "lg", "i", "priek", "prieki", "atgal"))
+
+        query = [o for o, p in toks if not control_word(p)]
+        content = [o for o in query if not plain(o).startswith(MEDIA_WORDS)]
+        if any(w.startswith(REWIND_WORDS) for w in words) and not content:
+            return act("rewind")
+        if any(w.startswith(FORWARD_WORDS) for w in words) and not content:
+            return act("forward")
+        if (another or change or prev) and not content and not playlist:
+            if bare and not (change or any(w.startswith(MEDIA_WORDS) for w in words)):
+                return None  # „kitas“ vienas – neaišku ko
+            return act("youtube_previous" if prev else "youtube_next")
+        if bare:
+            return None
+        if yt_word and any(w.startswith(CLOSE_VERBS) for w in words) and not content:
+            return act("youtube_close")
+        if playlist:
+            return act("youtube_playlist", " ".join(query).strip(" ,.?!"), 1 if another else 0)
+        if another and content and (yt_word or any(w.startswith(MEDIA_WORDS) for w in words)):
+            return act("youtube", " ".join(query).strip(" ,.?!"), 1)
+        return None
 
     def _match_go3(self, words: list[str], toks: list[tuple[str, str]]):
         """„įjunk Go3“, „Go3 Ingridos profilis“, „Go3 penktas kanalas“, „perjunk į LRT kanalą“."""
@@ -1043,6 +1179,65 @@ def youtube_pick(query: str, fetch: Callable[[str], str]) -> str | None:
     return found[0] if found else None
 
 
+_PLAYLIST_WATCH = re.compile(r'"watchEndpoint":\{"videoId":"([\w-]{11})","playlistId":"((?:PL|OL|RD)[\w-]+)"')
+_PLAYLIST_ID = re.compile(r'"(?:playlistId|contentId)":"((?:PL|OL)[\w-]{10,})"')
+YOUTUBE_PLAYLISTS_ONLY = "&sp=EgIQAw%3D%3D"
+YOUTUBE_PLAYLIST = "https://www.youtube.com/playlist?list={id}"
+
+
+def youtube_search_list(query: str, playlist: bool, fetch: Callable[[str], str]) -> list[tuple[str, str]]:
+    """Paieškos rezultatai: [(video ID, grojaraščio ID)]. Grojaraščiams – pirmas jo video ir grojaraščio ID."""
+    from urllib.parse import quote_plus
+
+    from .tools.chrome import YOUTUBE_SEARCH, YOUTUBE_VIDEOS_ONLY, _VIDEO
+
+    html = fetch(YOUTUBE_SEARCH.format(q=quote_plus(query)) + (YOUTUBE_PLAYLISTS_ONLY if playlist else YOUTUBE_VIDEOS_ONLY))
+    found: list[tuple[str, str]] = []
+    if playlist:
+        for vid, pl in _PLAYLIST_WATCH.findall(html):
+            if pl not in (p for _, p in found):
+                found.append((vid, pl))
+        for pl in _PLAYLIST_ID.findall(html):  # naujas puslapio formatas: tik grojaraščio ID
+            if pl not in (p for _, p in found):
+                found.append(("", pl))
+        return found
+    for vid in _VIDEO.findall(html):
+        if vid not in (v for v, _ in found):
+            found.append((vid, ""))
+    return found
+
+
+def youtube_playlist_items(playlist: str, fetch: Callable[[str], str]) -> list[str]:
+    """Grojaraščio video ID eilės tvarka."""
+    html = fetch(YOUTUBE_PLAYLIST.format(id=playlist))
+    items: list[str] = []
+    pattern = r'"(?:playlistVideoRenderer|watchEndpoint)":\{"videoId":"([\w-]{11})"(?:,"playlistId":"%s")?' % re.escape(playlist)
+    for vid in re.findall(pattern, html):
+        if vid not in items:
+            items.append(vid)
+    return items
+
+
+def _youtube_search_list(query: str, playlist: bool) -> list[tuple[str, str]]:
+    from .tools.chrome import _default_fetch
+
+    try:
+        return youtube_search_list(query, playlist, _default_fetch)
+    except Exception as exc:
+        log.warning("YouTube paieška: %s", exc)
+        return []
+
+
+def _youtube_playlist_items(playlist: str) -> list[str]:
+    from .tools.chrome import _default_fetch
+
+    try:
+        return youtube_playlist_items(playlist, _default_fetch)
+    except Exception as exc:
+        log.warning("YouTube grojaraštis: %s", exc)
+        return []
+
+
 def _youtube_first(query: str) -> str | None:
     from .tools.chrome import _default_fetch
 
@@ -1072,7 +1267,21 @@ FIND_VERBS = {"surask", "rask", "ieskok", "parodyk", "rodyk", "pastatyk", "uzlei
 # Žodžiai, rodantys, kad norima vaizdo įrašo („paleisk ... video per televizorių“)
 MEDIA_WORDS = ("video", "vaizdo", "klip", "dain", "filmuk", "irasa", "irasas")
 # Ne paieškos žodžiai prieš „YouTube“ ar be jo
+# YouTube valdymas balsu (žodžiai be lietuviškų raidžių, kaip po plain())
+NEXT_WORDS = {"kita", "kitas", "kitos", "kitokia", "kitoki", "sekanti", "sekancia", "sekantis", "sekancias"}
+CHANGE_VERBS = {"pakeisk", "keisk", "praleisk", "perjunk", "pakeiskit", "pakeist"}
+PREV_WORDS = ("ankstesn", "buvusi", "pries tai")
+PLAYLIST_WORDS = ("playlist", "pleilist", "plelist", "pleylist", "grojaras", "grojarast", "grajaras", "miksa", "mix")
+CLOSE_VERBS = ("uzdaryk", "isjunk", "isjungti")
+REWIND_WORDS = ("atsuk",)
+FORWARD_WORDS = ("prasuk", "pirmyn")
 # „paskyrą“, ir kreivai išgirsta: „paskerą“, „akantą“
 ACCOUNT_WORDS = ("paskyr", "pasker", "paskir", "profil", "akaunt", "akant", "akount", "account")
 PLAY_VERBS = {"paleisk", "paleis", "pales", "paleist", "paleisti", "uzleisk", "leisk", "pastatyk", "ijunk"}
 QUERY_SKIP = ON_VERBS | FIND_VERBS | STOP | {"ir", "ta", "dabar", "ten", "kokia", "koki", "kazkoki"}
+YT_SKIP = QUERY_SKIP | CHANGE_VERBS | {"suras", "surask", "rask", "ieskok", "paieskok", "nors", "bet", "dar", "kokia",
+                                      "koki", "viena", "kokia", "nors", "jau", "tai", "sita", "ta"}
+
+
+def is_youtube_word(word: str) -> bool:
+    return word.startswith("youtub") or word in ("jutub", "jutuba", "jutube", "jutubas")
