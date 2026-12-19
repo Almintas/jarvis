@@ -112,3 +112,21 @@ def test_real_mode_sees_and_controls_tv(tmp_path):
         assert "nuotraukos nedavė" in real.capture()  # netikras televizorius ekrano nuotraukos neduoda
     finally:
         server.shutdown()
+
+
+def test_real_mode_wake_reports_when_tv_does_not_wake(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    settings = SimpleNamespace(tv_ip="192.168.1.7", tv_mac="AA:BB:CC:00:11:22", tv_key="", tv_kind="webos",
+                               tv_youtube_accounts="", tv_go3_profiles="", tv_go3_channels="")
+    real = te.RealTv(settings, tmp_path, port_open=lambda ip, p: False)
+    sent = []
+    real.send_wake = lambda mac, ip="": sent.append((mac, ip))
+    real.WAKE_WATCH_S = 0.1
+    monkeypatch.setattr(te.threading, "Thread", lambda target, args=(), daemon=None: SimpleNamespace(
+        start=lambda: target(*args)))
+    assert real.tv.run("on") == "Įjungiu televizorių."
+    assert sent == [("AA:BB:CC:00:11:22", "192.168.1.7")]
+    texts = [e["text"] for e in real.events]
+    assert texts[0].startswith("Wake-on-LAN: MAC AA:BB:CC:00:11:22, į 255.255.255.255 ir 192.168.1.255")
+    assert "neatsibudo" in texts[-1]
