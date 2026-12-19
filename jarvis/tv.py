@@ -289,6 +289,71 @@ def mac_from_arp(ip: str) -> str:
     return m.group(0).replace("-", ":").upper() if m else ""
 
 
+ARP_LINE = re.compile(r"\(?(\d+\.\d+\.\d+\.\d+)\)?\s+(?:at\s+)?((?:[0-9a-fA-F]{2}[:-]){5}[0-9a-fA-F]{2})")
+SSDP_SEARCH = ("M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 1\r\n"
+               "ST: urn:lge-com:service:webos-second-screen:1\r\n\r\n").encode()
+
+
+def arp_table() -> dict[str, str]:
+    """Visa ARP lentelė: MAC (A8:23:FE:12:34:56) -> IP. Windows ir Linux „arp -a“ formatai."""
+    try:
+        out = subprocess.run(["arp", "-a"], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    return {m.group(2).replace("-", ":").upper(): m.group(1) for m in ARP_LINE.finditer(out)}
+
+
+def _local_ip_towards(ip: str) -> str:
+    """Kompiuterio IP tame tinkle, kur televizorius (kad paieška neišeitų per Tailscale ar VPN)."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect((ip, 9))  # UDP connect nieko nesiunčia, tik parenka tinklo plokštę
+            return s.getsockname()[0]
+    except OSError:
+        return ""
+
+
+def ssdp_lg_tvs(near_ip: str = "", timeout: float = 2.0) -> list[str]:
+    """LG webOS televizorių IP adresai tinkle (SSDP paieška, televizorius turi būti įjungtas)."""
+    found: list[str] = []
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 2)
+        local = _local_ip_towards(near_ip) if near_ip else ""
+        if local:
+            try:
+                s.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton(local))
+            except OSError:
+                pass
+        try:
+            for _ in range(2):
+                s.sendto(SSDP_SEARCH, ("239.255.255.250", 1900))
+        except OSError as exc:
+            log.warning("Televizoriaus paieška tinkle nepavyko: %s", exc)
+            return found
+        deadline = time.monotonic() + timeout
+        while (left := deadline - time.monotonic()) > 0:
+            s.settimeout(left)
+            try:
+                data, addr = s.recvfrom(4096)
+            except OSError:
+                break
+            if b"lge" in data.lower() and addr[0] not in found:
+                found.append(addr[0])
+    return found
+
+
+def find_tv_ip(mac: str, near_ip: str = "") -> str:
+    """Televizoriaus naujas IP, kai maršrutizatorius jam davė kitą adresą: pagal MAC ARP lentelėje,
+    o jei MAC nesutampa (pvz. televizorius persijungė iš laido į Wi-Fi) – vienintelis rastas LG televizorius."""
+    want = mac.replace("-", ":").upper()
+    if want and (ip := arp_table().get(want)):
+        return ip
+    tvs = ssdp_lg_tvs(near_ip)
+    if want and (ip := arp_table().get(want)):  # SSDP atsakymas papildo ARP lentelę
+        return ip
+    return tvs[0] if len(tvs) == 1 else ""
+
+
 # ---------------- Televizorius ----------------
 
 ACTIONS = ["on", "off", "volume_up", "volume_down", "set_volume", "mute", "unmute", "channel_up", "channel_down",
@@ -345,8 +410,10 @@ class LgTv:
                  wake: Callable[[str], None] | None = None, find_video: Callable[[str], str | None] | None = None,
                  arp: Callable[[str], str] | None = None, accounts: str | list[str] = "",
                  go3_profiles: str | list[str] = "", go3_channels: str | list[str] = "",
-                 port_open: Callable[[str, int], bool] | None = None, clock: Callable[[], float] | None = None):
+                 port_open: Callable[[str, int], bool] | None = None, clock: Callable[[], float] | None = None,
+                 find_ip: Callable[[str, str], str] | None = None):
         self.ip = ip.strip()
+        self.env_ip = self.ip  # .env JARVIS_TV_IP; tikras adresas gali pasikeisti (DHCP)
         self.accounts = _split_names(accounts)
         self.go3_profiles = _split_names(go3_profiles)  # Go3 profilių vardai ta tvarka, kaip ekrane (iš kairės)
         self.go3_channels = _split_names(go3_channels)  # Go3 kanalai jų numerių tvarka: 1-as, 2-as...
@@ -360,6 +427,10 @@ class LgTv:
         self.clock = clock or time.monotonic
         self.find_video = find_video or _youtube_first
         self.arp = arp or mac_from_arp
+        self.find_ip = find_ip or find_tv_ip
+        state = self.webos._state()
+        if self.ip and state.get("env_ip") == self.ip and state.get("found_ip"):
+            self._use_ip(str(state["found_ip"]))  # anksčiau rastas naujas adresas
 
     @property
     def configured(self) -> bool:
@@ -386,13 +457,31 @@ class LgTv:
             if mac:
                 self.webos._save(mac=mac)
 
+    def _use_ip(self, ip: str) -> None:
+        self.ip = self.webos.ip = self.netcast.ip = ip
+
+    def _rediscover(self) -> bool:
+        """Televizorius neatsiliepia žinomu adresu: gal maršrutizatorius jam davė kitą IP? Ieškome tinkle."""
+        try:
+            found = self.find_ip(self._known_mac(), self.ip)
+        except Exception as exc:  # paieška – tik pagalba, ne priežastis nutraukti komandą
+            log.warning("Televizoriaus paieška tinkle: %s", exc)
+            return False
+        if not found or found == self.ip:
+            return False
+        log.info("Televizorius rastas kitu adresu: %s (buvo %s). Įsimenu.", found, self.ip)
+        self._use_ip(found)
+        self.webos._save(found_ip=found, env_ip=self.env_ip)
+        return self._reachable()
+
     def run(self, action: str, value: str = "", amount: int = 0) -> str:
         if not self.configured:
             raise ToolError(SETUP)
         if action == "on":
             return self.power_on()
         can_wake = action not in NO_AUTO_WAKE and bool(self._known_mac())
-        if can_wake and not self._reachable():
+        online = self._reachable() or self._rediscover()
+        if can_wake and not online:
             # greitas patikrinimas (~2 s) vietoj ilgo WebSocket laukimo, kai televizorius akivaizdžiai išjungtas
             log.info("Televizorius išjungtas, žadinu Wake-on-LAN prieš „%s“.", action)
             self.wake_and_wait()
@@ -423,6 +512,10 @@ class LgTv:
         sent = 0.0
         while self.clock() < deadline:
             if self.clock() >= sent:
+                if sent:  # atsibudęs televizorius galėjo gauti kitą IP
+                    if self._rediscover():
+                        self.webos.sleep(BOOT_SETTLE)
+                        return
                 self.wake(mac)
                 sent = self.clock() + 5
             if self._reachable():
@@ -762,8 +855,12 @@ class LgTv:
         if any(w.startswith("youtub") or w in ("jutub", "jutuba", "jutube") for w in rest):
             yt = next(i for i, w in enumerate(rest) if w.startswith("youtub") or w in ("jutub", "jutuba", "jutube"))
             # paieška gali būti ir prieš „YouTube“: „Samoškos naujausią YouTube video per televizorių“
-            before = [o for o, p in zip(rest_orig[:yt], rest[:yt]) if p not in QUERY_SKIP]
-            pairs = [(o, p) for o, p in zip(rest_orig[yt + 1:], rest[yt + 1:]) if p not in STOP]
+            # tik paskutinis sakinys prieš „YouTube“: „Televizorius yra įjungtas. Dabar įjunk YouTube ir ...“
+            start = max((i + 1 for i, o in enumerate(rest_orig[:yt]) if o.endswith((".", ",", "!", "?", ";"))),
+                        default=0)
+            before = [o for o, p in zip(rest_orig[start:yt], rest[start:yt]) if p not in QUERY_SKIP]
+            # „... ir paleisk kalėdines dainas“: veiksmažodžiai ne paieškos dalis
+            pairs = [(o, p) for o, p in zip(rest_orig[yt + 1:], rest[yt + 1:]) if p not in STOP | ON_VERBS | FIND_VERBS]
             while pairs and pairs[0][1] in ("ir", "ta", "tą"):  # „įjunk YouTube ir naujausią Samoškos video“
                 pairs.pop(0)
             query = " ".join(before + [o for o, _ in pairs])
