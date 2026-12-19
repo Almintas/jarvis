@@ -663,12 +663,24 @@ def test_youtube_next_and_previous_song(tmp_path):
     assert tv.match("kita daina") is None
 
 
+def test_youtube_playlist_next_skips_playing_song_even_if_list_order_differs(tmp_path):
+    """Grojaraščio pirma daina sąraše gali būti ne ta, kuri groja: „kita“ skaičiuojama nuo grojančios."""
+    tv, fake, _, _ = make_yt(tmp_path, items=["VIDPL000000", "VIDPL000001", "VIDPL000011"])
+    tv.run("youtube_playlist", "kalėdinės dainos")
+    tv.run("youtube_next")
+    assert target(fake) == "v=VIDPL000011&list=PLaaaaaaaaaaaa"
+
+
 def test_youtube_playlist_next_and_another(tmp_path):
     tv, fake, searches, _ = make_yt(tmp_path)
     assert tv.run("youtube_playlist", "kalėdinės dainos") == \
         "Paleidžiu YouTube televizoriuje: grojaraštį kalėdinės dainos."
     assert target(fake) == "v=VIDPL000001&list=PLaaaaaaaaaaaa"
     assert tv.run("youtube_next") == "Kita daina."
+    assert target(fake) == "v=VIDPL000011&list=PLaaaaaaaaaaaa"
+    tv.run("youtube_next")
+    assert target(fake) == "v=VIDPL000012&list=PLaaaaaaaaaaaa"
+    tv.run("youtube_previous")
     assert target(fake) == "v=VIDPL000011&list=PLaaaaaaaaaaaa"
     # „surask kitą kalėdinį grojaraštį“ – jau leistas praleidžiamas
     tv.run("youtube_playlist", "kalėdinės dainos", amount=1)
@@ -700,6 +712,11 @@ def test_youtube_search_list_parses_videos_and_playlists():
     assert youtube_search_list("x", False, lambda url: videos) == [("AAAAAAAAAAA", ""), ("BBBBBBBBBBB", "")]
     assert youtube_search_list("x", True, lambda url: playlists) == [("CCCCCCCCCCC", "PL1234567890ab"),
                                                                     ("", "PLzzzzzzzzzzzz")]
-    page = ('"playlistVideoRenderer":{"videoId":"DDDDDDDDDDD"} '
-            '"watchEndpoint":{"videoId":"EEEEEEEEEEE","playlistId":"PL1234567890ab","index":1}')
+    # puslapyje yra ir svetimų video (viršelis, rekomendacijos) – jie neturi patekti į sąrašą
+    page = ('"watchEndpoint":{"videoId":"XXXXXXXXXXX"} "playlistVideoRenderer":{"videoId":"DDDDDDDDDDD"} '
+            '"playlistVideoRenderer":{"videoId":"EEEEEEEEEEE"}')
     assert youtube_playlist_items("PL1234567890ab", lambda url: page) == ["DDDDDDDDDDD", "EEEEEEEEEEE"]
+    page2 = ('"watchEndpoint":{"videoId":"XXXXXXXXXXX"} '
+             '"watchEndpoint":{"videoId":"FFFFFFFFFFF","playlistId":"PL1234567890ab","index":2} '
+             '"watchEndpoint":{"videoId":"EEEEEEEEEEE","playlistId":"PL1234567890ab","index":1}')
+    assert youtube_playlist_items("PL1234567890ab", lambda url: page2) == ["EEEEEEEEEEE", "FFFFFFFFFFF"]
