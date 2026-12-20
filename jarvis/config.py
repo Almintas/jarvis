@@ -63,6 +63,9 @@ class Settings:
     # Go3: profilių vardai ta tvarka, kaip ekrane, ir kanalai jų numerių tvarka (per kablelį)
     tv_go3_profiles: str = ""
     tv_go3_channels: str = ""
+    # Kamera, nukreipta į televizorių (numeris ar rtsp:// / http:// adresas): kai programa (Go3) neleidžia
+    # fotografuoti ekrano, Jarvis pažiūri pro kamerą
+    tv_camera: str = ""
     # Pranešimai į telefoną per nemokamą ntfy.sh (nebūtina: Jarvis programėlė juos gauna ir be to)
     ntfy_topic: str = ""
     ntfy_server: str = "https://ntfy.sh"
@@ -177,6 +180,7 @@ def load_settings(env_file: Path | None = None) -> Settings:
         tv_youtube_accounts=os.environ.get("JARVIS_TV_YOUTUBE_ACCOUNTS", "").strip(),
         tv_go3_profiles=os.environ.get("JARVIS_TV_GO3_PROFILES", "").strip(),
         tv_go3_channels=os.environ.get("JARVIS_TV_GO3_CHANNELS", "").strip(),
+        tv_camera=os.environ.get("JARVIS_TV_CAMERA", "").strip(),
         ntfy_topic=os.environ.get("JARVIS_NTFY_TOPIC", "").strip(),
         ntfy_server=os.environ.get("JARVIS_NTFY_SERVER", "").strip() or "https://ntfy.sh",
         ntfy_kinds=os.environ.get("JARVIS_NTFY_KINDS", "").strip(),

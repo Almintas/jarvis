@@ -875,3 +875,18 @@ def test_look_black_screenshot_means_app_blocks_capture(tmp_path):
     buf = io.BytesIO()
     Image.new("RGB", (960, 540), (200, 30, 30)).save(buf, "JPEG")
     assert tv.run("look").image
+
+
+def test_look_uses_camera_when_app_blocks_screenshot(tmp_path):
+    import io
+
+    from PIL import Image
+
+    black, photo = io.BytesIO(), io.BytesIO()
+    Image.new("RGB", (960, 540), (2, 2, 2)).save(black, "JPEG")
+    Image.new("RGB", (640, 480), (90, 120, 200)).save(photo, "JPEG")
+    shots = []
+    tv, fake, _ = make_tv(tmp_path, fetch_image=lambda uri: black.getvalue(),
+                          camera=lambda: shots.append(1) or photo.getvalue())
+    out = tv.run("look")
+    assert "pro kamerą" in out and out.image and shots == [1]

@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import tv as tvmod
-from .tv import APPS, LgTv, WebOS, WebSocketLink, _split_names, wake_on_lan
+from .tv import APPS, LgTv, WebOS, WebSocketLink, _split_names, tv_camera as _tv_camera, wake_on_lan
 
 log = logging.getLogger("jarvis.testenv")
 
@@ -460,6 +460,7 @@ class RealTv:
         self.tv = LgTv(settings.tv_ip, settings.tv_mac, settings.tv_key, data_dir, settings.tv_kind, webos=self.webos,
                        accounts=settings.tv_youtube_accounts, go3_profiles=settings.tv_go3_profiles,
                        go3_channels=settings.tv_go3_channels, wake=self._wake,
+                       camera=_tv_camera(getattr(settings, "tv_camera", "")),
                        **({"port_open": port_open} if port_open else {}))
         self.send_wake = wake_on_lan
         self.accounts = self.tv.accounts

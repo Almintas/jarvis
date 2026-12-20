@@ -46,7 +46,7 @@ from .tools import build_toolbox
 from .tools.base import ToolError, Toolbox
 from .tools.launch_app import AppLauncher, load_allowlist
 from .translate import LANGS, TranslateCommands, TranslateError, Translator, parse as parse_translate
-from .tv import LgTv
+from .tv import LgTv, tv_camera as _tv_camera
 from .updater import UpdateCommands, Updater
 from .home_assistant import DoorbellWatcher, HomeAssistant
 from .vacuum import Vacuum, VacuumWatcher
@@ -347,7 +347,7 @@ def create_app(
     tv = tv or LgTv(settings.tv_ip, settings.tv_mac, settings.tv_key,
                     settings.data_dir or settings.log_file.parent / "data", settings.tv_kind,
                     accounts=settings.tv_youtube_accounts, go3_profiles=settings.tv_go3_profiles,
-                    go3_channels=settings.tv_go3_channels)
+                    go3_channels=settings.tv_go3_channels, camera=_tv_camera(settings.tv_camera))
     data_dir = settings.data_dir or settings.log_file.parent / "data"
     if not in_cloud and settings.tv_ip and isinstance(tv, LgTv) and tv.player is None and \
             os.environ.get("JARVIS_TV_YOUTUBE_LINK", "1").strip().lower() not in ("0", "ne", "false"):

@@ -409,6 +409,8 @@ ORDINALS = {"pirm": 1, "antr": 2, "trec": 3, "ketvirt": 4, "penkt": 5}
 BOOT_WAIT = 35.0  # kiek sekundžių laukti, kol televizorius po Wake-on-LAN atsibus ir priims komandas
 BOOT_SETTLE = 4.0  # atsibudus webOS dar kelias sekundes krauna programėlių paleidiklį
 NO_AUTO_WAKE = {"on", "off", "pair", "status", "look"}  # komandos, dėl kurių išjungto televizoriaus nežadiname
+LOOK_COUNT = ("Profilius, paskyras ir kanalus skaičiuok iš kairės (ar iš viršaus), pradedant nuo 1, ir rinkis eilės "
+              "numeriu; Go3 kanalui – numeriu prie kanalo, jei jis matomas.")
 LOOK_HINT = " Pažiūrėkite į televizoriaus ekraną (veiksmas look) ir pasirinkite eilės numeriu."
 WAKE_FAILED = ("Siunčiau įjungimo signalą, bet televizorius neatsibudo. Televizoriaus nustatymuose įjunkite "
                "„Įjungti per Wi-Fi“ (Bendrieji → Įrenginiai → TV valdymas; senesniuose – „Mobile TV On“) "
@@ -455,7 +457,8 @@ class LgTv:
                  search: Callable[[str, bool], list[tuple[str, str]]] | None = None,
                  playlist_items: Callable[[str], list[str]] | None = None, now: Callable[[], float] | None = None,
                  title_of: Callable[[str, str], str] | None = None,
-                 translate: Callable[[str], str] | None = None, fetch_image: Callable[[str], bytes] | None = None):
+                 translate: Callable[[str], str] | None = None, fetch_image: Callable[[str], bytes] | None = None,
+                 camera: Callable[[], bytes] | None = None):
         self.ip = ip.strip()
         self.env_ip = self.ip  # .env JARVIS_TV_IP; tikras adresas gali pasikeisti (DHCP)
         self.accounts = _split_names(accounts)
@@ -476,7 +479,8 @@ class LgTv:
         self.playlist_items = playlist_items or _youtube_playlist_items
         self.title_of = title_of or _youtube_title  # (video, grojaraštis) -> pavadinimas atsakymui; „“ – nežinoma
         self.translate = translate or _to_english
-        self.fetch_image = fetch_image or _fetch_image  # ekrano nuotraukos atsisiuntimas iš televizoriaus  # bendro pobūdžio muzikos paieška – angliškai
+        self.fetch_image = fetch_image or _fetch_image  # ekrano nuotraukos atsisiuntimas iš televizoriaus
+        self.camera = camera  # kamera, nukreipta į televizorių (JARVIS_TV_CAMERA): kai ekrano fotografuoti neleidžia  # bendro pobūdžio muzikos paieška – angliškai
         self.now = now or time.time
         # Ryšys su YouTube televizoriuje (jarvis/yt_screen.py): žino, kas groja, ir gali paleisti video tiesiai.
         # Objektas su playing() -> video ID arba None (neprisijungta) ir play(video, playlist, index) -> bool.
@@ -614,29 +618,29 @@ class LgTv:
             raise ToolError(f"Nepavyko gauti televizoriaus ekrano nuotraukos: {exc}") from exc
 
     def _look(self) -> ToolText:
-        image = self.screenshot()
-        black = False
+        showing = ""
         try:
-            import io
-
-            from PIL import Image
-
-            from .tools.screen import to_jpeg
-
-            picture = Image.open(io.BytesIO(image))
-            black = picture.convert("L").getextrema()[1] < 24  # šviesiausias taškas beveik juodas
-            image = to_jpeg(picture, max_side=1280)
-        except Exception as exc:  # be PIL siunčiame, kaip gavome
-            log.debug("TV nuotraukos sumažinti nepavyko: %s", exc)
-        showing = self._showing(self._foreground())
+            image = self.screenshot()
+            black = _is_black(image)
+            showing = self._showing(self._foreground())
+        except ToolError:
+            if not self.camera:
+                raise
+            image, black = b"", True
         where = f" (atidaryta: {showing})" if showing else ""
         if black:
-            # Go3, Netflix ir kt. saugo vaizdą nuo kopijavimo: televizorius grąžina visiškai juodą nuotrauką
+            # Go3, Netflix ir kt. saugo vaizdą nuo kopijavimo: televizorius grąžina visiškai juodą nuotrauką,
+            # bet kamera, nukreipta į televizorių, ekraną mato
+            if self.camera:
+                try:
+                    photo = self.camera()
+                except Exception as exc:
+                    raise ToolError(f"Televizoriaus ekrano nufotografuoti nepavyko, kamera irgi neatsakė: {exc}") from exc
+                return ToolText(f"Televizoriaus ekranas pro kamerą{where} (vaizdas gali būti kampu ar su atspindžiais). "
+                                + LOOK_COUNT, _small_jpeg(photo))
             raise ToolError(f"Televizoriaus ekrano nuotrauka juoda{where}: ši programa neleidžia fotografuoti "
                             "ekrano. Paklausk vartotojo, kelintas profilis ar kanalas reikalingas.")
-        return ToolText(f"Televizoriaus ekrano vaizdas{where}. Profilius, paskyras ir kanalus skaičiuok iš kairės "
-                        "(ar iš viršaus), pradedant nuo 1, ir rinkis eilės numeriu; Go3 kanalui – numeriu prie kanalo, jei jis "
-                        "matomas.", image)
+        return ToolText(f"Televizoriaus ekrano vaizdas{where}. " + LOOK_COUNT, _small_jpeg(image))
 
     def _run_webos(self, action: str, value: str, amount: int, account: str = "") -> str:
         if action == "look":
@@ -1325,6 +1329,41 @@ def _port_open(ip: str, port: int, timeout: float = 1.0) -> bool:
             return True
     except OSError:
         return False
+
+
+def _is_black(image: bytes) -> bool:
+    """Ar nuotrauka visiškai juoda (šviesiausias taškas beveik juodas) – taip atrodo apsaugotas vaizdas."""
+    try:
+        import io
+
+        from PIL import Image
+
+        return Image.open(io.BytesIO(image)).convert("L").getextrema()[1] < 24
+    except Exception:
+        return False
+
+
+def _small_jpeg(image: bytes) -> bytes:
+    try:
+        import io
+
+        from PIL import Image
+
+        from .tools.screen import to_jpeg
+
+        return to_jpeg(Image.open(io.BytesIO(image)), max_side=1280)
+    except Exception as exc:  # be PIL siunčiame, kaip gavome
+        log.debug("TV nuotraukos sumažinti nepavyko: %s", exc)
+        return image
+
+
+def tv_camera(source: str) -> Callable[[], bytes] | None:
+    """JARVIS_TV_CAMERA -> funkcija, grąžinanti kameros kadrą (JPEG), arba None, kai kameros nėra."""
+    if not source.strip():
+        return None
+    from .camera import snapshot_jpeg
+
+    return lambda: snapshot_jpeg(source)
 
 
 def _fetch_image(uri: str) -> bytes:

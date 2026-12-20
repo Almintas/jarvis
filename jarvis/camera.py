@@ -44,3 +44,41 @@ def grab_frames(index: int = 0, count: int = 2, gap_s: float = 1.5, warmup_s: fl
         return out
     finally:
         cap.release()
+
+
+def snapshot_jpeg(source: str, timeout_s: float = 8.0) -> bytes:
+    """Vienas kameros kadras JPEG baitais. source – kameros numeris („0“, „1“) arba srauto adresas
+    (rtsp://… , http://…/snapshot.jpg), pvz. Wi-Fi kamera, nukreipta į televizorių."""
+    source = source.strip()
+    if source.isdigit():
+        frames = grab_frames(int(source), count=1)
+    else:
+        if source.lower().startswith("http") and not source.lower().endswith((".mjpg", ".mjpeg")):
+            import httpx
+
+            r = httpx.get(source, timeout=timeout_s, verify=False)
+            r.raise_for_status()
+            if r.headers.get("content-type", "").startswith("image/"):
+                return r.content
+        try:
+            import cv2
+        except ImportError as exc:
+            raise CameraError("Neįdiegtas OpenCV: pip install -r requirements.txt") from exc
+        cap = cv2.VideoCapture(source)
+        try:
+            deadline = time.monotonic() + timeout_s
+            frames = []
+            while not frames and time.monotonic() < deadline and cap.isOpened():
+                ok, frame = cap.read()
+                if ok:
+                    frames.append(frame)
+            if not frames:
+                raise CameraError("Kamera prie televizoriaus negrąžino vaizdo")
+        finally:
+            cap.release()
+    import cv2
+
+    ok, buf = cv2.imencode(".jpg", frames[-1], [int(cv2.IMWRITE_JPEG_QUALITY), 85])
+    if not ok:
+        raise CameraError("Nepavyko paversti kameros kadro JPEG")
+    return buf.tobytes()
