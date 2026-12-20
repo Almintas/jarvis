@@ -860,3 +860,18 @@ def test_look_tool_action_listed(tmp_path):
     tv, _, _ = make_tv(tmp_path)
     t = tv.tool()
     assert "look" in t.definition["input_schema"]["properties"]["action"]["enum"]
+
+
+def test_look_black_screenshot_means_app_blocks_capture(tmp_path):
+    import io
+
+    from PIL import Image
+
+    buf = io.BytesIO()
+    Image.new("RGB", (960, 540), (3, 3, 3)).save(buf, "JPEG")
+    tv, fake, _ = make_tv(tmp_path, fetch_image=lambda uri: buf.getvalue())
+    with pytest.raises(ToolError, match="juoda"):
+        tv.run("look")
+    buf = io.BytesIO()
+    Image.new("RGB", (960, 540), (200, 30, 30)).save(buf, "JPEG")
+    assert tv.run("look").image

@@ -615,6 +615,7 @@ class LgTv:
 
     def _look(self) -> ToolText:
         image = self.screenshot()
+        black = False
         try:
             import io
 
@@ -622,11 +623,17 @@ class LgTv:
 
             from .tools.screen import to_jpeg
 
-            image = to_jpeg(Image.open(io.BytesIO(image)), max_side=1280)
+            picture = Image.open(io.BytesIO(image))
+            black = picture.convert("L").getextrema()[1] < 24  # šviesiausias taškas beveik juodas
+            image = to_jpeg(picture, max_side=1280)
         except Exception as exc:  # be PIL siunčiame, kaip gavome
             log.debug("TV nuotraukos sumažinti nepavyko: %s", exc)
         showing = self._showing(self._foreground())
         where = f" (atidaryta: {showing})" if showing else ""
+        if black:
+            # Go3, Netflix ir kt. saugo vaizdą nuo kopijavimo: televizorius grąžina visiškai juodą nuotrauką
+            raise ToolError(f"Televizoriaus ekrano nuotrauka juoda{where}: ši programa neleidžia fotografuoti "
+                            "ekrano. Paklausk vartotojo, kelintas profilis ar kanalas reikalingas.")
         return ToolText(f"Televizoriaus ekrano vaizdas{where}. Profilius, paskyras ir kanalus skaičiuok iš kairės "
                         "(ar iš viršaus), pradedant nuo 1, ir rinkis eilės numeriu; Go3 kanalui – numeriu prie kanalo, jei jis "
                         "matomas.", image)
