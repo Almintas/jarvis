@@ -27,7 +27,7 @@ from xml.sax.saxutils import escape
 import httpx
 
 from .lt import plain, plural, read_number
-from .tools.base import Tool, ToolError, tool
+from .tools.base import Tool, ToolError, ToolText, tool
 
 log = logging.getLogger("jarvis")
 
@@ -370,15 +370,15 @@ def find_tv_ip(mac: str, near_ip: str = "") -> str:
     return open_hosts[0] if len(open_hosts) == 1 else ""
 
 
-def _port_open(ip: str, port: int, timeout: float = 0.5) -> bool:
+def _quick_port_open(ip: str, port: int) -> bool:
     try:
-        with socket.create_connection((ip, port), timeout=timeout):
+        with socket.create_connection((ip, port), timeout=0.5):
             return True
     except OSError:
         return False
 
 
-def scan_webos(near_ip: str, port_open: Callable[[str, int], bool] = _port_open) -> list[str]:
+def scan_webos(near_ip: str, port_open: Callable[[str, int], bool] = _quick_port_open) -> list[str]:
     """Namų tinklo (x.x.x.1–254) įrenginiai, kurių abu webOS prievadai (3000 ir 3001) atviri."""
     local = _local_ip_towards(near_ip) if near_ip else ""
     base = (local or near_ip).rsplit(".", 1)[0] if re.fullmatch(r"\d+\.\d+\.\d+\.\d+", local or near_ip) else ""
@@ -395,7 +395,7 @@ def scan_webos(near_ip: str, port_open: Callable[[str, int], bool] = _port_open)
 ACTIONS = ["on", "off", "volume_up", "volume_down", "set_volume", "mute", "unmute", "channel_up", "channel_down",
            "play", "pause", "open_app", "youtube", "youtube_playlist", "youtube_next", "youtube_previous",
            "youtube_close", "rewind", "forward", "youtube_account", "button", "input", "message", "pair", "status",
-           "go3", "go3_profile", "go3_channel"]
+           "look", "go3", "go3_profile", "go3_channel"]
 YOUTUBE_RECENT = 3 * 3600  # „kita daina“ be žodžio „televizorius“ suprantama, jei YouTube televizoriuje leistas neseniai
 
 # Pultelio mygtukai: lietuviški ir angliški pavadinimai -> webOS vardai
@@ -408,7 +408,8 @@ BUTTONS = {
 ORDINALS = {"pirm": 1, "antr": 2, "trec": 3, "ketvirt": 4, "penkt": 5}
 BOOT_WAIT = 35.0  # kiek sekundžių laukti, kol televizorius po Wake-on-LAN atsibus ir priims komandas
 BOOT_SETTLE = 4.0  # atsibudus webOS dar kelias sekundes krauna programėlių paleidiklį
-NO_AUTO_WAKE = {"on", "off", "pair", "status"}  # komandos, dėl kurių išjungto televizoriaus nežadiname
+NO_AUTO_WAKE = {"on", "off", "pair", "status", "look"}  # komandos, dėl kurių išjungto televizoriaus nežadiname
+LOOK_HINT = " Pažiūrėkite į televizoriaus ekraną (veiksmas look) ir pasirinkite eilės numeriu."
 WAKE_FAILED = ("Siunčiau įjungimo signalą, bet televizorius neatsibudo. Televizoriaus nustatymuose įjunkite "
                "„Įjungti per Wi-Fi“ (Bendrieji → Įrenginiai → TV valdymas; senesniuose – „Mobile TV On“) "
                "ir pabandykite dar kartą.")
@@ -454,7 +455,7 @@ class LgTv:
                  search: Callable[[str, bool], list[tuple[str, str]]] | None = None,
                  playlist_items: Callable[[str], list[str]] | None = None, now: Callable[[], float] | None = None,
                  title_of: Callable[[str, str], str] | None = None,
-                 translate: Callable[[str], str] | None = None):
+                 translate: Callable[[str], str] | None = None, fetch_image: Callable[[str], bytes] | None = None):
         self.ip = ip.strip()
         self.env_ip = self.ip  # .env JARVIS_TV_IP; tikras adresas gali pasikeisti (DHCP)
         self.accounts = _split_names(accounts)
@@ -474,7 +475,8 @@ class LgTv:
         self.search = search or _youtube_search_list  # (video ID, grojaraščio ID) sąrašas
         self.playlist_items = playlist_items or _youtube_playlist_items
         self.title_of = title_of or _youtube_title  # (video, grojaraštis) -> pavadinimas atsakymui; „“ – nežinoma
-        self.translate = translate or _to_english  # bendro pobūdžio muzikos paieška – angliškai
+        self.translate = translate or _to_english
+        self.fetch_image = fetch_image or _fetch_image  # ekrano nuotraukos atsisiuntimas iš televizoriaus  # bendro pobūdžio muzikos paieška – angliškai
         self.now = now or time.time
         # Ryšys su YouTube televizoriuje (jarvis/yt_screen.py): žino, kas groja, ir gali paleisti video tiesiai.
         # Objektas su playing() -> video ID arba None (neprisijungta) ir play(video, playlist, index) -> bool.
@@ -600,7 +602,38 @@ class LgTv:
         close = difflib.get_close_matches(wanted, list(apps), n=1, cutoff=0.75)
         return apps[close[0]] if close else None
 
+    def screenshot(self) -> bytes:
+        """Televizoriaus ekrano nuotrauka (webOS tv/executeOneShot) JPEG baitais."""
+        res = self.webos.requests([("ssap://tv/executeOneShot", None)])[0]
+        uri = str(res.get("imageUri", ""))
+        if not uri:
+            raise ToolError("Televizorius ekrano nuotraukos nedavė.")
+        try:
+            return self.fetch_image(uri)
+        except Exception as exc:
+            raise ToolError(f"Nepavyko gauti televizoriaus ekrano nuotraukos: {exc}") from exc
+
+    def _look(self) -> ToolText:
+        image = self.screenshot()
+        try:
+            import io
+
+            from PIL import Image
+
+            from .tools.screen import to_jpeg
+
+            image = to_jpeg(Image.open(io.BytesIO(image)), max_side=1280)
+        except Exception as exc:  # be PIL siunčiame, kaip gavome
+            log.debug("TV nuotraukos sumažinti nepavyko: %s", exc)
+        showing = self._showing(self._foreground())
+        where = f" (atidaryta: {showing})" if showing else ""
+        return ToolText(f"Televizoriaus ekrano vaizdas{where}. Profilius, paskyras ir kanalus skaičiuok iš kairės "
+                        "(ar iš viršaus), pradedant nuo 1, ir rinkis eilės numeriu; Go3 kanalui – numeriu prie kanalo, jei jis "
+                        "matomas.", image)
+
     def _run_webos(self, action: str, value: str, amount: int, account: str = "") -> str:
+        if action == "look":
+            return self._look()
         if action == "go3":
             self._go3_open(restart=False)
             return "Atidarau Go3 televizoriuje."
@@ -733,7 +766,7 @@ class LgTv:
             if self.go3_profiles:
                 raise ToolError(f"Neradau Go3 profilio „{value}“. Yra: {', '.join(self.go3_profiles)}.")
             raise ToolError("Nežinau Go3 profilių vardų. Sakykite, kelintą profilį pasirinkti, pvz. „Go3 antras "
-                            "profilis“, arba įrašykite JARVIS_TV_GO3_PROFILES į .env.")
+                            "profilis“, arba įrašykite JARVIS_TV_GO3_PROFILES į .env." + LOOK_HINT)
         self._go3_open(restart=True)
         self.webos.sleep(GO3_WAIT)
         # Profilių eilė: pirma į patį kairį kraštą, tada į reikiamą profilį ir patvirtinti
@@ -776,7 +809,7 @@ class LgTv:
                 raise ToolError(f"Neradau Go3 kanalo „{value}“. Sakykite kanalo numerį arba vieną iš: "
                                 f"{', '.join(self.go3_channels[:10])}.")
             raise ToolError("Sakykite kanalo numerį, pvz. „Go3 penktas kanalas“, arba įrašykite kanalų sąrašą "
-                            "JARVIS_TV_GO3_CHANNELS į .env, kad veiktų pavadinimai.")
+                            "JARVIS_TV_GO3_CHANNELS į .env, kad veiktų pavadinimai." + LOOK_HINT)
         if self._go3_open(restart=False):
             self.webos.sleep(GO3_WAIT)
             if self.go3_profiles:
@@ -978,9 +1011,9 @@ class LgTv:
         index = self.account_index(value)
         if index is None:
             if self.accounts:
-                raise ToolError(f"Neradau paskyros „{value}“. Yra: {', '.join(self.accounts)}.")
+                raise ToolError(f"Neradau paskyros „{value}“. Yra: {', '.join(self.accounts)}." + LOOK_HINT)
             raise ToolError("Nežinau paskyrų vardų. Sakykite, kelintą paskyrą pasirinkti, pvz. „pasirink antrą "
-                            "paskyrą“, arba įrašykite JARVIS_TV_YOUTUBE_ACCOUNTS į .env.")
+                            "paskyrą“, arba įrašykite JARVIS_TV_YOUTUBE_ACCOUNTS į .env." + LOOK_HINT)
         return index
 
     def _account_name(self, index: int) -> str:
@@ -1050,7 +1083,9 @@ class LgTv:
             "youtube_account (value – paskyros vardas arba eilės numeris YouTube „Kas žiūri?“ lange), "
             "button (value: left, right, up, down, ok, back, home; amount – kiek kartų), "
             "input (value: HDMI 1, HDMI 2...), message (value – tekstas ekrane), pair, status (ar įjungtas, kas rodoma "
-            "ekrane, garsas), "
+            "ekrane, garsas), look (nufotografuoti televizoriaus ekraną ir jį pamatyti: kai reikia rasti Go3 profilį, "
+            "kanalą ar YouTube paskyrą pagal pavadinimą, kurio nežinai, ar kai klausia, kas rodoma ekrane; tada "
+            "rinkis eilės numeriu), "
             "go3 (atidaryti Go3), go3_profile (value – Go3 profilio vardas arba eilės numeris), "
             "go3_channel (value – kanalo pavadinimas, pvz. LRT, TV3, arba amount – kanalo numeris Go3). "
             "channel_up/channel_down, kai atidarytas Go3, perjungia Go3 kanalus. "
@@ -1283,6 +1318,13 @@ def _port_open(ip: str, port: int, timeout: float = 1.0) -> bool:
             return True
     except OSError:
         return False
+
+
+def _fetch_image(uri: str) -> bytes:
+    # televizoriaus nuotraukos adresas – jo paties HTTPS su savo pasirašytu sertifikatu
+    r = httpx.get(uri, timeout=8, verify=False)
+    r.raise_for_status()
+    return r.content
 
 
 def youtube_search(query: str) -> tuple[str, bool]:
