@@ -813,6 +813,7 @@ def test_youtube_title_from_page():
     ("pasaulyje populiariausias kalėdines dainas", True),
     ("populiariausių kalėdinių dainų", True),
     ("kalėdinės dainos", True),
+    ("populiariausių kolediniam dainuų pasauliai populiariausių", True),  # balso atpažinimo klaidos
     ("lietuviškos kalėdinės dainos", False),       # lietuviškai – ir ieškome lietuviškai
     ("Katažina ir Irūna kalėdinė daina", False),   # konkretūs atlikėjai
     ("Imagine Dragons Believer", False),

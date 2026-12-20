@@ -1392,16 +1392,27 @@ LOCAL_STEMS = ("lietuv", "lt")
 PLURAL_SONGS = ("dainas", "dainos", "dainu", "hitai", "hitus", "hitu", "hitai")
 
 
+def _like(word: str, stems: tuple[str, ...]) -> bool:
+    """Ar žodis prasideda viena iš šaknų, atlaidžiai balso atpažinimo klaidoms („kolediniam“ ~ „kaledin“)."""
+    for stem in stems:
+        if word.startswith(stem):
+            return True
+        if len(stem) >= 5 and len(word) >= len(stem) and \
+                difflib.SequenceMatcher(None, word[:len(stem)], stem).ratio() >= 0.8:
+            return True
+    return False
+
+
 def generic_music(text: str) -> bool:
     words = [plain(w) for w in text.split() if plain(w)]
     if not words or any(w.startswith(LOCAL_STEMS) for w in words):
         return False
-    return all(w in GENERIC_SKIP or w.isdigit() or w.startswith(GENERIC_STEMS) for w in words) and \
-        any(w.startswith(("dain", "muzik", "hit", "grojaras", "playlist", "pleilist", "mix", "kaledin")) for w in words)
+    return all(w in GENERIC_SKIP or w.isdigit() or _like(w, GENERIC_STEMS) for w in words) and \
+        any(_like(w, ("dain", "muzik", "hit", "grojaras", "playlist", "pleilist", "mix", "kaledin")) for w in words)
 
 
 def plural_songs(text: str) -> bool:
-    return any(plain(w) in PLURAL_SONGS for w in text.split())
+    return any(plain(w).startswith(PLURAL_SONGS) for w in text.split())
 
 
 def world_hits(query: str) -> str:
