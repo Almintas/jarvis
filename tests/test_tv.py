@@ -39,6 +39,8 @@ class FakeLink:
                 payload = {"apps": [{"id": "lt.go3.tv", "title": "Go3"}, {"id": "com.lrt.play", "title": "LRT"}]}
             if msg["uri"].endswith("getForegroundAppInfo"):
                 payload = {"appId": self.tv.foreground}
+            if msg["uri"] == "ssap://tv/executeOneShot":
+                payload = {"imageUri": "https://192.168.1.60:3001/resources/shot.jpg"}
             self.inbox.append(json.dumps({"type": "response", "id": msg["id"], "payload": payload}))
 
     def recv(self, timeout):
@@ -833,3 +835,28 @@ def test_generic_songs_search_in_english_as_playlist(tmp_path):
     searched.clear()
     tv.run("youtube_playlist", "lietuviškos kalėdinės dainos")
     assert searched == [("lietuviškos kalėdinės dainos", True)]
+
+
+def test_look_returns_tv_screen_image_for_claude(tmp_path):
+    """„Įjunk BTV“, kai kanalų pavadinimų nežinome: Claude pažiūri į ekraną ir renkasi eilės numeriu."""
+    from jarvis.tools.base import ToolText
+
+    fetched = []
+    tv, fake, woken = make_tv(tmp_path, fetch_image=lambda uri: fetched.append(uri) or b"JPEGDATA")
+    out = tv.run("look")
+    assert isinstance(out, ToolText) and out.image
+    assert "YouTube" in out and "eilės numeriu" in out
+    assert fetched == ["https://192.168.1.60:3001/resources/shot.jpg"]
+    with pytest.raises(ToolError, match="veiksmas look"):
+        tv.run("go3_channel", "BTV")
+    # išjungto televizoriaus dėl nuotraukos nežadiname
+    fake.online = False
+    with pytest.raises(ToolError):
+        tv.run("look")
+    assert woken == []
+
+
+def test_look_tool_action_listed(tmp_path):
+    tv, _, _ = make_tv(tmp_path)
+    t = tv.tool()
+    assert "look" in t.definition["input_schema"]["properties"]["action"]["enum"]
