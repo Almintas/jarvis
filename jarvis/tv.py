@@ -19,6 +19,7 @@ import subprocess
 import threading
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Callable
 from xml.sax.saxutils import escape
@@ -354,7 +355,36 @@ def find_tv_ip(mac: str, near_ip: str = "") -> str:
     tvs = ssdp_lg_tvs(near_ip)
     if want and (ip := arp_table().get(want)):  # SSDP atsakymas papildo ARP lentelę
         return ip
-    return tvs[0] if len(tvs) == 1 else ""
+    if len(tvs) == 1:
+        return tvs[0]
+    if tvs:
+        return ""
+    # SSDP kartais neperduodamas (Wi-Fi maršrutizatoriai, keli tinklo adapteriai): tikriname visą namų tinklą,
+    # kuris įrenginys turi atvirus webOS prievadus 3000/3001
+    open_hosts = scan_webos(near_ip)
+    if want and (ip := arp_table().get(want)):  # po prisijungimų ARP lentelėje atsiranda ir televizorius
+        return ip
+    return open_hosts[0] if len(open_hosts) == 1 else ""
+
+
+def _port_open(ip: str, port: int, timeout: float = 0.5) -> bool:
+    try:
+        with socket.create_connection((ip, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def scan_webos(near_ip: str, port_open: Callable[[str, int], bool] = _port_open) -> list[str]:
+    """Namų tinklo (x.x.x.1–254) įrenginiai, kurių abu webOS prievadai (3000 ir 3001) atviri."""
+    local = _local_ip_towards(near_ip) if near_ip else ""
+    base = (local or near_ip).rsplit(".", 1)[0] if re.fullmatch(r"\d+\.\d+\.\d+\.\d+", local or near_ip) else ""
+    if not base:
+        return []
+    hosts = [f"{base}.{n}" for n in range(1, 255) if f"{base}.{n}" != local]
+    with ThreadPoolExecutor(max_workers=64) as pool:
+        hits = list(pool.map(lambda ip: port_open(ip, 3001) and port_open(ip, 3000), hosts))
+    return [ip for ip, hit in zip(hosts, hits) if hit]
 
 
 # ---------------- Televizorius ----------------

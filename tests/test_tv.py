@@ -207,12 +207,25 @@ def test_find_tv_ip(monkeypatch):
     tables = [{}, {"24:E8:53:99:31:DA": "192.168.1.23"}]
     monkeypatch.setattr(tvmod, "arp_table", lambda: tables.pop(0) if len(tables) > 1 else tables[0])
     monkeypatch.setattr(tvmod, "ssdp_lg_tvs", lambda near="": [])
+    monkeypatch.setattr(tvmod, "scan_webos", lambda near: [])
     assert tvmod.find_tv_ip("24-e8-53-99-31-da") == "192.168.1.23"
     monkeypatch.setattr(tvmod, "arp_table", lambda: {})
     monkeypatch.setattr(tvmod, "ssdp_lg_tvs", lambda near="": ["192.168.1.40"])
     assert tvmod.find_tv_ip("24:E8:53:99:31:DA") == "192.168.1.40"  # vienintelis LG tinkle
     monkeypatch.setattr(tvmod, "ssdp_lg_tvs", lambda near="": ["192.168.1.40", "192.168.1.41"])
     assert tvmod.find_tv_ip("24:E8:53:99:31:DA") == ""
+    # SSDP neatsakė: randame pagal atvirus webOS prievadus namų tinkle
+    monkeypatch.setattr(tvmod, "ssdp_lg_tvs", lambda near="": [])
+    monkeypatch.setattr(tvmod, "scan_webos", lambda near: ["192.168.1.12"])
+    assert tvmod.find_tv_ip("24:E8:53:99:31:DA", "192.168.1.7") == "192.168.1.12"
+
+
+def test_scan_webos_checks_both_ports(monkeypatch):
+    from jarvis import tv as tvmod
+
+    monkeypatch.setattr(tvmod, "_local_ip_towards", lambda ip: "192.168.1.3")
+    tv_ports = {("192.168.1.12", 3000), ("192.168.1.12", 3001), ("192.168.1.50", 3000)}
+    assert tvmod.scan_webos("192.168.1.7", lambda ip, port: (ip, port) in tv_ports) == ["192.168.1.12"]
 
 
 def test_arp_table_parses_windows_and_linux(monkeypatch):
