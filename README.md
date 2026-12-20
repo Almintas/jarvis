@@ -247,6 +247,7 @@ Per Claude (įrankis `home_assistant`): „kas prie durų?“ (Jarvis pažiūri 
 | „pasirink Ingridos paskyrą“, „televizoriuje pasirink antrą paskyrą“ | YouTube paskyra „Kas žiūri?“ lange (vardai iš `JARVIS_TV_YOUTUBE_ACCOUNTS`, ta tvarka kaip ekrane) |
 | „įjunk Go3“, „Go3 Ingridos profilis“, „įjunk Go3 antrą profilį“ | Atidaro Go3 televizoriuje ir pasirenka profilį (vardai iš `JARVIS_TV_GO3_PROFILES`, ta tvarka kaip ekrane) |
 | „Go3 įjunk LNK“, „perjunk į TV3 kanalą“, „Go3 penktas kanalas“, „Go3 kitas kanalas“ | Go3 tiesioginės TV kanalai (pavadinimai iš `JARVIS_TV_GO3_CHANNELS`, numerių tvarka; numeriu veikia ir be to) |
+| „Go3 įjunk BTV“, kai kanalų sąrašo nėra | Jarvis pažiūri į televizoriaus ekraną ir pats randa kanalą. Go3 neleidžia fotografuoti ekrano, todėl tam reikia kameros, nukreiptos į televizorių (`JARVIS_TV_CAMERA`: kameros numeris arba `rtsp://` adresas) |
 | „atidaryk Go3 telefone“ | Go3 programėlė pačiame telefone |
 
 Komandoje turi būti žodis „televizorius“, kitaip „garsiau“ ar „pauzė“ valdo kompiuterį. Go3 komandoms užtenka žodžio „Go3“. Telefonas be kompiuterio moka tas pačias Go3 komandas (profilius ir kanalus pasiima iš kompiuterio).
