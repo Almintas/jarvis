@@ -273,6 +273,7 @@ def wake_on_lan(mac: str, broadcast: str = "255.255.255.255", ip: str = "") -> N
         # Ir tiesiai televizoriui: daug Wi-Fi maršrutizatorių transliacijos paketų miegančiam įrenginiui neperduoda,
         # o tiesioginis paketas nueina (Windows dar prisimena televizoriaus MAC ARP lentelėje)
         targets.append(ip.strip())
+    log.info("Wake-on-LAN %s -> %s", mac, ", ".join(targets))
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
         s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
         for target in targets:
@@ -362,6 +363,8 @@ def find_tv_ip(mac: str, near_ip: str = "") -> str:
     # SSDP kartais neperduodamas (Wi-Fi maršrutizatoriai, keli tinklo adapteriai): tikriname visą namų tinklą,
     # kuris įrenginys turi atvirus webOS prievadus 3000/3001
     open_hosts = scan_webos(near_ip)
+    log.info("Televizoriaus paieška: SSDP nieko nerado, webOS prievadai atviri: %s; ARP lentelėje %s nėra.",
+             ", ".join(open_hosts) or "niekur", want or "MAC")
     if want and (ip := arp_table().get(want)):  # po prisijungimų ARP lentelėje atsiranda ir televizorius
         return ip
     return open_hosts[0] if len(open_hosts) == 1 else ""
@@ -516,6 +519,7 @@ class LgTv:
             log.warning("Televizoriaus paieška tinkle: %s", exc)
             return False
         if not found or found == self.ip:
+            log.info("Televizoriaus tinkle neradau (žinomas adresas %s, MAC %s).", self.ip, self._known_mac() or "?")
             return False
         log.info("Televizorius rastas kitu adresu: %s (buvo %s). Įsimenu.", found, self.ip)
         self._use_ip(found)
