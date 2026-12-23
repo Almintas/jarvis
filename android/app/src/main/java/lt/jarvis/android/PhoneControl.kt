@@ -129,7 +129,9 @@ class PhoneControl(private val context: Context) {
             return if (cmd.explicit) needPermission("matyti kontaktus") else null
         }
         val contacts = loadContacts()
-        val match = PhoneCommands.matchContact(cmd.words, contacts.map { it.contact })
+        val names = contacts.map { it.contact }
+        val match = if (cmd.explicit) PhoneCommands.matchContactLoosely(cmd.words, names)
+        else PhoneCommands.matchContact(cmd.words, names)
         if (match == null) {
             return if (cmd.explicit) Result("Kontaktuose neradau, kam siųsti žinutę.") else null
         }
