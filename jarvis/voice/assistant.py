@@ -123,7 +123,7 @@ def sounds_like_wake(text: str) -> bool:
 
 # Whisper užuominoje (stt.NAMES) esantys vardai. Tęsinyje „Jarvis, paleisk siurblį“ Whisper vardą „Jarvis“
 # kartais užrašo panašiu užuominos žodžiu: logai „Žalgiris paliais kvės suurblį“, „Žalgiris pati lik iki 50“.
-HINT_NAMES = {_plain(w) for w in STT_NAMES.split()}
+HINT_NAMES = {_plain(w) for w in STT_NAMES.split()} | {"zalgiris"}  # buvo užuominoje, liko įprotis
 
 
 def has_words(text: str) -> bool:

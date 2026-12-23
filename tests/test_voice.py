@@ -249,6 +249,9 @@ def test_whisper_prompt_echo_is_ignored():
     assert clean(" Paleisk   Raid ") == "Paleisk Raid"
     assert clean("Pokalbis su asistentu.") == ""  # tikri Whisper „aidai“ iš logų
     assert clean("Korbis su asistentu.") == ""
+    assert clean("Klausimai apie kompiuterį, programas ir...") == ""  # atsarginės užuominos aidas
+    assert clean("Šnekamoji lietuvių kalba.") == ""
+    assert clean("Atidaryk programas kompiuteryje") == "Atidaryk programas kompiuteryje"
     assert clean("Puikiai. Pokalbis neblogai dirbi") == "Puikiai. Pokalbis neblogai dirbi"
 
 
@@ -642,7 +645,7 @@ def test_hotwords_include_extra_words_from_env(monkeypatch):
     assert "Siurbikas" in hotwords() and "Plarium" in hotwords().split()
     assert "Jarvis" not in hotwords()  # kitaip triukšme kiltų netikri pažadinimai
     words = hotwords(["Raid: Shadow Legends", "Jarvis", "Samoška"]).split()
-    assert {"Samoška", "Žalgiris", "Go3", "Raid:", "Shadow"} <= set(words)
+    assert {"Samoška", "Go3", "Raid:", "Shadow"} <= set(words) and "Žalgiris" not in words
     assert "Jarvis" not in words and words.count("Samoška") == 1  # be pasikartojimų
     assert len(hotwords(["žodis%d" % n for n in range(200)]).split()) == 60
 
