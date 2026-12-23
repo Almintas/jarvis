@@ -42,6 +42,7 @@ def make(texts, model=None):
     ("jarvis uždaryk jautube kur groja muzika", "uždaryk YouTube kur groja muzika"),
     ("jarius įjungo trys per televizorių", "įjunk Go3 per televizorių"),
     ("jarvis atidaryk raidę", "atidaryk Raid"),
+    ("jei jarvis koks bus oras", "koks bus oras"),
     ("jarvis", ""),
 ])
 def test_observed_spellings(heard, command):
@@ -57,13 +58,14 @@ def test_observed_spellings(heard, command):
     ("gelbės paleisk vėl muziką", "paleisk vėl muziką"),
     ("servis išjungs kompiuterį", "išjungs kompiuterį"),
     ("hey jie vis koks oras", "koks oras"),
+    ("jei jie vis koks oras", "koks oras"),
     ("sustabdyk muziką", "sustabdyk muziką"),
 ])
 def test_name_heard_by_sound(heard, command):
     assert split_wake(S.tidy_lt(heard, named=True)) == command
 
 
-@pytest.mark.parametrize("text", ["ją vis matau mieste", "jie vis dar namuose", "ne aš sakiau įjungti kitą dainą", "ją matei vakar", "jau vakaras", "jav prezidentas",
+@pytest.mark.parametrize("text", ["jei jie vis vėluoja pradėkim", "ją vis matau mieste", "jie vis dar namuose", "ne aš sakiau įjungti kitą dainą", "ją matei vakar", "jau vakaras", "jav prezidentas",
                                   "paleisk raidę a", "parašyk man raides"])
 def test_ordinary_speech_is_not_a_wake(text):
     tidy = S.tidy_lt(text)

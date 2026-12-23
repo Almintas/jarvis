@@ -86,7 +86,7 @@ def resolve_model(name: str) -> str:
 
 
 # Lietuviškas modelis rašo mažosiomis, be skyrybos, o svetimus vardus – kaip girdisi
-_WAKE_BEFORE = {"hey", "hei", "ei", "ej", "labas", "sveikas", "nu"}
+_WAKE_BEFORE = {"hey", "hei", "ei", "ej", "labas", "sveikas", "nu", "jei"}  # „hey“ modelis dažnai užrašo „jei“
 _LT_FIXES = tuple((re.compile(rx, re.IGNORECASE), to) for rx, to in (
     (r"\b(?:jau|ju|jū)t[uū][bv]\w*", "YouTube"),
     (r"\b(įjun|išjun)go trys\b", r"\1k Go3"),
@@ -100,6 +100,7 @@ _MISSPELT = re.compile(r"\b(?:jarvi|jervis|jarvys|javis|javys|jaris|jarys|jarius
 # Vardas pagal garsą: vidutinė „jarvis“ žymų log. tikimybė frazės pradžioje. tools/wake_bench.py (372 įrašai):
 # -4,9 pagauna 115 iš 120 kvietimų, o klaidingai – 1 iš 252 kitų frazių (pvz. „Ją vis matau mieste“ yra ~-5,2).
 WAKE_LOGP = -4.9
+JEI_LOGP = -4.0  # po „jei“ griežčiau: tai ir įprastas žodis („Jei jie vis vėluoja, …“)
 _NOT_NAME = 0.3  # mažiau panašūs pirmi žodžiai – ne vardas, todėl jų neišmetame
 
 
@@ -132,7 +133,8 @@ def tidy_lt(text: str, named: bool = False) -> str:
     elif named:
         rest = _cut_name(words[at:])
     if named:
-        words = words[:at] + ["Jarvis," if rest else "Jarvis"] + rest
+        before = ["Hei" if _plain(w) == "jei" else w for w in words[:at]]
+        words = before + ["Jarvis," if rest else "Jarvis"] + rest
     text = " ".join(words)
     for rx, to in _LT_FIXES:
         text = rx.sub(to, text)
@@ -255,9 +257,10 @@ class WhisperSTT:
             score = self._wake_logp(raw, samples.size / SAMPLE_RATE)
         finally:
             self._heard.encoded = None
-        text = tidy_lt(raw, score is not None and score >= WAKE_LOGP)
+        limit = JEI_LOGP if _plain(raw.split()[0]) == "jei" else WAKE_LOGP
+        text = tidy_lt(raw, score is not None and score >= limit)
         if score is not None and score > WAKE_LOGP - 1:
-            log.info("„Jarvis“ pagal garsą: %.2f (riba %.1f), užrašyta: %s", score, WAKE_LOGP, raw)
+            log.info("„Jarvis“ pagal garsą: %.2f (riba %.1f), užrašyta: %s", score, limit, raw)
         return text
 
     def _other_languages(self):
