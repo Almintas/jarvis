@@ -116,7 +116,10 @@ def _cut_name(words: list[str]) -> list[str]:
     if not likeness:
         return words
     n = max(likeness, key=likeness.get)
-    return words[n:] if likeness[n] >= _NOT_NAME else words
+    if likeness[n] >= _NOT_NAME:
+        return words[n:]
+    # „gelbės paleisk …“: į vardą nepanašu, bet tuoj po jo – liepiamoji nuosaka, taigi tai ir buvo vardas
+    return words[1:] if len(words) > 1 and _plain(words[1]).endswith("k") else words
 
 
 def tidy_lt(text: str, named: bool = False) -> str:
