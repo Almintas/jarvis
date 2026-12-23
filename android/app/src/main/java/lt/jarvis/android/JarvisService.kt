@@ -31,7 +31,9 @@ import androidx.lifecycle.Observer
 import lt.jarvis.android.car.CarLink
 import java.util.concurrent.Callable
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
@@ -66,6 +68,8 @@ class JarvisService : Service() {
     private val pendingPhrases = AtomicInteger(0)
     @Volatile private var serverDownUntil = 0L
     private val hearing = Executors.newSingleThreadExecutor()
+    @Volatile private var destroyed = false
+    @Volatile private var activeRecorder: AudioRecord? = null
     private var audioThread: Thread? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private val background = Executors.newSingleThreadExecutor()
@@ -166,6 +170,7 @@ class JarvisService : Service() {
     }
 
     override fun onDestroy() {
+        destroyed = true
         stopListening()
         background.shutdown()
         thinking.shutdownNow()
@@ -213,7 +218,7 @@ class JarvisService : Service() {
         if (!lt.jarvis.android.car.ObdEleven.hasPermission(this)) return
         obdBusy = true
         obdAt = System.currentTimeMillis()
-        obdWorker.execute {
+        obdWorker.post {
             try {
                 val values = lt.jarvis.android.car.ObdEleven.readOnce(this, address)
                 if (values.isNotEmpty()) {
@@ -432,7 +437,7 @@ class JarvisService : Service() {
                 else "Kompiuteris kalba ne Gemini balsu: be jo kalbės telefono balsas")
         }
         if (cfg != null && prefs.speakReplies) {
-            runCatching { thinking.execute { speech().warm(OFFLINE_PHRASES) } }
+            runCatching { thinking.post { speech().warm(OFFLINE_PHRASES) } }
         }
     }
 
@@ -473,6 +478,9 @@ class JarvisService : Service() {
         networkCallback = null
         carConnection?.type?.removeObserver(carObserver)
         carConnection = null
+        // Mikrofonas atlaisvinamas iškart, net jei garso gija dar laukia kompiuterio atsakymo:
+        // kitaip iš naujo įjungtas klausymas galėjo gauti tylą ir nieko nebegirdėti
+        runCatching { activeRecorder?.stop() }
         audioThread?.join(2000)
         audioThread = null
         wakeLock?.takeIf { it.isHeld }?.release()
@@ -531,6 +539,7 @@ class JarvisService : Service() {
         var n = 0
         try {
             recorder.startRecording()
+            activeRecorder = recorder
             busy.set(false)
             setPhase(Phase.WAITING)
             JarvisStatus.update { it.copy(error = "", score = 0f) }
@@ -607,8 +616,10 @@ class JarvisService : Service() {
             }
         } catch (e: Exception) {
             Log.e(TAG, "audio loop", e)
+            // Paslauga jau sustabdyta (Android ją perkrovė): sena garso gija tyliai baigiasi, klaidos nerodo
             fail("Klausymas sustojo: ${e.message}")
         } finally {
+            if (activeRecorder === recorder) activeRecorder = null
             runCatching { recorder.stop() }
             recorder.release()
             tones.release()
@@ -630,9 +641,9 @@ class JarvisService : Service() {
             return
         }
         val wav = PhraseSegmenter.wav(phrase)
-        hearing.execute {
+        hearing.post {
             try {
-                if (!running.get() || busy.get()) return@execute
+                if (!running.get() || busy.get()) return@post
                 val api = JarvisApi(prefs.serverUrl, prefs.token)
                 val heard = try {
                     api.hear(wav)
@@ -641,16 +652,16 @@ class JarvisService : Service() {
                     // Serveris nepasiekiamas: kurį laiką nesiunčiame, kad neeikvotume baterijos
                     serverDownUntil = System.currentTimeMillis() + 15_000
                     if (isUnreachable(e)) laptopMaybeLost() else fail(e.message ?: e.toString())
-                    return@execute
+                    return@post
                 }
                 if (JarvisStatus.state.value.error.isNotEmpty()) JarvisStatus.update { it.copy(error = "") }
-                if (!heard.addressed || !running.get()) return@execute
+                if (!heard.addressed || !running.get()) return@post
                 Log.i(TAG, "Jarvis: ${heard.text}")
                 WakeLog.add(this, "„Jarvis“ (kompiuteris išgirdo): ${heard.text}")
                 if (heard.command.isBlank()) {
                     // Pasakyta tik „Jarvis“: pyptelėjimas ir laukiame komandos
                     listenNow.set(true)
-                    return@execute
+                    return@post
                 }
                 busy.set(true)
                 var more = false
@@ -740,7 +751,7 @@ class JarvisService : Service() {
     private fun warmFillers(online: Boolean) {
         if (!prefs.speakReplies) return
         runCatching {
-            thinking.execute {
+            thinking.post {
                 if (online && !fillersWarm && prefs.isConfigured) {
                     val api = JarvisApi(prefs.serverUrl, prefs.token)
                     fillersWarm = Thinking.ALL.all { p ->
@@ -759,7 +770,7 @@ class JarvisService : Service() {
      */
     private fun playReply(api: JarvisApi, text: String, lang: String?) {
         val (first, rest) = Thinking.splitFirstSentence(text)
-        val next = if (rest.isNotEmpty()) thinking.submit(Callable { replyCache.get(rest, lang) { api.speak(it, lang) } }) else null
+        val next = if (rest.isNotEmpty()) runCatching { thinking.submit(Callable { replyCache.get(rest, lang) { api.speak(it, lang) } }) }.getOrNull() else null
         val audio = try {
             replyCache.get(first, lang) { api.speak(it, lang) }
         } catch (e: Exception) {
@@ -809,7 +820,7 @@ class JarvisService : Service() {
                 fail("Nepavyko: ${e.message}")
             }
         }
-        api?.let { background.execute { it.setState("idle") } }
+        api?.let { background.post { it.setState("idle") } }
         // Jarvis paklausė „taip ar ne“: klausomės iškart, be pažadinimo žodžio
         if (r.expectsAnswer) {
             WakeLog.add(this, "Laukiu atsakymo „taip ar ne“")
@@ -996,7 +1007,7 @@ class JarvisService : Service() {
             segmenter.reset()
             setPhase(Phase.LISTENING)
         }
-        background.execute { api.setState("idle") }
+        background.post { api.setState("idle") }
         setPhase(Phase.WAITING)
     }
 
@@ -1067,7 +1078,7 @@ class JarvisService : Service() {
         if (!followUp) tones.startTone(ToneGenerator.TONE_PROP_BEEP, 120)
         JarvisStatus.update { it.copy(heard = "", reply = "") }
         setPhase(Phase.LISTENING)
-        background.execute { api.setState("listening") }
+        background.post { api.setState("listening") }
 
         val command = CommandRecorder(noise, if (followUp) FOLLOW_UP_CHUNKS else CommandRecorder.NO_SPEECH_CHUNKS)
         var result: CommandRecorder.Result
@@ -1083,7 +1094,7 @@ class JarvisService : Service() {
                 JarvisStatus.update { it.copy(heard = "", reply = "Nieko neišgirdau") }
             }
             setPhase(Phase.WAITING)
-            background.execute { api.setState("idle") }
+            background.post { api.setState("idle") }
             return
         }
 
@@ -1101,13 +1112,13 @@ class JarvisService : Service() {
             if (!heard.owner) Log.i(TAG, "Ne savininko balsas, ignoruoju: ${heard.text}")
             else JarvisStatus.update { it.copy(heard = heard.text) }
             if (!heard.owner || (followUp && Conversation.isGoodbye(text))) {
-                background.execute { api.setState("idle") }
+                background.post { api.setState("idle") }
             } else if (text.isBlank()) {
                 if (!followUp) {
                     tones.startTone(ToneGenerator.TONE_PROP_NACK, 150)
                     JarvisStatus.update { it.copy(reply = "Nieko neišgirdau") }
                 }
-                background.execute { api.setState("idle") }
+                background.post { api.setState("idle") }
             } else if (!handleOnPhone(text, api)) {
                 more = respond(api, command(api, text))
             }
@@ -1120,7 +1131,7 @@ class JarvisService : Service() {
                 speakOnPhone("Kompiuteris nepasiekiamas. Pakartokite, atsakysiu iš telefono.")
             } else {
                 JarvisStatus.update { it.copy(error = e.message ?: e.toString()) }
-                background.execute { api.setState("idle") }
+                background.post { api.setState("idle") }
             }
         } }
         // Išmetamas garsas, susikaupęs kol laukėme serverio ar kalbėjome
@@ -1203,6 +1214,7 @@ class JarvisService : Service() {
         var off = 0
         while (off < chunk.size) {
             val n = recorder.read(chunk, off, chunk.size - off)
+            if (n <= 0 && !running.get()) return false // klausymas išjungtas, mikrofonas sustabdytas
             if (n < 0) {
                 fail("Mikrofono klaida ($n)")
                 return false
@@ -1230,6 +1242,8 @@ class JarvisService : Service() {
         text.trim().replace(Regex("^(hey\\s+)?(d?žarvis|jarvis)[\\s,.!]*", RegexOption.IGNORE_CASE), "").trim()
 
     private fun fail(message: String) {
+        // Sustabdytos paslaugos (sena garso gija) klaidos nerodomos: jos uždengdavo veikiantį klausymą
+        if (!running.get() || destroyed) return
         JarvisStatus.update { it.copy(error = message) }
     }
 
@@ -1262,6 +1276,19 @@ class JarvisService : Service() {
             .addAction(0, "Išjungti", stop)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .build()
+    }
+
+    /**
+     * Užduotis fone. Jei vykdyklė jau išjungta (paslauga sunaikinta, kol garso gija dar baigė darbą),
+     * užduotis praleidžiama: anksčiau RejectedExecutionException sustabdydavo visą klausymą
+     * („Klausymas sustojo: Task … rejected from … Terminated“).
+     */
+    private fun ExecutorService.post(block: () -> Unit) {
+        try {
+            execute(block)
+        } catch (e: RejectedExecutionException) {
+            Log.w(TAG, "background task skipped", e)
+        }
     }
 
     companion object {
