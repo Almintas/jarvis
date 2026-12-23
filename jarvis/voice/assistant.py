@@ -192,6 +192,10 @@ class VoiceAssistant:
         near = getattr(self.verifier, "near_owner", None)
         return bool(near and near())
 
+    def _close_to_owner(self) -> bool:
+        close = getattr(self.verifier, "close_to_owner", None)
+        return bool(close and close())
+
     def _wake_without_hint(self, audio: np.ndarray) -> str | None:
         """Atpažįsta frazę be užuominų (be „Jarvis“ ir vardų). None – jei taip negalima."""
         check = getattr(self.stt, "transcribe_unprompted", None)
@@ -281,7 +285,7 @@ class VoiceAssistant:
         self._early_checked = self._early_listening = False
         if heard:
             self.api.state("thinking")  # žmogus baigė kalbėti – atpažįstame visą frazę
-        handled = self._name_phrase(audio)
+        handled = self._name_phrase(audio, owner_heard=heard)
         if heard and not handled:
             self.api.state("idle")
         return handled
@@ -311,10 +315,16 @@ class VoiceAssistant:
             self._early_listening = True
             self.api.state("listening")
 
-    def _name_phrase(self, audio: np.ndarray) -> bool:
-        """Visa frazė režime „name“. True – ji buvo skirta Jarvis ir įvykdyta."""
+    def _name_phrase(self, audio: np.ndarray, owner_heard: bool = False) -> bool:
+        """Visa frazė režime „name“. True – ji buvo skirta Jarvis ir įvykdyta.
+
+        owner_heard – frazės pradžia jau patikrinta (_early_wake): savininko balsas ir „Jarvis“. Tada visos
+        frazės balso iš naujo netikriname: logai (12-23, ~1,5 m nuo kompiuterio, fone muzika) – pradžia 0,43
+        (savininkas), o visa „Jarvis, sustabdyk!“ jau 0,36 ir buvo ignoruota, nors Jarvis rodė „klausausi“."""
         quiet = False
-        if not self._owner(audio):  # televizorius ar svečias – net neatpažįstame
+        if owner_heard:
+            pass
+        elif not self._owner(audio):  # televizorius ar svečias – net neatpažįstame
             if not self._near_owner():
                 return False
             quiet = True  # tyliai kalbantis savininkas? Priimsime tik su aiškiu „Jarvis“
@@ -329,8 +339,10 @@ class VoiceAssistant:
             if text:
                 log.debug("Ne man (%.1f s): %s", time.monotonic() - started, text)
             return False
-        if quiet:
-            # Užuomina „Pokalbis su asistentu Jarvis“ triukšme gali „pasufleruoti“ vardą: tikriname be jos
+        if quiet and not (self._close_to_owner() and has_words(command)):
+            # Užuomina „Pokalbis su asistentu Jarvis“ triukšme gali „pasufleruoti“ vardą: tikriname be jos.
+            # Balsui visai prie ribos su komanda („Jarvis, sustabdyk YouTube“, 0,42 prie 0,45) to nebereikia:
+            # per muziką ir iš toliau Whisper be užuominos vardo dažnai neišgirsdavo.
             plain = self._wake_without_hint(audio)
             if plain is None or not sounds_like_wake(plain):
                 log.info("Balsas žemiau ribos ir „Jarvis“ neaiškus – ignoruoju: %s", text)

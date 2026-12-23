@@ -935,6 +935,26 @@ def test_name_mode_early_guess_wrong_returns_to_idle():
     assert [s[0] for s in a.api.states] == ["listening", "thinking", "idle"]
 
 
+class StartOwner:
+    """Frazės pradžia – savininkas, visa frazė (per muziką, iš toliau) – žemiau ribos."""
+
+    def __init__(self, *answers):
+        self.answers = list(answers)
+
+    def is_owner(self, audio):
+        return self.answers.pop(0) if self.answers else False
+
+    def near_owner(self):
+        return False
+
+
+def test_name_mode_trusts_owner_check_of_phrase_start():
+    a = make(frames=loud(25) + quiet(30), stt=SeqSTT("Jarvis, sustabdyk", "Jarvis, sustabdyk YouTube."))
+    a.verifier = StartOwner(True)  # pradžia praėjo, visa frazė – nebe
+    assert run_name(a, 55) == 1
+    assert a.api.commands == ["sustabdyk YouTube."]
+
+
 def test_speak_levels_for_phone(tmp_path, apps, log):
     """Telefonas groja MP3 tiesiai: serveris suvienodina garsumą, „Minutėlę.“ – tyliau už atsakymą."""
     pytest.importorskip("miniaudio")
