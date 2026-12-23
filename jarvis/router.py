@@ -80,6 +80,7 @@ class CommandRouter:
         self.home: list = []  # išmanieji namai (siurblys, televizorius); nustato serveris
         self.translator = None  # vertėjas („kaip angliškai ...“); nustato serveris
         self.automations = None  # automatizacijos („kai išeinu iš namų, įjunk siurblį“); nustato serveris
+        self.offers = None  # kas laukia „taip“ / „ne“ (Automations; ir debesyje, kur taisyklių nėra); nustato serveris
         self.early: list = []  # tikrinama prieš atmintį („išmok mano veidą“ – ne faktas įsiminti); nustato serveris
         self.personality = None  # Jarvio charakteris: kartais šmaikšti frazė prie atsakymo; nustato serveris
         self.clarifier = None  # pasitikslinimai („Kompiuteryje ar televizoriuje?“, „Ar norėjai ...?“); nustato serveris
@@ -281,9 +282,10 @@ class CommandRouter:
         found = self.match_action(text)
         if found is None:
             reply = self.handle_quick(text)
-            if reply is None and self.automations is not None:
+            offers = self.offers or self.automations
+            if reply is None and offers is not None:
                 # „Taip“ į „Gal įjungti nakties režimą?“ (jei nelaukia kompiuterio išjungimo patvirtinimas)
-                answer = self.automations.handle_answer(text)
+                answer = offers.handle_answer(text)
                 if answer is not None:
                     entry = {"tool": "automation_offer", "ok": True, "via": "router"}
                     self.log.write("tool_call", request=text, **entry)

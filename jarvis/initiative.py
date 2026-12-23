@@ -11,6 +11,8 @@
 3. **Gimtadieniai iš atminties.** „Mama vardu Rasa, gimtadienis gegužės 3“ -> dieną prieš ir tą dieną rytą primena.
 4. **Svarbūs laiškai.** Laiškas nuo žmogaus iš atminties (šeima, draugai) ar su žodžiais „skubu“, „sąskaita“,
    „terminas“ pranešamas atskirai: „Gavai svarbų laišką nuo Rasos: ...“ (google.py, kviečia mail_importance).
+5. **Užrašai su data.** „Užsirašyk, kad rytoj 18 val. susitikimas“ -> „Užsirašiau. Priminti rytoj 17:00?“
+   (note_reminders.py). Telefone ar seniau įrašytiems užrašams tai pasiūloma atskiru pranešimu.
 
 Saugikliai: siūlomi tik saugūs, lengvai atšaukiami veiksmai (televizorius, siurblys, programos, muzika,
 svetainės, rutinos); niekas nevykdoma be „taip“; ne daugiau kaip MAX_PER_DAY pasiūlymų per dieną ir ne dažniau
@@ -30,6 +32,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable
 
+from . import note_reminders
 from .lt import clock, duration_after, plain, plural, tokens
 from .memory import HABIT_STEMS, LIKE_STEMS, PERSON_STEMS, Memory
 from .tools.base import Tool, tool
@@ -57,6 +60,9 @@ DECLINES_TO_SNOOZE = 2
 SNOOZE_DAYS = 14
 ACCEPTS_TO_SUGGEST_RULE = 3
 RECOMPUTE_S = 60 * 60
+NOTES_KEY = "notes"  # „nesiūlyk to daugiau“ po priminimo iš užrašo
+NOTE_WAIT_S = 60  # pokalbyje įrašytam užrašui klausimas užduodamas iškart, todėl fone jo neskubame
+NOTE_HOURS = (8, 22)  # fone apie užrašus klausiame tik dieną
 MORNING_HOUR = 9  # gimtadienių priminimai – ne anksčiau
 
 DAY_KIND_TEXT = {"workdays": "darbo dienomis", "weekend": "savaitgaliais", "daily": "kasdien"}
@@ -313,6 +319,8 @@ class Initiative:
         lead_min: int = 20,
         enabled: bool = True,
         log=None,
+        notes=None,
+        reminders=None,
     ):
         self.path = Path(data_dir) / "initiative.json"
         self.log_path = Path(log_path)
@@ -326,13 +334,15 @@ class Initiative:
         self.tv_ready = tv_ready
         self.lead_min = lead_min
         self.log = log
+        self.notes = notes  # užrašai ir priminimai: „Priminti rytoj 9:00?“
+        self.reminders = reminders
         self._lock = threading.RLock()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._habits: list[Habit] = []
         self._habits_at: datetime | None = None
         self.state: dict[str, Any] = {"enabled": enabled, "habits": {}, "offered": {}, "events": [],
-                                      "birthdays": {}, "day": "", "count": 0, "last_at": 0.0, "last_key": ""}
+                                      "birthdays": {}, "notes": [], "day": "", "count": 0, "last_at": 0.0, "last_key": ""}
         self._load()
         if not enabled:
             self.state["enabled"] = False
@@ -534,12 +544,77 @@ class Initiative:
         self.announcer.add(text, kind="suggestion")
         return text
 
+    # ---- užrašai su data ----
+    @staticmethod
+    def _note_key(note) -> str:
+        return f"{note.id}|{note.created}"
+
+    def _note_seen(self, note) -> None:
+        with self._lock:
+            keep = {self._note_key(n) for n in list(self.notes.notes)}
+            self.state["notes"] = [k for k in self.state["notes"] if k in keep] + [self._note_key(note)]
+            self._save()
+
+    def offer_note(self, note, announce: bool = False) -> str:
+        """Klausimas „Priminti rytoj 9:00?“, jei užraše yra data, arba "". announce – pranešti atskirai (fone)."""
+        now = self.now()
+        if self.propose is None or self.reminders is None or not self.enabled \
+                or self._blocked(NOTES_KEY, now.date()):
+            return ""
+        created = _local(note.created) or now
+        if note_reminders.too_early(note.text, created, now):
+            return ""  # liks nepažymėtas: pasiūlysime, kai data priartės
+        self._note_seen(note)
+        plan = note_reminders.plan(note.text, created, now)
+        if plan is None or note_reminders.already_set(plan, self.reminders.pending()):
+            return ""
+        question = f"Priminti {note_reminders.when_text(plan.at, now)}?"
+        if announce:
+            question = f"Užrašuose yra: „{note.text.rstrip('.')}“. {question}"
+        with self._lock:
+            if announce:
+                self._spent(now, NOTES_KEY)
+            else:
+                self.state["last_key"] = NOTES_KEY
+            self._save()
+        self._write("initiative_note", note=note.text, at=plan.at.isoformat(timespec="minutes"))
+
+        def remind() -> str:
+            if note_reminders.already_set(plan, self.reminders.pending()):
+                return "Toks priminimas jau yra."
+            return self.reminders.confirm(self.reminders.add(plan.at, plan.message), False)
+
+        self.propose(f"note:{note.id}", question, remind, kind="suggestion", command="priminti",
+                     on_answer=lambda yes: None if yes else "Gerai, nepriminsiu.", announce=announce)
+        return question
+
+    def tick_notes(self) -> str | None:
+        """Užrašai, apie kuriuos dar neklausta: iš telefono, debesies ar įrašyti anksčiau."""
+        if self.notes is None:
+            return None
+        now = self.now()
+        if not NOTE_HOURS[0] <= now.hour < NOTE_HOURS[1] or self._blocked(NOTES_KEY, now.date()):
+            return None
+        seen = set(self.state["notes"])
+        for note in list(self.notes.notes):
+            created = _local(note.created)
+            if self._note_key(note) in seen or (created and (now - created).total_seconds() < NOTE_WAIT_S):
+                continue
+            with self._lock:
+                if not self._budget_ok(now):
+                    return None
+            question = self.offer_note(note, announce=True)
+            if question:
+                return question
+        return None
+
     # ---- fone ----
     def tick(self) -> None:
         if not self.enabled:
             return
         self.tick_birthdays()
         self.tick_interests()
+        self.tick_notes()
         if self.home() is not False:
             self.tick_habits()
 
@@ -591,6 +666,8 @@ class Initiative:
     def set_enabled(self, on: bool) -> str:
         with self._lock:
             self.state["enabled"] = on
+            if on:
+                self.state["habits"].pop(NOTES_KEY, None)  # vėl siūlome ir priminimus iš užrašų
             self._save()
         self._write("initiative_enabled", enabled=on)
         if on:

@@ -649,15 +649,18 @@ class Automations:
             return offer
 
     def propose(self, source: str, question: str, run: Callable[[], str], kind: str = "suggestion",
-                on_answer: Callable[[bool], str | None] | None = None, command: str = "") -> Offer:
+                on_answer: Callable[[bool], str | None] | None = None, command: str = "",
+                announce: bool = True) -> Offer:
         """Pasiūlymas ne iš taisyklės (pvz. iniciatyva: „Paprastai tokiu metu įjungi televizorių. Įjungti?“).
-        Atsakoma taip pat: balsu „taip“ / „ne“ arba telefono mygtukais."""
+        Atsakoma taip pat: balsu „taip“ / „ne“ arba telefono mygtukais.
+        announce=False – klausimas jau yra atsakyme į komandą, todėl atskirai nepranešamas."""
         with self._lock:
             now = self.clock()
             offer = Offer(self._next_offer, source, question, command or question, now, run=run, on_answer=on_answer)
             self._next_offer += 1
             self.offers = [o for o in self.offers if now - o.at <= OFFER_WINDOW_S] + [offer]
-        self.announcer.add(question, kind=kind, offer=offer.offer_id)
+        if announce:
+            self.announcer.add(question, kind=kind, offer=offer.offer_id)
         return offer
 
     def pending_offer(self) -> Offer | None:
