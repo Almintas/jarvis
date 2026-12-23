@@ -116,7 +116,7 @@ def main(argv: list[str] | None = None) -> int:
     if mode == "auto":
         mode = "name" if stt.on_gpu else "hey"
     if mode == "name":
-        stt.start_second_ear()
+        stt.second_elsewhere = api  # įprastas Whisper vardui patikrinti laikomas serveryje, bendras su telefonu
     wake = None
     if not args.ptt and mode == "hey":
         from .wake import WakeWord

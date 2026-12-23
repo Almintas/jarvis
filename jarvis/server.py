@@ -710,6 +710,21 @@ def create_app(
             return HearOut(text=text, addressed=True, command=text)
         return HearOut(text=text, addressed=True, command=command if has_words(command) else "")
 
+    @app.post("/second-ear")
+    async def second_ear(request: Request) -> dict:
+        """Kompiuterio balso klientas: lietuviškas modelis „Jarvis“ neišgirdo – ar girdi įprastas Whisper?
+        Vienas modelis serveryje aptarnauja ir kompiuterį, ir telefoną (dviem vaizdo atminties neužtektų)."""
+        audio = await read_audio(request)
+        try:
+            return {"heard": await run_in_threadpool(voice.second_opinion, audio)}
+        except ImportError:
+            return {"heard": None}
+
+    @app.delete("/second-ear")
+    async def release_second_ear() -> dict:
+        await run_in_threadpool(voice.release_second)
+        return {"ok": True}
+
     @app.post("/voice", response_model=VoiceOut, response_model_exclude_none=True)
     async def voice_command(request: Request, b: Brain = Depends(get_brain)) -> VoiceOut:
         """Įrašas (WAV 16 kHz mono 16-bit, Content-Type: audio/wav) -> atpažintas tekstas ir atsakymas."""

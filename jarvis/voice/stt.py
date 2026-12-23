@@ -105,8 +105,9 @@ JEI_LOGP = -4.0  # po „jei“ griežčiau: tai ir įprastas žodis („Jei jie
 # Lietuviškas modelis vien „Jarvis“ iš toliau ar tariamą „Džarvis“ dažnai užrašo kitu žodžiu („jogas“, „džonas“).
 # Todėl laukiant vardo jo neradus paklausoma ir įprasto Whisper („antra ausis“): pirmiausia tik garso įvertis be
 # užuominos (triukšme ir tikroje kalboje jis neklysta), o tik jam pritarus – ir jo tekstas. Riba – iš
-# tools/short_wake_scores.py (1750 įrašų).
-SECOND_LOGP = -9.0
+# tools/short_wake_check.py --limits (1750 įrašų): vien „Jarvis“ iš toliau 51 iš 54 (senas Whisper 53, vien
+# lietuviškas 14), netikri tik panašūs trumpi žodžiai („Dar vis“): 32 iš 720 (seno 71), tikra kalba ir fonas 0 iš 520.
+SECOND_LOGP = -10.0
 SECOND_NAMES = (" Jarvis", " Jarvis.", " Jarvis!", " Jarvis,")
 SECOND_FREE_MB = 1500  # tiek laisvos vaizdo atminties reikia antram modeliui (žaidimai svarbiau)
 SECOND_RETRY_S = 600
@@ -202,6 +203,9 @@ class WhisperSTT:
         self._base_lock = threading.Lock()
         self._second = False  # įprastas modelis laikomas įkeltas kaip „antra ausis“
         self._second_tried = 0.0
+        # Balso klientas: antra ausis laikoma serveryje (viena abiem ir telefonui), čia tik klausiama
+        # (client.JarvisAPI: second_opinion ir release_second)
+        self.second_elsewhere = None
         self._second_named: bytes | None = None  # frazė, kurioje vardą be užuominos patvirtino antra ausis
         self.hotwords = hotwords(extra_words)
         self.beam_size = beam_size
@@ -310,6 +314,8 @@ class WhisperSTT:
             return self._model
         with self._base_lock:
             if self._base is None:
+                if self.second_elsewhere is not None:
+                    self.second_elsewhere.release_second()  # abu modeliai netilptų: vertimas dabar svarbiau
                 log.info("Gyvam vertimui kraunu Whisper „%s“…", BASE_MODEL)
                 try:
                     self._base = self._loader(BASE_MODEL, self.device, self._compute)
@@ -360,7 +366,19 @@ class WhisperSTT:
         log.info("Vardą „Jarvis“ iš toliau tikrina ir „%s“", BASE_MODEL)
         return True
 
-    def _release_second(self) -> None:
+    def second_opinion(self, audio: np.ndarray) -> str | None:
+        """Įprasto Whisper tekstas, jei jis frazės pradžioje girdi „Jarvis“; None – negirdi arba neįkeltas."""
+        if not self._second:
+            self.start_second_ear()
+            return None
+        try:
+            return self._second_opinion(audio.astype(np.float32) / 32768.0)
+        except Exception:
+            log.warning("Antra ausis nesuveikė, išjungiu ją", exc_info=True)
+            self.release_second()
+            return None
+
+    def release_second(self) -> None:
         """Atlaisvina antros ausies vaizdo atmintį; vėl bandoma po SECOND_RETRY_S."""
         self._second = False
         self._base = None
@@ -401,15 +419,7 @@ class WhisperSTT:
         text = self.transcribe(audio)
         if not self.lithuanian or not text or split_wake(text) is not None:
             return text
-        if not self._second:
-            self.start_second_ear()
-            return text
-        try:
-            heard = self._second_opinion(audio.astype(np.float32) / 32768.0)
-        except Exception:
-            log.warning("Antra ausis nesuveikė, išjungiu ją", exc_info=True)
-            self._release_second()
-            return text
+        heard = (self.second_elsewhere or self).second_opinion(audio)
         if heard is None:
             return text
         self._second_named = audio.tobytes()
@@ -478,7 +488,7 @@ class WhisperSTT:
                 if not self._second:
                     raise
                 log.warning("Atpažinti nepavyko, atlaisvinu antrą modelį ir bandau dar kartą", exc_info=True)
-                self._release_second()  # gal pritrūko vaizdo atminties – geriau be jo nei per procesorių
+                self.release_second()  # gal pritrūko vaizdo atminties – geriau be jo nei per procesorių
                 return clean(self._run(samples))
         except Exception as exc:
             if self.device == "cpu":

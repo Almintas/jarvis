@@ -127,6 +127,9 @@ class FakeVoice(VoiceService):
         self.unprompted = text if unprompted is None else unprompted
         self.spoken = []
 
+    def transcribe_wake(self, audio):
+        return self.transcribe(audio)
+
     def owner_verified(self):
         return self.verified
 

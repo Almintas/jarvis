@@ -644,7 +644,9 @@ py -m venv $env:TEMP\whisper-lt
 & $env:TEMP\whisper-lt\Scripts\ct2-transformers-converter --model sachmatkris/agirdi --output_dir models\whisper-lt --quantization float16
 ```
 
-Tada į `models\whisper-lt` įdėkite `tokenizer.json` iš [openai/whisper-large-v3-turbo](https://huggingface.co/openai/whisper-large-v3-turbo) ir `preprocessor_config.json` iš agirdi ir perkraukite Jarvis. Grįžti prie ankstesnio modelio: `.env` `JARVIS_WHISPER_MODEL=large-v3-turbo`. Gyvam vertimui (kitoms kalboms) įprastas modelis įkeliamas tik prireikus.
+Tada į `models\whisper-lt` įdėkite `tokenizer.json` iš [openai/whisper-large-v3-turbo](https://huggingface.co/openai/whisper-large-v3-turbo) ir `preprocessor_config.json` iš agirdi ir perkraukite Jarvis. Grįžti prie ankstesnio modelio: `.env` `JARVIS_WHISPER_MODEL=large-v3-turbo`. 
+
+Vien „Jarvis“ iš toliau ar tariamą „Džarvis“ lietuviškas modelis dažnai užrašo kitu žodžiu. Todėl serveris, jei vaizdo plokštėje yra bent 1,5 GB laisvos atminties, laiko įkeltą ir įprastą `large-v3-turbo` (dar ~0,8 GB). Jis paklausiamas tik tada, kai laukiama vardo, o lietuviškas jo neišgirdo – ir kompiuteriui, ir telefono „Jarvis“ režimui. Komandas toliau užrašo lietuviškas modelis. Gyvam vertimui (kitoms kalboms) naudojamas įprastas modelis.
 
 ### Jei kas nors veikia ne taip
 
@@ -836,6 +838,7 @@ Visos užklausos privalo turėti antraštę `Authorization: Bearer <JARVIS_TOKEN
 | `POST` | `/voice` | Įrašas (`Content-Type: audio/wav`, WAV 16 kHz mono 16-bit, iki 4 MB) → `{"text": "atpažinta", "reply": "...", "actions": [...]}` |
 | `POST` | `/speak` | `{"text": "...", "lang": "en"}` → MP3 (`audio/mpeg`) su Jarvis balsu (`lang` – vertimas tos kalbos balsu) |
 | `POST` | `/hear` | Frazė (WAV) → `{"text", "addressed", "command", "owner"}`: ar ji skirta Jarvis ir ar kalbėjo savininkas; `?follow_up=1` – pokalbio tęsinys be „Jarvis“ |
+| `POST` | `/second-ear` | Frazė (WAV) → `{"heard"}`: ką girdi įprastas Whisper, jei ji prasideda „Jarvis“ (kitaip `null`). `DELETE` atlaisvina modelį |
 | `POST` | `/translate` | `{"text": "labas", "to": "en"}` → `{"text": "hello", "lang": "en", "source": "lt"}` |
 | `POST` | `/interpret?to=en` | Gyvas vertimas: frazė (WAV) → `{"heard", "source", "text", "lang", "stop"}` |
 | `GET` | `/announcements?after=0` | Priminimai ir rytinė santrauka ištarti: `{"last_id": 5, "items": [{"id": 5, "text": "Primenu: ..."}]}` |

@@ -34,6 +34,17 @@ def read_wav(data: bytes) -> np.ndarray:
         raise BadAudio(f"Netinkamas WAV failas: {exc}") from exc
 
 
+def write_wav(audio: np.ndarray) -> bytes:
+    """int16 mėginiai -> WAV (16 kHz, mono, 16-bit PCM)."""
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(SAMPLE_RATE)
+        w.writeframes(audio.astype(np.int16).tobytes())
+    return buf.getvalue()
+
+
 def leveled_mp3(data: bytes, level: str) -> bytes:
     """Kaip kompiuterio garsiakalbyje (assistant.level): kiekvienas įrašas suvedamas į tą patį garsumą, šūktelėti
     skiemenys patylinami, o „Minutėlę.“ / „Galvoju.“ (level="thinking") skamba tyliau už atsakymą. Telefonas groja
@@ -82,6 +93,17 @@ class VoiceService:
             stt = self._whisper()
             return getattr(stt, "transcribe_wake", stt.transcribe)(audio)
 
+    def second_opinion(self, audio: np.ndarray) -> str | None:
+        """Kompiuterio balso klientui: ką girdi įprastas Whisper, jei frazė prasideda „Jarvis“ (kitaip None)."""
+        with self._lock:
+            check = getattr(self._whisper(), "second_opinion", None)
+            return check(audio) if check else None
+
+    def release_second(self) -> None:
+        with self._lock:
+            if self._stt is not None and hasattr(self._stt, "release_second"):
+                self._stt.release_second()
+
     def transcribe_between(self, audio: np.ndarray, langs: tuple[str, ...]) -> tuple[str, str]:
         """Gyvas vertimas: (tekstas, kalba), kalba – viena iš `langs`."""
         with self._lock:
@@ -125,7 +147,9 @@ class VoiceService:
         """Įkelia Whisper fone paleidus serverį, kad pirmas kvietimas nelauktų modelio."""
         try:
             with self._lock:
-                self._whisper()
+                stt = self._whisper()
+            if hasattr(stt, "load_second_ear"):
+                stt.start_second_ear()
         except Exception as exc:  # be balso paketų serveris veikia ir toliau
             import logging
 

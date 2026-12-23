@@ -10,6 +10,8 @@ import pytest
 from jarvis.voice import stt as S
 from jarvis.voice.assistant import split_wake
 
+from .test_conversation import make_client  # noqa: F401  (fixture)
+
 AUDIO = np.ones(16000, dtype=np.int16)
 
 
@@ -177,3 +179,33 @@ def test_second_ear_failure_does_not_stop_listening(monkeypatch):
     monkeypatch.setattr(stt, "_second_opinion", broken)
     assert stt.transcribe_wake(AUDIO) == "Jogas"
     assert stt._base is None and stt._second is False
+
+
+def test_voice_client_asks_the_second_ear_in_the_server(make_client):
+    """Vienas įprastas modelis serveryje: jo klausia ir kompiuterio balso klientas, ir telefono /hear."""
+    from jarvis.voice.client import JarvisAPI
+    from jarvis.voice.service import VoiceService
+
+    from .test_jarvis import TOKEN
+
+    asked = []
+
+    class Server(VoiceService):
+        def second_opinion(self, audio):
+            asked.append(audio.size)
+            return "Jarvis, sustabdyk muziką."
+
+        def release_second(self):
+            asked.append("atlaisvinta")
+
+    http = make_client(voice=Server())
+    http.headers["Authorization"] = f"Bearer {TOKEN}"
+    api = JarvisAPI.__new__(JarvisAPI)
+    api._http = http
+    stt, made = make({str(S.LT_MODEL_DIR): "džonas sustabdyk muziką"})
+    stt.second_elsewhere = api
+    assert split_wake(stt.transcribe_wake(AUDIO)) == "sustabdyk muziką"
+    assert asked == [AUDIO.size] and len(made) == 1  # klientas antro modelio nekrauna
+    stt.transcribe_between(AUDIO, ("lt", "en"))
+    stt._base_timer.cancel()
+    assert asked[-1] == "atlaisvinta"
