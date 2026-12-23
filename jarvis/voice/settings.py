@@ -93,9 +93,11 @@ def load_voice_settings(env_file=None) -> VoiceSettings:
         raise ConfigError(f"JARVIS_VOICE={preset.key} reikia Gemini rakto: aistudio.google.com/apikey → "
                           ".env GEMINI_API_KEY=...")
     from .gemini_tts import resolve_model, saved_voice
+    from .stt import resolve_model as resolve_whisper
 
     return VoiceSettings(
-        whisper_model=os.environ.get("JARVIS_WHISPER_MODEL", "large-v3-turbo").strip(),
+        # auto: lietuviškas modelis (models/whisper-lt), jei įkeltas; kitaip large-v3-turbo
+        whisper_model=resolve_whisper(os.environ.get("JARVIS_WHISPER_MODEL", "auto").strip()),
         whisper_device=os.environ.get("JARVIS_WHISPER_DEVICE", "auto").strip(),
         whisper_compute=os.environ.get("JARVIS_WHISPER_COMPUTE", "int8").strip(),
         whisper_beam=max(1, int(_float("JARVIS_WHISPER_BEAM", "5"))),

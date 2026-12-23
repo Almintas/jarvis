@@ -7,6 +7,7 @@ import logging
 import os
 import re
 import sys
+import threading
 from pathlib import Path
 
 import numpy as np
@@ -69,6 +70,47 @@ def _add_cuda_dll_dirs() -> None:
             os.environ["PATH"] = str(bin_dir) + os.pathsep + os.environ.get("PATH", "")
 
 
+# Lietuvių kalbai apmokytas Whisper (large-v3-turbo + LIEPA-3, sachmatkris/agirdi, MIT), paverstas CTranslate2
+# formatu. Matavimai tools/stt_bench.py: tikslių komandų 50 % -> 90 %, iš toliau 5 % -> 50 %, greitis tas pats.
+LT_MODEL_DIR = Path(__file__).resolve().parents[2] / "models" / "whisper-lt"
+BASE_MODEL = "large-v3-turbo"
+BASE_IDLE_S = 600  # gyvo vertimo modelis atlaisvinamas, jei tiek nenaudojamas (vaizdo plokštėje mažai vietos)
+
+
+def resolve_model(name: str) -> str:
+    """„auto“ – lietuviškas modelis, jei jis įkeltas į models/whisper-lt, kitaip įprastas Whisper."""
+    if name and name.lower() != "auto":
+        return name
+    ready = all((LT_MODEL_DIR / f).is_file() for f in ("model.bin", "config.json", "tokenizer.json"))
+    return str(LT_MODEL_DIR) if ready else BASE_MODEL
+
+
+# Lietuviškas modelis rašo mažosiomis, be skyrybos, o svetimus vardus – kaip girdisi
+_WAKE_HEARD = {"jarvis", "jarvi", "jervis", "zarvis", "dzarvis", "javis", "javys", "jaris", "jarys", "jarius", "javius"}
+_WAKE_BEFORE = {"hey", "hei", "ei", "ej", "labas", "sveikas", "nu"}
+_LT_FIXES = tuple((re.compile(rx, re.IGNORECASE), to) for rx, to in (
+    (r"\b(?:jau|ju|jū)t[uū][bv]\w*", "YouTube"),
+    (r"\b(įjun|išjun)go trys\b", r"\1k Go3"),
+    (r"\bgo\s?(?:trys|tris|3)\b", "Go3"),
+    (r"\b(paleisk|atidaryk|įjunk|uždaryk|išjunk) (?:raid[ęeėaą]?|reid[ąa]?)$", r"\1 Raid"),
+))
+
+
+def tidy_lt(text: str) -> str:
+    """„javis atidaryk jautube“ -> „Jarvis, atidaryk YouTube“."""
+    words = text.split()
+    at = 1 if words and _plain(words[0]) in _WAKE_BEFORE else 0
+    for n in (1, 2):  # vardas kartais perskeliamas: „ją vis paleisk …“
+        head = words[at:at + n]
+        if len(head) == n and "".join(_plain(w) for w in head) in _WAKE_HEARD:
+            words[at:at + n] = ["Jarvis," if len(words) > at + n else "Jarvis"]
+            break
+    text = " ".join(words)
+    for rx, to in _LT_FIXES:
+        text = rx.sub(to, text)
+    return text[:1].upper() + text[1:]
+
+
 def _load_whisper(model: str, device: str, compute_type: str):
     from faster_whisper import WhisperModel
 
@@ -86,6 +128,10 @@ class WhisperSTT:
     def __init__(self, model: str = "large-v3-turbo", device: str = "auto", compute_type: str = "int8",
                  beam_size: int = 5, loader=_load_whisper, extra_words=()):
         self._name, self._compute, self._loader = model, compute_type, loader
+        # Lietuviškam modeliui užuominos netinka: su jomis jis vietoj teksto grąžina „ės“
+        self.lithuanian = Path(model) == LT_MODEL_DIR
+        self._base = None
+        self._base_timer: threading.Timer | None = None
         self.hotwords = hotwords(extra_words)
         self.beam_size = beam_size
         self.device = device
@@ -110,6 +156,8 @@ class WhisperSTT:
         self._model = self._loader(self._name, "cpu", self._compute)
 
     def _run(self, samples: np.ndarray) -> str:
+        if self.lithuanian:
+            return tidy_lt(self._run_lt(samples))
         text = self._decode(samples, PROMPT, self.hotwords)
         if foreign_letters(text):
             # Logai: „Kokia sem atögi er að kompjútoru að práva.“ – Whisper nuklydo į islandų rašybą.
@@ -132,8 +180,40 @@ class WhisperSTT:
         )
         return " ".join(s.text for s in segments if s.no_speech_prob < 0.6)
 
+    def _run_lt(self, samples: np.ndarray, beam_size: int | None = None) -> str:
+        # Su laiko žymomis šis modelis praryja frazės pradžią („Jarvis“ -> „vis“)
+        segments, _ = self._model.transcribe(samples, language="lt", beam_size=beam_size or self.beam_size,
+                                             vad_filter=True, condition_on_previous_text=False,
+                                             without_timestamps=True)
+        return " ".join(s.text.strip() for s in segments if s.no_speech_prob < 0.6)
+
+    def _other_languages(self):
+        """Modelis kitoms kalboms (gyvas vertimas). Lietuviškas moka tik lietuviškai, todėl prireikus įkeliamas įprastas."""
+        if not self.lithuanian:
+            return self._model
+        if self._base is None:
+            log.info("Gyvam vertimui kraunu Whisper „%s“…", BASE_MODEL)
+            try:
+                self._base = self._loader(BASE_MODEL, self.device, self._compute)
+            except Exception as exc:
+                if self.device == "cpu":
+                    raise
+                log.warning("Vertimo modelis netelpa vaizdo plokštėje (%s). Naudoju procesorių.", exc)
+                self._base = self._loader(BASE_MODEL, "cpu", "int8")
+        if self._base_timer is not None:
+            self._base_timer.cancel()
+        self._base_timer = threading.Timer(BASE_IDLE_S, self._drop_base)
+        self._base_timer.daemon = True
+        self._base_timer.start()
+        return self._base
+
+    def _drop_base(self) -> None:
+        self._base = None
+
     def _run_lang(self, samples: np.ndarray, language: str, beam_size: int | None = None) -> str:
-        segments, _ = self._model.transcribe(samples, language=language, beam_size=beam_size or self.beam_size,
+        if self.lithuanian and language == "lt":
+            return tidy_lt(self._run_lt(samples, beam_size))
+        segments, _ = self._other_languages().transcribe(samples, language=language, beam_size=beam_size or self.beam_size,
                                              vad_filter=True, condition_on_previous_text=False)
         return " ".join(s.text for s in segments if s.no_speech_prob < 0.6)
 
@@ -154,7 +234,7 @@ class WhisperSTT:
 
     def _pick_language(self, samples: np.ndarray, langs: tuple[str, ...]) -> str:
         """Kuria iš `langs` kalbama (gyvas vertimas: lietuvių ar pašnekovo kalba)."""
-        _, info = self._model.transcribe(samples, language=None, beam_size=1, vad_filter=True)
+        _, info = self._other_languages().transcribe(samples, language=None, beam_size=1, vad_filter=True)
         probs = dict(getattr(info, "all_language_probs", None) or [])
         if not probs and getattr(info, "language", None):
             probs = {info.language: getattr(info, "language_probability", 1.0)}

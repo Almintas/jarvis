@@ -626,6 +626,26 @@ Pirmą kartą atsisiunčiamas Whisper modelis (~1,6 GB) ir pažadinimo modelis (
 - `python -m jarvis.voice --enroll` – įrašyti savo balsą, kad Jarvis reaguotų tik į jus (žr. [Natūralus pokalbis](#natūralus-pokalbis)).
 - `python -m jarvis.voice --devices` – mikrofonų ir garsiakalbių sąrašas, jei reikia ne numatytojo (`JARVIS_MIC_DEVICE`, `JARVIS_SPEAKER_DEVICE` `.env` faile).
 
+### Lietuviškas atpažinimo modelis
+
+[agirdi](https://huggingface.co/sachmatkris/agirdi) (MIT) – tas pats Whisper `large-v3-turbo`, papildomai apmokytas lietuvių kalbai. Jis veikia kompiuteryje, nemokamai ir be interneto. Palyginimas RTX 3050 plokštėje (`tools/stt_bench.py`): visiškai teisingai suprastos 20 sintetiniu balsu įgarsintų komandų (be vardo „Jarvis“) ir klaidingi žodžiai tikrų žmonių įrašuose (FLEURS).
+
+| Modelis | Švariai | Per muziką | Iš toliau | FLEURS klaidingi žodžiai | Trukmė |
+|---|---|---|---|---|---|
+| `large-v3-turbo` | 50 % | 55 % | 5 % | 24,1 % | 0,85 s |
+| lietuviškas | 90 % | 90 % | 50 % | 12,5 % | 0,79 s |
+
+Jarvis jį naudoja pats (`JARVIS_WHISPER_MODEL=auto`), jei randa aplanke `models/whisper-lt`. Įkelti (vieną kartą, atskiroje aplinkoje, kad Jarvio paketai nepasikeistų):
+
+```powershell
+py -m venv $env:TEMP\whisper-lt
+& $env:TEMP\whisper-lt\Scripts\pip install torch --index-url https://download.pytorch.org/whl/cpu
+& $env:TEMP\whisper-lt\Scripts\pip install transformers ctranslate2
+& $env:TEMP\whisper-lt\Scripts\ct2-transformers-converter --model sachmatkris/agirdi --output_dir models\whisper-lt --quantization float16
+```
+
+Tada į `models\whisper-lt` įdėkite `tokenizer.json` iš [openai/whisper-large-v3-turbo](https://huggingface.co/openai/whisper-large-v3-turbo) ir `preprocessor_config.json` iš agirdi ir perkraukite Jarvis. Grįžti prie ankstesnio modelio: `.env` `JARVIS_WHISPER_MODEL=large-v3-turbo`. Gyvam vertimui (kitoms kalboms) įprastas modelis įkeliamas tik prireikus.
+
 ### Jei kas nors veikia ne taip
 
 - **Nepabunda nuo „Hey Jarvis“** – `.env` sumažinkite `JARVIS_WAKE_THRESHOLD` (pvz. `0.35`). Jei pabunda be reikalo – padidinkite (`0.6`). Modelis išmokytas angliškai tarti „Hey Jarvis“; dažnai suveikia ir vien nuo „Jarvis“.
