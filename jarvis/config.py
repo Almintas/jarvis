@@ -10,6 +10,9 @@ from dotenv import load_dotenv
 
 ROOT = Path(__file__).resolve().parent.parent
 MIN_TOKEN_LENGTH = 24
+# Opus 5.6 tas pačias komandas supranta taip pat gerai, bet atsako ~2 kartus greičiau (matuota tikromis frazėmis).
+# API režime lieka 5.5: ten Jarvis pats trumpina pokalbio istoriją (drop_old_images), o 5.6 tokias užklausas atmeta.
+DEFAULT_MODELS = {"pro": "claude-opus-5-6", "api": "claude-opus-5-5"}
 
 
 class ConfigError(RuntimeError):
@@ -143,7 +146,7 @@ def load_settings(env_file: Path | None = None) -> Settings:
         cloud_token=os.environ.get("JARVIS_CLOUD_TOKEN", "").strip() or token,
         token=token,
         brain=brain,
-        model=os.environ.get("JARVIS_MODEL", "claude-opus-5-5"),
+        model=os.environ.get("JARVIS_MODEL", "").strip() or DEFAULT_MODELS[brain],
         host=os.environ.get("JARVIS_HOST", default_host),
         port=int(os.environ.get("JARVIS_PORT", default_port)),
         apps_file=_path(os.environ.get("JARVIS_APPS_FILE", "config/apps.json")),

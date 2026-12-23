@@ -195,6 +195,8 @@ class CommandRouter:
                 return self._ask(text, question, "learned")
         if found is None or found[0] not in self.toolbox.names:
             return None
+        if self._volume_of_what(text, found):
+            return None  # ką tik žiūrėtas televizorius, o „garsas 30“ be vietos – iš pokalbio supras Claude
         if self.clarifier is not None and self.clarifier.needs(text, found):
             # Televizorius ką tik naudotas („įjunk televizorių“, YouTube jame) – rodome jame, neklausdami
             on_tv = self._on_tv(text) if self.clarifier.tv_recent() else None
@@ -204,6 +206,12 @@ class CommandRouter:
             self.log.write("tool_call", request=text, **entry)
             return Reply(self.clarifier.ask(text, found), [entry])
         return self._run_found(text, found)
+
+    def _volume_of_what(self, text: str, found: tuple[str, dict]) -> bool:
+        from .clarify import place_of
+
+        return (found[0] == "media_control" and found[1].get("action") == "set_volume"
+                and self.clarifier is not None and self.clarifier.tv_recent() and place_of(text) is None)
 
     def near_miss(self, text: str) -> Reply | None:
         """„Paleisk Raidas Šedou“: veiksmažodis aiškus, o programa – tik panaši. Užuot leidę Claude spėti,
