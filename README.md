@@ -859,7 +859,7 @@ Visos užklausos privalo turėti antraštę `Authorization: Bearer <JARVIS_TOKEN
 - **Žurnalas**: kiekviena komanda, įrankio iškvietimas, atsakymas ir nepavykęs prisijungimas rašomas į `logs/actions.jsonl`.
 - Įrankių ciklas apribotas iki 5 kartų vienai komandai.
 
-Modelis: `claude-opus-5-5` (keičiamas per `JARVIS_MODEL`). API režime, jei Claude atsisako atsakyti, API automatiškai pabando atsarginį modelį (`fallbacks: "default"`).
+Modelis: `claude-opus-5-6` (Claude plano režime) arba `claude-opus-5-5` (API režime); keičiamas per `JARVIS_MODEL`. API režime, jei Claude atsisako atsakyti, API automatiškai pabando atsarginį modelį (`fallbacks: "default"`).
 
 ## Testai
 
