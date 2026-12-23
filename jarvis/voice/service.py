@@ -76,6 +76,12 @@ class VoiceService:
         with self._lock:
             return self._whisper().transcribe(audio)
 
+    def transcribe_wake(self, audio: np.ndarray) -> str:
+        """Telefono frazė, kurioje laukiama „Jarvis“: vardo klausomasi atidžiau (WhisperSTT.transcribe_wake)."""
+        with self._lock:
+            stt = self._whisper()
+            return getattr(stt, "transcribe_wake", stt.transcribe)(audio)
+
     def transcribe_between(self, audio: np.ndarray, langs: tuple[str, ...]) -> tuple[str, str]:
         """Gyvas vertimas: (tekstas, kalba), kalba – viena iš `langs`."""
         with self._lock:

@@ -8,6 +8,7 @@ import os
 import re
 import sys
 import threading
+import time
 from pathlib import Path
 
 import numpy as np
@@ -101,6 +102,14 @@ _MISSPELT = re.compile(r"\b(?:jarvi|jervis|jarvys|javis|javys|jaris|jarys|jarius
 # -4,9 pagauna 115 iš 120 kvietimų, o klaidingai – 1 iš 252 kitų frazių (pvz. „Ją vis matau mieste“ yra ~-5,2).
 WAKE_LOGP = -4.9
 JEI_LOGP = -4.0  # po „jei“ griežčiau: tai ir įprastas žodis („Jei jie vis vėluoja, …“)
+# Lietuviškas modelis vien „Jarvis“ iš toliau ar tariamą „Džarvis“ dažnai užrašo kitu žodžiu („jogas“, „džonas“).
+# Todėl laukiant vardo jo neradus paklausoma ir įprasto Whisper („antra ausis“): pirmiausia tik garso įvertis be
+# užuominos (triukšme ir tikroje kalboje jis neklysta), o tik jam pritarus – ir jo tekstas. Riba – iš
+# tools/short_wake_scores.py (1750 įrašų).
+SECOND_LOGP = -9.0
+SECOND_NAMES = (" Jarvis", " Jarvis.", " Jarvis!", " Jarvis,")
+SECOND_FREE_MB = 1500  # tiek laisvos vaizdo atminties reikia antram modeliui (žaidimai svarbiau)
+SECOND_RETRY_S = 600
 _NOT_NAME = 0.3  # mažiau panašūs pirmi žodžiai – ne vardas, todėl jų neišmetame
 
 
@@ -141,6 +150,34 @@ def tidy_lt(text: str, named: bool = False) -> str:
     return text[:1].upper() + text[1:]
 
 
+def _cut_like(words: list[str], rest: str) -> list[str]:
+    """Vardą išgirdo tik įprastas Whisper („Jarvis, paleisk muziką“), o lietuviškas užrašė „džonas paleisk muziką“:
+    išmeta tiek pradžios žodžių, kad liktų panašiausia į `rest`."""
+    import difflib
+
+    if not _plain(rest):
+        return [] if len(words) <= 3 else _cut_name(words)
+    target = _plain(rest).replace(" ", "")
+
+    def likeness(n: int) -> float:
+        return difflib.SequenceMatcher(None, _plain(" ".join(words[n:])).replace(" ", ""), target).ratio()
+
+    return words[max(range(min(4, len(words))), key=likeness):]
+
+
+def _free_gpu_mb() -> int | None:
+    """Laisva vaizdo plokštės atmintis (MB) arba None, jei nežinoma."""
+    import subprocess
+
+    try:
+        out = subprocess.run(["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits"],
+                             capture_output=True, text=True, timeout=10,
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
+        return int(out.split()[0])
+    except Exception:
+        return None
+
+
 def _load_whisper(model: str, device: str, compute_type: str):
     from faster_whisper import WhisperModel
 
@@ -162,6 +199,10 @@ class WhisperSTT:
         self.lithuanian = Path(model) == LT_MODEL_DIR
         self._base = None
         self._base_timer: threading.Timer | None = None
+        self._base_lock = threading.Lock()
+        self._second = False  # įprastas modelis laikomas įkeltas kaip „antra ausis“
+        self._second_tried = 0.0
+        self._second_named: bytes | None = None  # frazė, kurioje vardą be užuominos patvirtino antra ausis
         self.hotwords = hotwords(extra_words)
         self.beam_size = beam_size
         self.device = device
@@ -189,18 +230,18 @@ class WhisperSTT:
     def _run(self, samples: np.ndarray) -> str:
         if self.lithuanian:
             return self._run_lt(samples)
-        text = self._decode(samples, PROMPT, self.hotwords)
+        text = self._decode(self._model, samples, PROMPT, self.hotwords)
         if foreign_letters(text):
             # Logai: „Kokia sem atögi er að kompjútoru að práva.“ – Whisper nuklydo į islandų rašybą.
             # Bandome dar kartą su lietuviška užuomina be angliškų vardų ir imame lietuviškesnį variantą.
-            retry = self._decode(samples, RETRY_PROMPT, None)
+            retry = self._decode(self._model, samples, RETRY_PROMPT, None)
             if foreign_letters(retry) < foreign_letters(text):
                 log.info("Whisper nuklydo į kitą kalbą („%s“), pataisyta: %s", text, retry)
                 text = retry
         return text
 
-    def _decode(self, samples: np.ndarray, prompt: str, hotwords: str | None) -> str:
-        segments, _ = self._model.transcribe(
+    def _decode(self, model, samples: np.ndarray, prompt: str, hotwords: str | None) -> str:
+        segments, _ = model.transcribe(
             samples,
             language="lt",
             beam_size=self.beam_size,
@@ -267,24 +308,113 @@ class WhisperSTT:
         """Modelis kitoms kalboms (gyvas vertimas). Lietuviškas moka tik lietuviškai, todėl prireikus įkeliamas įprastas."""
         if not self.lithuanian:
             return self._model
-        if self._base is None:
-            log.info("Gyvam vertimui kraunu Whisper „%s“…", BASE_MODEL)
-            try:
-                self._base = self._loader(BASE_MODEL, self.device, self._compute)
-            except Exception as exc:
-                if self.device == "cpu":
-                    raise
-                log.warning("Vertimo modelis netelpa vaizdo plokštėje (%s). Naudoju procesorių.", exc)
-                self._base = self._loader(BASE_MODEL, "cpu", "int8")
+        with self._base_lock:
+            if self._base is None:
+                log.info("Gyvam vertimui kraunu Whisper „%s“…", BASE_MODEL)
+                try:
+                    self._base = self._loader(BASE_MODEL, self.device, self._compute)
+                except Exception as exc:
+                    if self.device == "cpu":
+                        raise
+                    log.warning("Vertimo modelis netelpa vaizdo plokštėje (%s). Naudoju procesorių.", exc)
+                    self._base = self._loader(BASE_MODEL, "cpu", "int8")
+            base = self._base
+        if self._second:
+            return base
         if self._base_timer is not None:
             self._base_timer.cancel()
         self._base_timer = threading.Timer(BASE_IDLE_S, self._drop_base)
         self._base_timer.daemon = True
         self._base_timer.start()
-        return self._base
+        return base
 
     def _drop_base(self) -> None:
+        if not self._second:
+            self._base = None
+
+    # ---- „antra ausis“: vardas, kurio neišgirdo lietuviškas modelis ----
+    def start_second_ear(self) -> None:
+        """Fone įkelia įprastą Whisper (jei telpa vaizdo plokštėje), kad pažadinimas jo nelauktų."""
+        now = time.monotonic()
+        if not self.lithuanian or not self.on_gpu or self._second or (
+                self._second_tried and now - self._second_tried < SECOND_RETRY_S):
+            return
+        self._second_tried = now
+        threading.Thread(target=self.load_second_ear, name="jarvis-second-ear", daemon=True).start()
+
+    def load_second_ear(self) -> bool:
+        with self._base_lock:
+            if self._base is None:
+                free = _free_gpu_mb()
+                if free is None or free < SECOND_FREE_MB:
+                    log.info("Vardui iš toliau antro modelio nekraunu: laisva vaizdo atmintis %s MB", free)
+                    return False
+                try:
+                    self._base = self._loader(BASE_MODEL, "cuda", self._compute)
+                except Exception as exc:
+                    log.warning("Antro modelio vardui „Jarvis“ įkelti nepavyko: %s", exc)
+                    return False
+            elif getattr(getattr(self._base, "model", None), "device", "cuda") != "cuda":
+                return False  # vertimui įkeltas procesoriuje – pažadinimui per lėtas
+            self._second = True
+        log.info("Vardą „Jarvis“ iš toliau tikrina ir „%s“", BASE_MODEL)
+        return True
+
+    def _release_second(self) -> None:
+        """Atlaisvina antros ausies vaizdo atmintį; vėl bandoma po SECOND_RETRY_S."""
+        self._second = False
         self._base = None
+        self._second_tried = time.monotonic()
+
+    def _second_opinion(self, samples: np.ndarray) -> str | None:
+        """Ką girdi įprastas Whisper, jei frazė prasideda „Jarvis“ (pvz. „Jarvis, paleisk muziką“). Kitaip None."""
+        from faster_whisper.audio import pad_or_trim
+        from faster_whisper.tokenizer import Tokenizer
+        from faster_whisper.vad import VadOptions, collect_chunks, get_speech_timestamps
+
+        base = self._base
+        parts, _ = collect_chunks(samples, get_speech_timestamps(samples, VadOptions()))
+        speech = np.concatenate(parts) if len(parts) else np.zeros(0, dtype=np.float32)
+        if speech.size == 0:
+            return None
+        speech = speech[: int(2.5 * SAMPLE_RATE)]  # vardas – pradžioje; taip matuota ir riba
+        encoded = base.encode(pad_or_trim(base.feature_extractor(speech)))
+        tok = Tokenizer(base.hf_tokenizer, True, task="transcribe", language="lt")
+        best = -99.0
+        for name in SECOND_NAMES:
+            ids = tok.encode(name)
+            probs = base.model.align(encoded, tok.sot_sequence, [ids], max(100, speech.size // 160))[0].text_token_probs
+            best = max(best, float(np.sum(np.log(np.maximum(probs[:len(ids)], 1e-10)))))
+        if best < SECOND_LOGP:
+            return None
+        from .assistant import split_wake
+
+        text = clean(self._decode(base, samples, PROMPT, self.hotwords))
+        named = split_wake(text) is not None
+        log.info("Antra ausis: „Jarvis“ %.1f (riba %.1f), girdi: %s", best, SECOND_LOGP, text)
+        return text if named else None
+
+    def transcribe_wake(self, audio: np.ndarray) -> str:
+        """Kaip transcribe, bet kai laukiama vardo: jei lietuviškas modelis „Jarvis“ negirdi, paklausiama antros ausies."""
+        from .assistant import split_wake
+
+        text = self.transcribe(audio)
+        if not self.lithuanian or not text or split_wake(text) is not None:
+            return text
+        if not self._second:
+            self.start_second_ear()
+            return text
+        try:
+            heard = self._second_opinion(audio.astype(np.float32) / 32768.0)
+        except Exception:
+            log.warning("Antra ausis nesuveikė, išjungiu ją", exc_info=True)
+            self._release_second()
+            return text
+        if heard is None:
+            return text
+        self._second_named = audio.tobytes()
+        rest = " ".join(_cut_like(text.split(), split_wake(heard) or ""))
+        return tidy_lt(f"jarvis {rest[:1].lower() + rest[1:]}")
 
     def _run_lang(self, samples: np.ndarray, language: str, beam_size: int | None = None) -> str:
         if self.lithuanian and language == "lt":
@@ -298,6 +428,8 @@ class WhisperSTT:
         Ja tikrinama, ar „Jarvis“ tikrai pasakytas, o ne „pasufleruotas“ užuominos triukšme."""
         if audio.size == 0:
             return ""
+        if self._second_named is not None and self._second_named == audio.tobytes():
+            return "Jarvis"  # antra ausis vardą jau patvirtino be užuominos
         # „Jarvis“ būna frazės pradžioje: užtenka pirmų 2,5 s ir beam 1, kad pažadinimas nevėluotų
         samples = audio[: int(SAMPLE_RATE * 2.5)].astype(np.float32) / 32768.0
         try:
@@ -340,7 +472,14 @@ class WhisperSTT:
             return ""
         samples = audio.astype(np.float32) / 32768.0
         try:
-            return clean(self._run(samples))
+            try:
+                return clean(self._run(samples))
+            except Exception:
+                if not self._second:
+                    raise
+                log.warning("Atpažinti nepavyko, atlaisvinu antrą modelį ir bandau dar kartą", exc_info=True)
+                self._release_second()  # gal pritrūko vaizdo atminties – geriau be jo nei per procesorių
+                return clean(self._run(samples))
         except Exception as exc:
             if self.device == "cpu":
                 raise

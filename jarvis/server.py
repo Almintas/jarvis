@@ -674,9 +674,10 @@ def create_app(
         except BadAudio as exc:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
 
-    async def transcribe(audio) -> str:
+    async def transcribe(audio, wake: bool = False) -> str:
         try:
-            return await run_in_threadpool(voice.transcribe, audio)
+            hear = getattr(voice, "transcribe_wake", voice.transcribe) if wake else voice.transcribe
+            return await run_in_threadpool(hear, audio)
         except ImportError as exc:
             hub.publish("idle")
             raise HTTPException(
@@ -688,9 +689,9 @@ def create_app(
         """Telefono pažadinimas žodžiu „Jarvis“: frazė (WAV) -> tekstas ir ar ji skirta Jarvis.
         Nieko nevykdo ir nekeičia HUD: telefonas siunčia čia kiekvieną išgirstą frazę."""
         audio = await read_audio(request)
-        text = await transcribe(audio)
-        command = split_wake(text) if text else None
         follow_up = request.query_params.get("follow_up") == "1"
+        text = await transcribe(audio, wake=not follow_up)
+        command = split_wake(text) if text else None
         if command is None and not (follow_up and text and has_words(text)):
             return HearOut(text=text, addressed=False, command="")
         # Tik savininko balsas (jei įrašytas): televizorius ar svečiai Jarvis nepažadina
