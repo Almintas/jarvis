@@ -50,6 +50,24 @@ class PhoneCommandsTest {
     }
 
     @Test
+    fun misheardMessageCommands() {
+        val contacts = listOf(Contact("Ingrida Kazlauskienė"), Contact("Mama"), Contact("Jonas"))
+        fun who(text: String): String? {
+            val cmd = PhoneCommands.parse(text) as PhoneCommand.Sms
+            assertEquals(true, cmd.explicit)
+            return PhoneCommands.matchContactLoosely(cmd.words, contacts)?.contact?.name
+        }
+        for (heard in listOf("Jarvis, prašyk žiniutę Ingridai.", "Jarvis, parašyk žinu ten gridai.",
+            "Jarvis, parašyk žinutę Angridai.", "Prašyk žinui ten gridai kad vėluosiu")) {
+            assertEquals(heard, "Ingrida Kazlauskienė", who(heard))
+        }
+        assertNull(who("parašyk žinutę eilėraščiui"))
+        assertEquals(false, (PhoneCommands.parse("parašyk žinių santrauką") as PhoneCommand.Sms).explicit)
+        // Du vienodai panašūs vardai – nespėliojama
+        assertNull(PhoneCommands.matchContactLoosely(listOf("tengridai"), listOf(Contact("Ingrida A"), Contact("Ingrida B"))))
+    }
+
+    @Test
     fun flashlightAlarmVolume() {
         assertEquals(PhoneCommand.Flashlight(true), PhoneCommands.parse("įjunk žibintuvėlį"))
         assertEquals(PhoneCommand.Flashlight(false), PhoneCommands.parse("Išjunk žibintuvėlį."))

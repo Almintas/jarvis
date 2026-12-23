@@ -171,6 +171,27 @@ object PhoneCommands {
         return null
     }
 
+    /**
+     * Kai aiškiai pasakyta „žinutę“, bet vardas išgirstas kreivai (logai: „parašyk žinu ten gridai“ = „žinutę
+     * Ingridai“): leidžiamos dvi klaidos ilgame varde ir perskeltas vardas. Prieš siunčiant vis tiek paklausiama.
+     */
+    fun matchContactLoosely(words: List<String>, contacts: List<Contact>): ContactMatch? {
+        matchContact(words, contacts)?.let { return it }
+        val found = mutableListOf<Pair<ContactMatch, Int>>()
+        for (k in 1..minOf(2, words.size)) {
+            val said = stem(words.take(k).joinToString(""))
+            for (c in contacts) {
+                val first = stem(c.name.split(rx("[\\s\\-_.,]+")).first())
+                if (minOf(said.length, first.length) < 6) continue
+                val errors = levenshtein(said, first)
+                if (errors <= 2) found += ContactMatch(c, k, 0.7) to errors
+            }
+        }
+        val least = found.minOfOrNull { it.second } ?: return null
+        // Du vienodai panašūs žmonės – geriau nespėlioti
+        return found.filter { it.second == least }.takeIf { m -> m.distinctBy { it.first.contact }.size == 1 }?.first()?.first
+    }
+
     private fun phraseScore(phrase: List<String>, tokens: List<String>): Double? {
         val free = tokens.toMutableList()
         var sum = 0.0
@@ -248,7 +269,8 @@ object PhoneCommands {
     private val CALL = rx("\\b(?:pa)?skambin(?:k|kite|ti|am|kit)\\b\\s*(.*)$")
     private val DIAL = rx("\\bsurink\\s+(?:numerį\\s+)?(.*)$")
     private val SMS = rx(
-        "\\b(pa|nu|iš)?(?:rašyk|siųsk|rašykit|siųskit)\\b\\s*((?:sms|žinutę|esemesą|esemes)\\s+)?(.*)$",
+        // „prašyk žiniutę“, „parašyk žinu …“ – taip Whisper užrašo „parašyk žinutę“
+        "\\b(pa|nu|iš|p)?(?:rašyk|siųsk|rašykit|siųskit)\\b\\s*((?:sms|žini?ut\\S*|žinui?|esemesą|esemes)\\s+)?(.*)$",
     )
     private val READ_MESSAGES = listOf(
         rx("\\b(perskaityk|paskaityk|skaityk|kokios|kokių|ar yra|ar gavau|ar turiu|ar atėjo|naujos|naujų|kas)\\b.*\\b(žinut|žinuč|pranešim)"),
