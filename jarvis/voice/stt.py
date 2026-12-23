@@ -86,7 +86,6 @@ def resolve_model(name: str) -> str:
 
 
 # Lietuviškas modelis rašo mažosiomis, be skyrybos, o svetimus vardus – kaip girdisi
-_WAKE_HEARD = {"jarvis", "jarvi", "jervis", "zarvis", "dzarvis", "javis", "javys", "jaris", "jarys", "jarius", "javius"}
 _WAKE_BEFORE = {"hey", "hei", "ei", "ej", "labas", "sveikas", "nu"}
 _LT_FIXES = tuple((re.compile(rx, re.IGNORECASE), to) for rx, to in (
     (r"\b(?:jau|ju|jū)t[uū][bv]\w*", "YouTube"),
@@ -96,15 +95,41 @@ _LT_FIXES = tuple((re.compile(rx, re.IGNORECASE), to) for rx, to in (
 ))
 
 
-def tidy_lt(text: str) -> str:
-    """„javis atidaryk jautube“ -> „Jarvis, atidaryk YouTube“."""
+_MISSPELT = re.compile(r"\b(?:jarvi|jervis|jarvys|javis|javys|jaris|jarys|jarius|javius|jerdis|jardis|žarvis|džarvis)\b",
+                       re.IGNORECASE)
+# Vardas pagal garsą: vidutinė „jarvis“ žymų log. tikimybė frazės pradžioje. tools/wake_bench.py (372 įrašai):
+# -4,9 pagauna 115 iš 120 kvietimų, o klaidingai – 1 iš 252 kitų frazių (pvz. „Ją vis matau mieste“ yra ~-5,2).
+WAKE_LOGP = -4.9
+_NOT_NAME = 0.3  # mažiau panašūs pirmi žodžiai – ne vardas, todėl jų neišmetame
+
+
+def _cut_name(words: list[str]) -> list[str]:
+    """Išmeta, kaip modelis užrašė vardą („jie vis“, „į avis“, „jav“), kai garsas rodo, kad pasakyta „Jarvis“."""
+    import difflib
+
+    likeness = {}
+    for n, word in enumerate(words[:3], 1):
+        if _plain(word).endswith("k"):  # „paleisk“, „įjunk“ – jau komanda, ne vardo dalis
+            break
+        joined = "".join(_plain(w) for w in words[:n])
+        likeness[n] = difflib.SequenceMatcher(None, joined, "jarvis").ratio()
+    if not likeness:
+        return words
+    n = max(likeness, key=likeness.get)
+    return words[n:] if likeness[n] >= _NOT_NAME else words
+
+
+def tidy_lt(text: str, named: bool = False) -> str:
+    """„javis atidaryk jautube“ -> „Jarvis, atidaryk YouTube“. named – vardas frazės pradžioje girdimas pagal garsą."""
+    text = _MISSPELT.sub("Jarvis", text)
     words = text.split()
     at = 1 if words and _plain(words[0]) in _WAKE_BEFORE else 0
-    for n in (1, 2):  # vardas kartais perskeliamas: „ją vis paleisk …“
-        head = words[at:at + n]
-        if len(head) == n and "".join(_plain(w) for w in head) in _WAKE_HEARD:
-            words[at:at + n] = ["Jarvis," if len(words) > at + n else "Jarvis"]
-            break
+    if len(words) > at and _plain(words[at]) == "jarvis":
+        rest, named = words[at + 1:], True
+    elif named:
+        rest = _cut_name(words[at:])
+    if named:
+        words = words[:at] + ["Jarvis," if rest else "Jarvis"] + rest
     text = " ".join(words)
     for rx, to in _LT_FIXES:
         text = rx.sub(to, text)
@@ -135,7 +160,8 @@ class WhisperSTT:
         self.hotwords = hotwords(extra_words)
         self.beam_size = beam_size
         self.device = device
-        self._model = loader(model, device, compute_type)
+        self._heard = threading.local()  # paskutinės frazės garso kodas (encoder) – vardui patikrinti be antro kodavimo
+        self._model = self._remember_encoding(loader(model, device, compute_type))
         if device != "cpu":
             try:
                 self._run(np.zeros(SAMPLE_RATE // 2, dtype=np.float32))  # bandomasis atpažinimas
@@ -153,11 +179,11 @@ class WhisperSTT:
     def _fallback_to_cpu(self, exc: Exception) -> None:
         log.warning("Whisper per vaizdo plokštę neveikia (%s). Naudoju procesorių.", exc)
         self.device = "cpu"
-        self._model = self._loader(self._name, "cpu", self._compute)
+        self._model = self._remember_encoding(self._loader(self._name, "cpu", self._compute))
 
     def _run(self, samples: np.ndarray) -> str:
         if self.lithuanian:
-            return tidy_lt(self._run_lt(samples))
+            return self._run_lt(samples)
         text = self._decode(samples, PROMPT, self.hotwords)
         if foreign_letters(text):
             # Logai: „Kokia sem atögi er að kompjútoru að práva.“ – Whisper nuklydo į islandų rašybą.
@@ -180,12 +206,56 @@ class WhisperSTT:
         )
         return " ".join(s.text for s in segments if s.no_speech_prob < 0.6)
 
+    def _remember_encoding(self, model):
+        encode = getattr(model, "encode", None)
+        if self.lithuanian and encode is not None:
+            def remember(features):
+                out = encode(features)
+                if getattr(self._heard, "encoded", None) is None:  # frazės pradžia – pirmas langas
+                    self._heard.encoded = out
+                return out
+
+            model.encode = remember
+        return model
+
+    def _wake_logp(self, text: str, seconds: float) -> float | None:
+        """Kiek tikėtina, kad frazė prasideda „Jarvis“ (sprendžiama iš garso, nes tekste vardas dažnai iškraipomas).
+        Garsas jau užkoduotas atpažįstant, todėl tai trunka ~20 ms."""
+        encoded = getattr(self._heard, "encoded", None)
+        if encoded is None:
+            return None
+        try:
+            from faster_whisper.tokenizer import Tokenizer
+
+            tok = Tokenizer(self._model.hf_tokenizer, True, task="transcribe", language="lt")
+            first = text.split()[0] if text.split() else ""
+            greeting = tok.encode(first) if _plain(first) in _WAKE_BEFORE else []  # „hey Jarvis“
+            name = tok.encode(" jarvis" if greeting else "jarvis")
+            frames = min(3000, max(100, int(seconds * 100)))
+            found = self._model.model.align(encoded, tok.sot_sequence, [greeting + name], frames)[0]
+            probs = found.text_token_probs[len(greeting):len(greeting) + len(name)]
+            return float(np.mean(np.log(np.maximum(probs, 1e-10))))
+        except Exception:
+            log.warning("Vardo „Jarvis“ pagal garsą patikrinti nepavyko", exc_info=True)
+            return None
+
     def _run_lt(self, samples: np.ndarray, beam_size: int | None = None) -> str:
-        # Su laiko žymomis šis modelis praryja frazės pradžią („Jarvis“ -> „vis“)
-        segments, _ = self._model.transcribe(samples, language="lt", beam_size=beam_size or self.beam_size,
-                                             vad_filter=True, condition_on_previous_text=False,
-                                             without_timestamps=True)
-        return " ".join(s.text.strip() for s in segments if s.no_speech_prob < 0.6)
+        self._heard.encoded = None
+        try:
+            # Su laiko žymomis šis modelis praryja frazės pradžią („Jarvis“ -> „vis“)
+            segments, _ = self._model.transcribe(samples, language="lt", beam_size=beam_size or self.beam_size,
+                                                 vad_filter=True, condition_on_previous_text=False,
+                                                 without_timestamps=True)
+            raw = " ".join(s.text.strip() for s in segments if s.no_speech_prob < 0.6)
+            if not raw:
+                return ""
+            score = self._wake_logp(raw, samples.size / SAMPLE_RATE)
+        finally:
+            self._heard.encoded = None
+        text = tidy_lt(raw, score is not None and score >= WAKE_LOGP)
+        if score is not None and score > WAKE_LOGP - 1:
+            log.info("„Jarvis“ pagal garsą: %.2f (riba %.1f), užrašyta: %s", score, WAKE_LOGP, raw)
+        return text
 
     def _other_languages(self):
         """Modelis kitoms kalboms (gyvas vertimas). Lietuviškas moka tik lietuviškai, todėl prireikus įkeliamas įprastas."""
@@ -212,7 +282,7 @@ class WhisperSTT:
 
     def _run_lang(self, samples: np.ndarray, language: str, beam_size: int | None = None) -> str:
         if self.lithuanian and language == "lt":
-            return tidy_lt(self._run_lt(samples, beam_size))
+            return self._run_lt(samples, beam_size)
         segments, _ = self._other_languages().transcribe(samples, language=language, beam_size=beam_size or self.beam_size,
                                              vad_filter=True, condition_on_previous_text=False)
         return " ".join(s.text for s in segments if s.no_speech_prob < 0.6)

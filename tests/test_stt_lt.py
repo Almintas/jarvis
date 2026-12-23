@@ -1,6 +1,7 @@
 """Lietuviškas Whisper (models/whisper-lt): be užuominų ir laiko žymų, jo rašyba sutvarkoma. Frazės – iš tikro
 palyginimo laptope (tools/stt_bench.py)."""
 
+import sys
 from types import SimpleNamespace
 
 import numpy as np
@@ -35,7 +36,6 @@ def make(texts, model=None):
 @pytest.mark.parametrize("heard, command", [
     ("jarvis paleisk vėl muziką", "paleisk vėl muziką"),
     ("javis sustabdyk muziką", "sustabdyk muziką"),
-    ("ją vis paleisk siurblį robotą", "paleisk siurblį robotą"),
     ("jaris paleisk pirmą vaizdo įrašą", "paleisk pirmą vaizdo įrašą"),
     ("javius paskambink mamai", "paskambink mamai"),
     ("hey javis koks bus oras rytoj", "koks bus oras rytoj"),
@@ -48,7 +48,22 @@ def test_observed_spellings(heard, command):
     assert split_wake(S.tidy_lt(heard)) == command
 
 
-@pytest.mark.parametrize("text", ["ne aš sakiau įjungti kitą dainą", "ją matei vakar", "jau vakaras", "jav prezidentas",
+@pytest.mark.parametrize("heard, command", [  # vardas iškraipytas, bet pagal garsą – „Jarvis“
+    ("ją vis paleisk siurblį robotą", "paleisk siurblį robotą"),
+    ("jie vis įjungs televizorių", "įjungs televizorių"),
+    ("jie ir vis per televizorių pakeis dainą", "per televizorių pakeis dainą"),
+    ("jav per televizorių pakeis dainą", "per televizorių pakeis dainą"),
+    ("į avis sustabdyk ir grąžink siurblį į bazę", "sustabdyk ir grąžink siurblį į bazę"),
+    ("gelbės paleisk vėl muziką", "paleisk vėl muziką"),
+    ("servis išjungs kompiuterį", "išjungs kompiuterį"),
+    ("hey jie vis koks oras", "koks oras"),
+    ("sustabdyk muziką", "sustabdyk muziką"),
+])
+def test_name_heard_by_sound(heard, command):
+    assert split_wake(S.tidy_lt(heard, named=True)) == command
+
+
+@pytest.mark.parametrize("text", ["ją vis matau mieste", "jie vis dar namuose", "ne aš sakiau įjungti kitą dainą", "ją matei vakar", "jau vakaras", "jav prezidentas",
                                   "paleisk raidę a", "parašyk man raides"])
 def test_ordinary_speech_is_not_a_wake(text):
     tidy = S.tidy_lt(text)
@@ -63,6 +78,29 @@ def test_lithuanian_model_gets_no_hints_or_timestamps():
         assert call["without_timestamps"] is True
         assert "initial_prompt" not in call and "hotwords" not in call
     assert len(made) == 1  # vertimo modelis be reikalo neįkeliamas
+
+
+@pytest.mark.parametrize("prob, named", [(0.02, True), (0.002, False)])
+def test_sound_decides_whether_the_name_was_said(monkeypatch, prob, named):
+    stt, made = make({str(S.LT_MODEL_DIR): "jie vis paleisk muziką"})
+    model = made[0]
+    model.hf_tokenizer = None
+    aligned = []
+
+    def align(encoded, sot, tokens, frames):
+        aligned.append((encoded, tokens))
+        return [SimpleNamespace(text_token_probs=[prob] * 3)]
+
+    model.model = SimpleNamespace(align=align)
+    model.encode = lambda features: "garsas"
+    stt._remember_encoding(model)
+    plain = model.transcribe
+    model.transcribe = lambda samples, **kw: (model.encode(None), plain(samples, **kw))[1]
+    tokenizer = SimpleNamespace(Tokenizer=lambda *a, **k: SimpleNamespace(encode=lambda t: [1, 2, 3], sot_sequence=[0]))
+    monkeypatch.setitem(sys.modules, "faster_whisper", SimpleNamespace(tokenizer=tokenizer))
+    monkeypatch.setitem(sys.modules, "faster_whisper.tokenizer", tokenizer)
+    assert (split_wake(stt.transcribe(AUDIO)) == "paleisk muziką") is named
+    assert aligned == [("garsas", [[1, 2, 3]])]
 
 
 def test_live_translation_uses_the_multilingual_model():
