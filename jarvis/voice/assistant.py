@@ -196,6 +196,10 @@ class VoiceAssistant:
         close = getattr(self.verifier, "close_to_owner", None)
         return bool(close and close())
 
+    def _hear_wake(self, audio: np.ndarray) -> str:
+        """Atpažįsta frazę, kai laukiama „Jarvis“ (stt.transcribe_wake vardo klausosi atidžiau)."""
+        return getattr(self.stt, "transcribe_wake", self.stt.transcribe)(audio)
+
     def _wake_without_hint(self, audio: np.ndarray) -> str | None:
         """Atpažįsta frazę be užuominų (be „Jarvis“ ir vardų). None – jei taip negalima."""
         check = getattr(self.stt, "transcribe_unprompted", None)
@@ -306,7 +310,7 @@ class VoiceAssistant:
         if not self._owner(audio):  # svetimas balsas – HUD neliečiame
             return
         try:
-            text = self.stt.transcribe(audio)
+            text = self._hear_wake(audio)
         except Exception:
             log.debug("Nepavyko atpažinti frazės pradžios", exc_info=True)
             return
@@ -330,7 +334,7 @@ class VoiceAssistant:
             quiet = True  # tyliai kalbantis savininkas? Priimsime tik su aiškiu „Jarvis“
         started = time.monotonic()
         try:
-            text = self.stt.transcribe(audio)
+            text = self._hear_wake(audio)
         except Exception:
             log.exception("Nepavyko atpažinti frazės")
             return False

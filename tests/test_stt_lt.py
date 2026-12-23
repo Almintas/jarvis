@@ -10,6 +10,8 @@ import pytest
 from jarvis.voice import stt as S
 from jarvis.voice.assistant import split_wake
 
+from .test_conversation import make_client  # noqa: F401  (fixture)
+
 AUDIO = np.ones(16000, dtype=np.int16)
 
 
@@ -129,3 +131,81 @@ def test_model_choice(tmp_path, monkeypatch):
         (tmp_path / name).write_text("{}")
     assert S.resolve_model("auto") == str(tmp_path)
     assert S.resolve_model("medium") == "medium"
+
+
+def second(monkeypatch, lt, base, logp=-3.0):
+    """Lietuviškas modelis vardo negirdi; įprasto modelio garso įvertis – logp, tekstas – base."""
+    stt, made = make({str(S.LT_MODEL_DIR): lt, S.BASE_MODEL: base})
+    monkeypatch.setattr(S, "_free_gpu_mb", lambda: 4000)
+    assert stt.load_second_ear()
+    opinion = stt._decode(made[1], None, "", None)
+    monkeypatch.setattr(stt, "_second_opinion", lambda x: opinion if logp >= S.SECOND_LOGP and split_wake(opinion) is not None else None)
+    return stt
+
+
+@pytest.mark.parametrize("lt, base, command", [  # iš tikro palyginimo: tools/short_wake_bench.py
+    ("jogas", "Jarvis.", ""), ("į avis", "Jarvis", ""), ("jam viskas", "Jarvis.", ""),
+    ("džonas paleisk vėl muziką", "Jarvis, paleisk vėl muziką.", "paleisk vėl muziką"),
+    ("gal jis koks bus oras rytoj", "Jarvis, koks bus oras rytoj?", "koks bus oras rytoj"),
+    ("sustabdyk muziką", "Jarvis, sustabdyk muziką.", "sustabdyk muziką"),
+])
+def test_second_ear_hears_a_missed_name(monkeypatch, lt, base, command):
+    stt = second(monkeypatch, lt, base)
+    assert split_wake(stt.transcribe_wake(AUDIO)) == command
+    assert split_wake(stt.transcribe(AUDIO)) is None  # tęsiniui vardas nereikalingas – antra ausis neklausiama
+    assert split_wake(stt.transcribe_unprompted(AUDIO)) == ""  # vardas jau patvirtintas be užuominos
+
+
+@pytest.mark.parametrize("base, logp", [("Jarvis.", -15.0), ("Jardas.", -3.0)])
+def test_second_ear_needs_both_sound_and_text(monkeypatch, base, logp):
+    stt = second(monkeypatch, "jardas", base, logp)
+    assert stt.transcribe_wake(AUDIO) == "Jardas"
+    assert stt.transcribe_unprompted(AUDIO) == "Jardas"
+
+
+def test_second_ear_leaves_gpu_memory_for_games(monkeypatch):
+    stt, made = make({str(S.LT_MODEL_DIR): "jogas"})
+    monkeypatch.setattr(S, "_free_gpu_mb", lambda: 700)
+    assert stt.load_second_ear() is False and len(made) == 1
+    assert stt.transcribe_wake(AUDIO) == "Jogas"
+
+
+def test_second_ear_failure_does_not_stop_listening(monkeypatch):
+    stt = second(monkeypatch, "jogas", "Jarvis.")
+
+    def broken(samples):
+        raise RuntimeError("CUDA out of memory")
+
+    monkeypatch.setattr(stt, "_second_opinion", broken)
+    assert stt.transcribe_wake(AUDIO) == "Jogas"
+    assert stt._base is None and stt._second is False
+
+
+def test_voice_client_asks_the_second_ear_in_the_server(make_client):
+    """Vienas įprastas modelis serveryje: jo klausia ir kompiuterio balso klientas, ir telefono /hear."""
+    from jarvis.voice.client import JarvisAPI
+    from jarvis.voice.service import VoiceService
+
+    from .test_jarvis import TOKEN
+
+    asked = []
+
+    class Server(VoiceService):
+        def second_opinion(self, audio):
+            asked.append(audio.size)
+            return "Jarvis, sustabdyk muziką."
+
+        def release_second(self):
+            asked.append("atlaisvinta")
+
+    http = make_client(voice=Server())
+    http.headers["Authorization"] = f"Bearer {TOKEN}"
+    api = JarvisAPI.__new__(JarvisAPI)
+    api._http = http
+    stt, made = make({str(S.LT_MODEL_DIR): "džonas sustabdyk muziką"})
+    stt.second_elsewhere = api
+    assert split_wake(stt.transcribe_wake(AUDIO)) == "sustabdyk muziką"
+    assert asked == [AUDIO.size] and len(made) == 1  # klientas antro modelio nekrauna
+    stt.transcribe_between(AUDIO, ("lt", "en"))
+    stt._base_timer.cancel()
+    assert asked[-1] == "atlaisvinta"

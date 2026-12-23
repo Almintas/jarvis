@@ -10,6 +10,7 @@ from dataclasses import dataclass
 import httpx
 
 from ..config import Settings
+from .service import write_wav
 
 
 class ServerError(RuntimeError):
@@ -58,6 +59,21 @@ class JarvisAPI:
         if data.get("duplicate"):
             return None
         return Answer(data["reply"], data.get("lang"), data.get("interpret"))
+
+    def second_opinion(self, audio) -> str | None:
+        """Ar įprastas Whisper serveryje frazės pradžioje girdi „Jarvis“ (jo tekstas), kai lietuviškas negirdi."""
+        try:
+            r = self._http.post("/second-ear", content=write_wav(audio), headers={"Content-Type": "audio/wav"}, timeout=8)
+            return r.json().get("heard") if r.status_code == 200 else None
+        except (httpx.HTTPError, ValueError):
+            return None  # tada lieka lietuviško modelio atsakymas
+
+    def release_second(self) -> None:
+        """Gyvam vertimui reikia vaizdo atminties: serveris atlaisvina antrą modelį."""
+        try:
+            self._http.delete("/second-ear", timeout=8)
+        except httpx.HTTPError:
+            pass
 
     def activity(self) -> tuple[int, str]:
         """Ką serveris dabar daro (pvz. „Ieškau internete.“): (eilės numeris, tekstas)."""
