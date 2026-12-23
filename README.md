@@ -290,6 +290,7 @@ Naudojamas tas pats susiejimo raktas (`data/lg_tv.json`) kaip pagrindinio Jarvio
 | Failai | „rask failą ataskaita“, „atidaryk failą sutartis“, „rask pdf failą CV“, „rask nuotrauką Palanga“, „rask aplanką draudimas“ |
 
 - **Užrašai ir sąrašai** saugomi `data/notes.json` kompiuteryje ir yra **tie patys telefone**: programėlėje spauskite sąrašo ženkliuką viršuje. Paspaudus dalyką jis išbraukiamas (nupirkta), ilgai palaikius – ištrinamas. Parduotuvėje be ryšio sąrašas vis tiek matomas, o pakeitimai nusiunčiami kompiuteriui, kai jis vėl pasiekiamas. Be kompiuterio telefonas supranta ir balsu: „užsirašyk ...“, „pridėk ... į pirkinių sąrašą“, „kas pirkinių sąraše“.
+- **Priminimai iš užrašų.** Jei užraše yra data („užsirašyk, kad rytoj 18 val. susitikimas su Tomu“), Jarvis iškart paklausia „Priminti rytoj 17:00?“ – atsakykite „taip“ arba „ne“. Apie renginius primena prieš valandą, apie darbus – nurodytu laiku, o jei laiko nėra – 9:00. Telefone įrašytiems ir senesniems užrašams tą patį pasiūlo pranešimu su mygtukais „Taip“ ir „Ne“. Nebenorite – „nesiūlyk to daugiau“; vėl įjungti – „įjunk pasiūlymus“.
 - „Užsirašyk“ dabar reiškia užrašą. Kad Jarvis ką nors įsimintų apie jus, sakykite „prisimink, kad ...“.
 - **Failai** ieškomi Darbalaukyje, Dokumentuose, Atsisiuntimuose, Paveikslėliuose, Muzikoje, Vaizdo įrašuose ir OneDrive (kitus aplankus nurodo `JARVIS_FILE_DIRS`). Jarvis pasako, kur failas ir kada keistas, ir parodo jį Explorer lange. „Atidaryk failą“ atidaro tik dokumentus, nuotraukas, muziką ir vaizdo įrašus: programos (`.exe`, `.bat` ir pan.) niekada nepaleidžiamos. Sudėtingesnius prašymus („kur yra mano CV?“) supranta Claude per įrankį `find_file`.
 
@@ -415,6 +416,7 @@ jarvis/
   testenv.py           testinė aplinka naršyklėje: tikras arba netikras LG televizorius (testas.bat)
   weather.py           Orai iš Open-Meteo
   notes.py             Užrašai ir sąrašai (data/notes.json), bendri su telefonu
+  note_reminders.py    Data užraše -> pasiūlymas priminti
   files.py             Failų paieška vartotojo aplankuose
   jobs.py              Ilgų darbų stebėjimas (siuntimai, programos) ir pranešimas, kai baigiasi
   done.py              python -m jarvis.done <komanda>: praneša, kai komanda baigiasi
