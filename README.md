@@ -167,7 +167,7 @@ Prieš paspausdamas galutinį „Užsakyti“ ar „Apmokėti“, Jarvis visada 
 
 Šis adresas leidžia matyti jūsų kalendorių, todėl niekam jo nerodykite (`.env` į GitHub nekeliamas).
 
-**Gmail (3 min.):**
+**Gmail (3 min.):** paprasčiausia paleisti `nustatyti.bat` (žr. „Atsarginės kopijos“), jis atidarys reikiamą puslapį, patikrins prisijungimą ir įrašys `.env`. Rankomis:
 1. Įjunkite 2 veiksmų patvirtinimą: [myaccount.google.com/security](https://myaccount.google.com/security).
 2. Sukurkite programos slaptažodį: [myaccount.google.com/apppasswords](https://myaccount.google.com/apppasswords), pavadinimas „Jarvis“. Google parodys 16 raidžių slaptažodį.
 3. `.env` faile: `JARVIS_GMAIL_ADDRESS=jusu@gmail.com` ir `JARVIS_GMAIL_APP_PASSWORD=<16 raidžių>`.
@@ -431,6 +431,7 @@ jarvis/
   cloud.py             Serveris debesyje (JARVIS_ROLE=cloud) ir sinchronizacija su kompiuteriu
   run.py               Prižiūrėtojas: serveris + balsas viename lange, perleidimas nulūžus, savaiminis atnaujinimas
   updater.py           Atnaujinimas iš GitHub: git pull, paketai, testai, grąžinimas nepavykus
+  setup_wizard.py      Atsarginių kopijų ir Gmail nustatymas klausimais (nustatyti.bat)
   backup.py            Užšifruotos atsarginės kopijos (GitHub ar OneDrive) ir atkūrimas
 jarvis.bat             Paleidžia viską (python -m jarvis.run)
 install-shortcut.bat   JARVIS nuorodos su ikona: darbalaukis, Start meniu, Ctrl+Alt+J
@@ -505,7 +506,11 @@ Konsolės langas paleidžiamas sumažintas, matosi tik HUD. Jei Jarvis jau veiki
 
 ## Atsarginės kopijos
 
-Jarvis kasdien (`JARVIS_BACKUP_HOURS`, tik jei kas pasikeitė) išsaugo **užrašus, sąrašus, atmintį, priminimus, automatizacijas, televizoriaus raktą, veido ir balso atspaudus**, `config/*.json` ir `.env`. Viskas supakuojama ir **užšifruojama jūsų slaptažodžiu** (AES-256), tad net jei kas gautų failą, nieko neperskaitytų. Apsaugos nuotraukos ir atsisiųsti modeliai nekopijuojami. Nemokamai, du būdai (galima abu):
+Jarvis kasdien (`JARVIS_BACKUP_HOURS`, tik jei kas pasikeitė) išsaugo **užrašus, sąrašus, atmintį, priminimus, automatizacijas, televizoriaus raktą, veido ir balso atspaudus**, `config/*.json` ir `.env`. Viskas supakuojama ir **užšifruojama jūsų slaptažodžiu** (AES-256), tad net jei kas gautų failą, nieko neperskaitytų. Apsaugos nuotraukos ir atsisiųsti modeliai nekopijuojami. Nemokamai.
+
+**Greičiausia: paleiskite `nustatyti.bat`.** Jis sugalvoja slaptažodį, atidaro užpildytą GitHub puslapį, padaro pirmą kopiją, patikrina, ar ją pavyksta iššifruoti, tada prijungia Gmail ir perkrauna Jarvį. GitHub rakto dažniausiai nereikia: naudojamas tas pats prisijungimas, kuriuo `git` atnaujina Jarvį.
+
+Rankomis yra du būdai (galima abu):
 
 **A. Privati GitHub saugykla (rekomenduoju: matosi visos ankstesnės versijos).**
 1. [github.com/new](https://github.com/new): pavadinimas `jarvis-backup`, pažymėkite **Private**, *Create repository*.
