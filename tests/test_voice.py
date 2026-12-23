@@ -249,6 +249,9 @@ def test_whisper_prompt_echo_is_ignored():
     assert clean(" Paleisk   Raid ") == "Paleisk Raid"
     assert clean("Pokalbis su asistentu.") == ""  # tikri Whisper „aidai“ iš logų
     assert clean("Korbis su asistentu.") == ""
+    assert clean("Klausimai apie kompiuterį, programas ir...") == ""  # atsarginės užuominos aidas
+    assert clean("Šnekamoji lietuvių kalba.") == ""
+    assert clean("Atidaryk programas kompiuteryje") == "Atidaryk programas kompiuteryje"
     assert clean("Puikiai. Pokalbis neblogai dirbi") == "Puikiai. Pokalbis neblogai dirbi"
 
 
@@ -642,7 +645,7 @@ def test_hotwords_include_extra_words_from_env(monkeypatch):
     assert "Siurbikas" in hotwords() and "Plarium" in hotwords().split()
     assert "Jarvis" not in hotwords()  # kitaip triukšme kiltų netikri pažadinimai
     words = hotwords(["Raid: Shadow Legends", "Jarvis", "Samoška"]).split()
-    assert {"Samoška", "Žalgiris", "Go3", "Raid:", "Shadow"} <= set(words)
+    assert {"Samoška", "Go3", "Raid:", "Shadow"} <= set(words) and "Žalgiris" not in words
     assert "Jarvis" not in words and words.count("Samoška") == 1  # be pasikartojimų
     assert len(hotwords(["žodis%d" % n for n in range(200)]).split()) == 60
 
@@ -933,6 +936,26 @@ def test_name_mode_early_guess_wrong_returns_to_idle():
     a = make(frames=loud(25) + quiet(30), stt=SeqSTT("Jarvis", "Džiaugiuosi, kad šilta."))
     assert run_name(a, 55) == 0
     assert [s[0] for s in a.api.states] == ["listening", "thinking", "idle"]
+
+
+class StartOwner:
+    """Frazės pradžia – savininkas, visa frazė (per muziką, iš toliau) – žemiau ribos."""
+
+    def __init__(self, *answers):
+        self.answers = list(answers)
+
+    def is_owner(self, audio):
+        return self.answers.pop(0) if self.answers else False
+
+    def near_owner(self):
+        return False
+
+
+def test_name_mode_trusts_owner_check_of_phrase_start():
+    a = make(frames=loud(25) + quiet(30), stt=SeqSTT("Jarvis, sustabdyk", "Jarvis, sustabdyk YouTube."))
+    a.verifier = StartOwner(True)  # pradžia praėjo, visa frazė – nebe
+    assert run_name(a, 55) == 1
+    assert a.api.commands == ["sustabdyk YouTube."]
 
 
 def test_speak_levels_for_phone(tmp_path, apps, log):
