@@ -58,3 +58,16 @@ def test_real_command(text, tool, args):
     assert found[0] == tool
     for key, value in args.items():
         assert found[1].get(key) == value, f"„{text}“: {key}={found[1].get(key)!r}, laukta {value!r}"
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("Žalgiris paleisk muziką", "paleisk muziką"),
+    ("Žalgiris, pritildyk iki 50", "pritildyk iki 50"),
+    ("Žalgiris žais su kuo?", "Žalgiris žais su kuo?"),
+    ("Žalgiris.", "Žalgiris."),
+    ("paleisk Žalgirio himną", "paleisk Žalgirio himną"),
+])
+def test_zalgiris_heard_instead_of_jarvis(text, expected):
+    from jarvis.router import drop_misheard_name
+
+    assert drop_misheard_name(text) == expected

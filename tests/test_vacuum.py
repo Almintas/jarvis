@@ -232,16 +232,18 @@ def test_vacuum_found_again_when_router_gives_new_ip(tmp_path):
     # .env pakeitus ranka – galioja .env
     assert Vacuum("192.168.1.20", DEVICE_TOKEN, "Siurbikas", tmp_path).ip == "192.168.1.20"
 
-    # niekur nerastas – aiški klaida, o tinklas skenuojamas ne dažniau nei kas 10 min.
+    # niekur nerastas – aiški klaida; vartotojo komanda ieško kaskart, fono tikrinimas – retai
     v3 = Vacuum("192.168.1.30", DEVICE_TOKEN, "Siurbikas", tmp_path / "x", spec_fetch=lambda m: parse_spec(SPEC))
     v3.make_client = lambda ip: Miio(ip, DEVICE_TOKEN, transport=dead)
     calls = []
     v3.scan = lambda t: calls.append(1) or []
+    for _ in range(2):
+        with pytest.raises(Unreachable, match="visame namų tinkle"):
+            v3.run("start")
+    assert len(calls) == 2
     with pytest.raises(Unreachable):
-        v3.run("start")
-    with pytest.raises(Unreachable):
-        v3.run("start")
-    assert len(calls) == 1
+        v3.state()  # HUD ką tik po paieškos
+    assert len(calls) == 2
     assert hello_targets("nėra") == ["255.255.255.255"]
 
 
@@ -280,3 +282,110 @@ def test_scan_keeps_listening_after_windows_port_unreachable(monkeypatch):
 
     monkeypatch.setattr(vac.socket, "socket", FakeSocket)
     assert vac.scan_hello(["192.168.1.255"], timeout=1.0) == ["192.168.1.2"]
+
+
+def _moved_vacuum(tmp_path):
+    """Siurblys .env nurodytu adresu neatsako; `online` – kur jis (ir ar) dabar yra tinkle."""
+    import socket
+
+    real, now, online, scans = FakeDevice(), [1000.0], {"ip": None}, []
+
+    def at(ip):
+        def transport(packet):
+            if online["ip"] != ip:
+                raise socket.timeout()
+            return real(packet)
+        return transport
+
+    v = Vacuum("192.168.1.2", DEVICE_TOKEN, "Siurbikas", tmp_path, spec_fetch=lambda m: parse_spec(SPEC))
+    v.make_client = lambda ip: Miio(ip, DEVICE_TOKEN, transport=at(ip))
+    v.scan = lambda targets: scans.append(1) or ([online["ip"]] if online["ip"] else [])
+    v.clock = lambda: now[0]
+    return v, now, online, scans
+
+
+def test_user_command_searches_even_if_hud_just_did(tmp_path):
+    """Logai, gruodžio 23 d.: HUD ką tik ieškojo ir nerado (siurblys buvo išjungtas), todėl įjungus siurblį
+    aštuonios komandos iš eilės gavo „neatsako“, nors jis jau buvo tinkle nauju adresu."""
+    from jarvis.vacuum import Unreachable
+
+    v, now, online, scans = _moved_vacuum(tmp_path)
+    with pytest.raises(Unreachable):
+        v.state()  # HUD
+    assert len(scans) == 1
+    online["ip"] = "192.168.1.9"
+    now[0] += 30
+    with pytest.raises(Unreachable):
+        v.state()  # HUD per dažnai neieško
+    assert len(scans) == 1
+    assert v.run("start") == "Siurbikas pradeda valyti."
+    assert v.ip == "192.168.1.9"
+
+
+def test_find_vacuum_reports_new_address(tmp_path):
+    v, _, online, _ = _moved_vacuum(tmp_path)
+    online["ip"] = "192.168.1.9"
+    assert v.run("find").startswith("Radau siurblį nauju adresu. Siurbikas ")
+    assert v.run("find").startswith("Siurblys pasiekiamas. ")
+
+
+def test_watcher_tells_when_awaited_vacuum_is_back(tmp_path):
+    from jarvis.reminders import Announcer
+    from jarvis.vacuum import Unreachable, VacuumWatcher
+
+    v, now, online, _ = _moved_vacuum(tmp_path)
+    announcer = Announcer()
+    said = []
+    announcer.listeners.append(lambda item: said.append(item["text"]))
+    watcher = VacuumWatcher(v, announcer, clock=lambda: now[0])
+    v.on_command = watcher.poke
+    now[0] += 1
+    watcher.tick()  # įprastas tikrinimas: kitas būtų tik po 5 min.
+    with pytest.raises(Unreachable):
+        v.run("start")
+    now[0] += 61
+    watcher.tick()
+    assert said == []
+    online["ip"] = "192.168.1.9"
+    now[0] += 61
+    watcher.tick()
+    now[0] += 301
+    watcher.tick()
+    assert said == ["Siurbikas vėl prisijungė. Pasakyk, jei jį paleisti."]
+
+
+@pytest.mark.parametrize("text,action", [
+    ("surask siurblį", "find"),
+    ("paleisk siurblį", "start"),
+    ("paleisk vėl muziką, paleisk robotas siurglį.", None),  # logai: muzika dingo, liko tik siurblys
+    ("išjunk televizorių ir paleisk siurblį", None),  # anksčiau siurblys būtų sustabdytas
+])
+def test_vacuum_match_one_command_only(text, action):
+    found = Vacuum("192.168.1.2", DEVICE_TOKEN).match(text)
+    assert found == (("vacuum", {"action": action}) if action else None)
+
+
+def test_missing_vacuum_found_without_any_command(tmp_path):
+    """„Jei mato, kad siurblio nėra, tegul jį suranda iškart“ – fone, be vartotojo komandos."""
+    from jarvis.reminders import Announcer
+    from jarvis.vacuum import VacuumWatcher
+
+    v, now, online, scans = _moved_vacuum(tmp_path)
+    watcher = VacuumWatcher(v, Announcer(), clock=lambda: now[0])
+    online["ip"] = "192.168.1.2"
+    watcher.tick()
+    online["ip"] = "192.168.1.9"  # maršrutizatorius davė kitą adresą
+    now[0] += 61
+    watcher.tick()  # pirmas nepavykęs tikrinimas pats suranda
+    assert v.ip == "192.168.1.9" and len(scans) == 1
+
+    online["ip"] = None  # išjungtas: pusvalandį ieškoma kas minutę, vėliau retai
+    for _ in range(90):
+        now[0] += 61
+        watcher.tick()
+    assert 30 <= len(scans) <= 42
+    online["ip"] = "192.168.1.12"
+    for _ in range(11):
+        now[0] += 61
+        watcher.tick()
+    assert v.ip == "192.168.1.12"

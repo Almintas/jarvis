@@ -26,7 +26,7 @@ from xml.sax.saxutils import escape
 
 import httpx
 
-from .lt import plain, plural, read_number
+from .lt import plain, plural, read_number, word_number
 from .tools.base import Tool, ToolError, ToolText, tool
 
 log = logging.getLogger("jarvis")
@@ -481,6 +481,8 @@ class LgTv:
         # Ryšys su YouTube televizoriuje (jarvis/yt_screen.py): žino, kas groja, ir gali paleisti video tiesiai.
         # Objektas su playing() -> video ID arba None (neprisijungta) ir play(video, playlist, index) -> bool.
         self.player = None
+        self.announcer = None  # pranešimai, kai televizorius neatsibunda; nustato serveris
+        self.background = lambda job: threading.Thread(target=job, name="jarvis-tv-on", daemon=True).start()
         state = self.webos._state()
         if self.ip and state.get("env_ip") == self.ip and state.get("found_ip"):
             self._use_ip(str(state["found_ip"]))  # anksčiau rastas naujas adresas
@@ -584,7 +586,19 @@ class LgTv:
             raise ToolError("Kad Jarvis galėtų įjungti televizorių, reikia jo MAC adreso: įrašykite JARVIS_TV_MAC "
                             "į .env arba vieną kartą pasakykite bet kokią komandą, kai televizorius įjungtas.")
         self.wake(mac)
+        if self.announcer is not None:
+            self.background(self._confirm_on)
         return "Įjungiu televizorių."
+
+    def _confirm_on(self) -> None:
+        """Fone kartoja žadinimą ir, jei televizorius vis tiek neatsibudo, tai pasako. Anksčiau „Įjungiu
+        televizorių“ skambėjo kaip pavykęs veiksmas, nors televizorius likdavo išjungtas (logai, gruodžio 20 d.)."""
+        try:
+            self.wake_and_wait()
+        except ToolError:
+            log.info("Televizorius po įjungimo signalo neatsibudo.")
+            self.announcer.add("Televizorius neįsijungė: jis neatsiliepia į įjungimo signalą. Įjunk jį pulteliu.",
+                               kind="tv")
 
     def _installed_app(self, name: str) -> tuple[str, str] | None:
         """Ieško tarp televizoriuje įdiegtų programėlių (pavadinimas gali būti išgirstas kreivai)."""
@@ -1171,14 +1185,21 @@ class LgTv:
                 n = read_number(rest, i)
                 if n and n[0] <= 100:
                     return act("set_volume", amount=n[0])
-        if any(w.startswith(("garsiau", "pagarsink", "garsint")) for w in rest):
-            return act("volume_up", amount=_steps(rest))
-        if any(w.startswith(("tyliau", "patylink", "pritildyk", "sumazink")) for w in rest):
-            return act("volume_down", amount=_steps(rest))
+        louder = any(w.startswith(LOUDER) for w in rest)
+        if louder or any(w.startswith(QUIETER) for w in rest):
+            level = next((n[0] for i in range(len(rest)) if (n := read_number(rest, i))), None)
+            if level is not None and level <= 100 and any(w in ("iki", "ties", "ant") for w in rest):
+                return act("set_volume", amount=level)  # „pritildyk iki aštuonių“ – lygis, ne aštuoni žingsniai
+            if any(not w.startswith(LOUDER + QUIETER + VOLUME_WORDS) and w not in VOLUME_SKIP and
+                   word_number(w) is None for w in rest):
+                return None  # „pritildyk televizorių keštuonių“ (iki aštuonių): neaišku kiek – supras Claude
+            return act("volume_up" if louder else "volume_down", amount=_steps(rest))
         if any(w.startswith(("nutildyk", "tyla")) for w in rest):
             return act("mute")
         if any(w.startswith("kanal") for w in rest):
             down = any(w.startswith(("ankstesn", "atgal", "zemyn", "praeit")) for w in rest)
+            if any(not w.startswith(CHANNEL_WORDS) and w not in VOLUME_SKIP for w in rest):
+                return None  # „įjunk BTV kanalą“, „penktas kanalas“ – konkretus kanalas, ne „kitas“
             return act("channel_down" if down else "channel_up")
         if any(w.startswith(("pauz", "pristabdyk", "sustabdyk")) for w in rest):
             return act("pause")
@@ -1309,6 +1330,14 @@ class LgTv:
             return "lg_tv", {"action": "youtube", "value": " ".join(query).strip(" ,.?!"), "amount": 0,
                              "account": value}
         return "lg_tv", {"action": "go3_profile" if go3 else "youtube_account", "value": value, "amount": 0}
+
+
+LOUDER = ("garsiau", "pagarsink", "garsint")
+QUIETER = ("tyliau", "patylink", "pritildyk", "sumazink")
+VOLUME_WORDS = ("gars", "truput", "zingsn", "padaryk")
+VOLUME_SKIP = {"per", "i", "ir", "dar", "siek", "tiek", "biski", "kiek", "labai", "daug", "ta", "sita", "vel"}
+CHANNEL_WORDS = ("kanal", "kit", "sekan", "toliau", "aukst", "ankstesn", "atgal", "zemyn", "praeit", "perjunk",
+                 "persijunk", "ijunk", "paleisk", "pakeisk", "parodyk", "rodyk", "pasirink")
 
 
 def _steps(words: list[str]) -> int:

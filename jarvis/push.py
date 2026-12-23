@@ -25,6 +25,7 @@ TITLES = {
     "important_mail": "Svarbus laiškas",
     "suggestion": "Jarvis siūlo",
     "vacuum": "Siurblys",
+    "tv": "Televizorius",
     "job": "Darbas baigtas",
     "morning": "Rytinė santrauka",
     "pc_health": "Kompiuteris",
@@ -34,7 +35,7 @@ TITLES = {
     "doorbell": "Durų skambutis",
 }
 TAGS = {"reminder": "alarm_clock", "calendar": "calendar", "mail": "email", "important_mail": "email",
-        "suggestion": "bulb", "vacuum": "broom",
+        "suggestion": "bulb", "vacuum": "broom", "tv": "tv",
         "job": "white_check_mark", "morning": "sunrise", "pc_health": "computer", "security": "rotating_light", "find_phone": "mag",
         "update": "arrows_counterclockwise", "doorbell": "bell"}
 HIGH = {"security", "reminder", "pc_health", "find_phone", "doorbell", "important_mail"}

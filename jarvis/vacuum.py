@@ -45,7 +45,12 @@ class Unreachable(ToolError):
 
 
 HELLO = bytes.fromhex("21310020" + "ff" * 28)
+# Siurbliui dingus ieškoma iškart, pirmą pusvalandį – kas minutę, vėliau (matyt, jis išjungtas) – kas 10 min.
 REDISCOVER_EVERY_S = 10 * 60
+MISSING_EVERY_S = 60
+WAITING_FOR_S = 30 * 60
+NOT_FOUND = ("Siurblys neatsako, o paieškojęs visame namų tinkle jo neradau. Greičiausiai jis išjungtas arba dar "
+             "neprisijungė prie Wi-Fi. Kai tik atsiras, pranešiu.")
 FOUND_FILE = "vacuum.json"  # data/: paskutinis rastas siurblio IP (kai jis pasikeičia)
 
 
@@ -315,7 +320,12 @@ class Vacuum:
                 pass
         self._configured_ip = ip.strip()
         self.clock = time.monotonic
-        self._searched_at = -1e9  # fono tikrinimas kas 5 min. neturi kas kartą skenuoti viso tinklo
+        self._searched_at = -1e9  # fono tikrinimas neturi kas kartą skenuoti viso tinklo
+        self._missing_since: float | None = None  # nuo kada siurblys neatsako
+        self._search_lock = threading.Lock()
+        self._user = threading.local()  # .search – ši gija vykdo vartotojo komandą, todėl ieškoti galima iškart
+        self.on_command: Callable[[], None] | None = None  # stebėtojas tada patikrina siurblį greičiau
+        self._waiting_until = -1e9  # iki kada laukiame siurblio po nepavykusios vartotojo komandos
         self.model = model.strip()
         self._client = client
         self.spec_fetch = spec_fetch or fetch_spec
@@ -336,17 +346,47 @@ class Vacuum:
 
     def send(self, method: str, params: Any = None) -> Any:
         """Kaip Miio.send, bet jei siurblys neatsako – suranda jį tinkle (naujas IP) ir bando dar kartą."""
+        ip = self.ip
         try:
-            return self.client.send(method, params)
+            result = self.client.send(method, params)
+            self._missing_since = None
+            return result
         except Unreachable:
-            if not self.token or not self.rediscover():
+            if self._missing_since is None:  # ką tik dingo – ieškome iškart, nelaukdami komandos
+                self._missing_since, self._searched_at = self.clock(), -1e9
+            force = getattr(self._user, "search", False)
+            self._user.search = False  # viena komanda – viena paieška
+            if not self.token or not self.rediscover(force=force, tried=ip):
                 raise
-        return self.client.send(method, params)
+        result = self.client.send(method, params)
+        self._missing_since = None
+        return result
 
-    def rediscover(self) -> bool:
-        """Ieško siurblio tinkle: kuris Xiaomi įrenginys atsako mūsų tokenu. Rastą IP įsimena."""
-        if self.clock() - self._searched_at < REDISCOVER_EVERY_S:
-            return False
+    @property
+    def waiting(self) -> bool:
+        """Vartotojo komanda neseniai nepavyko, nes siurblio nebuvo tinkle."""
+        return self.clock() < self._waiting_until
+
+    @property
+    def searching(self) -> bool:
+        """Ar siurblio dabar ieškome dažnai (ką tik dingo arba jo laukia vartotojas)."""
+        since = self._missing_since
+        return self.waiting or (since is not None and self.clock() - since < WAITING_FOR_S)
+
+    def rediscover(self, force: bool = False, tried: str | None = None) -> bool:
+        """Ieško siurblio tinkle: kuris Xiaomi įrenginys atsako mūsų tokenu. Rastą IP įsimena.
+
+        force – vartotojo komanda: ieškoma iškart. Kitaip HUD (klausia kas 40 s) išnaudodavo vienintelę paiešką
+        per 10 min. ir į „surask siurblį“ Jarvis atsakydavo, kad ieškoti negali (logai, gruodžio 23 d.)."""
+        with self._search_lock:
+            if tried is not None and tried != self.ip:
+                return True  # kol laukėme, kita gija jau rado naują adresą
+            every = MISSING_EVERY_S if self.searching else REDISCOVER_EVERY_S
+            if not force and self.clock() - self._searched_at < every:
+                return False
+            return self._search()
+
+    def _search(self) -> bool:
         self._searched_at = self.clock()
         log.info("Siurblys neatsako adresu %s – ieškau jo tinkle…", self.ip)
         try:
@@ -355,20 +395,26 @@ class Vacuum:
             log.warning("Nepavyko ieškoti siurblio tinkle: %s", exc)
             return False
         for ip in candidates:
-            if ip == self.ip:
-                continue
             client = self.make_client(ip)
             try:
                 info = client.send("miIO.info") or {}
             except ToolError:
                 continue  # kitas Xiaomi įrenginys (kitas tokenas) arba neatsako
-            log.info("Siurblys rastas nauju adresu %s (buvo %s).", ip, self.ip)
+            if ip == self.ip:
+                log.info("Siurblys vėl atsako adresu %s.", ip)
+            else:
+                log.info("Siurblys rastas nauju adresu %s (buvo %s).", ip, self.ip)
             self.ip, self._client = ip, client
             self.model = self.model or str(info.get("model", ""))
             self._remember()
             return True
         log.info("Siurblio tinkle nerasta (atsakė %d Xiaomi įrenginiai).", len(candidates))
         return False
+
+    def found_again(self) -> bool:
+        """Ar laukto siurblio atsiradimą dar reikia pranešti (True – tik vieną kartą)."""
+        waiting, self._waiting_until = self.waiting, -1e9
+        return waiting
 
     def _remember(self) -> None:
         if self.found_file is None:
@@ -440,6 +486,25 @@ class Vacuum:
 
     # ---- komandos ----
     def run(self, action: str) -> str:
+        """Vartotojo komanda (balsu, HUD mygtuku ar telefonu)."""
+        self._user.search = True
+        try:
+            text = self._run(action)
+        except Unreachable as exc:
+            self._waiting_until = self.clock() + WAITING_FOR_S
+            raise Unreachable(NOT_FOUND) from exc
+        finally:
+            self._user.search = False
+            if self.on_command is not None:
+                self.on_command()
+        self._waiting_until = -1e9
+        return text
+
+    def _run(self, action: str) -> str:
+        if action == "find":
+            before = self.ip
+            state = self.status()  # neatsako – send() pats ieško visame tinkle
+            return ("Radau siurblį nauju adresu. " if self.ip != before else "Siurblys pasiekiamas. ") + state
         if action == "status":
             return self.status()
         if self.roborock:
@@ -501,8 +566,10 @@ class Vacuum:
         return tool(
             "vacuum",
             f"Xiaomi siurblys robotas „{self.name}“: start (pradėti valyti visus namus), stop (sustabdyti), "
-            "pause, dock (grįžti į bazę krautis), status (ką veikia ir baterija).",
-            {"action": {"type": "string", "enum": ["start", "stop", "pause", "dock", "status"]}},
+            "pause, dock (grįžti į bazę krautis), status (ką veikia ir baterija), find (surasti siurblį tinkle). "
+            "Jei siurblys neatsako, KIEKVIENAS veiksmas pats paieško jo visame namų tinkle ir įsimena naują adresą, "
+            "todėl niekada nesakyk, kad ieškoti negali, ir neprašyk vartotojo surasti ar pasakyti adreso.",
+            {"action": {"type": "string", "enum": ["start", "stop", "pause", "dock", "status", "find"]}},
             lambda a: self.run(str(a.get("action", "status"))),
         )
 
@@ -515,6 +582,10 @@ class Vacuum:
             return None
         if not any("siurb" in w or w.startswith(VACUUM_WORDS) or (name and w.startswith(name[:6])) for w in words):
             return None
+        if any(w.startswith(OTHER_THINGS) for w in words):
+            return None  # „paleisk muziką, paleisk siurblį“ – dvi komandos: abi įvykdo Claude, čia dingtų viena
+        if any(w.startswith(("surask", "susirask", "surasti", "ieskok", "paieskok")) for w in words):
+            return "vacuum", {"action": "find"}
         if any(w.startswith(("baz", "krov", "namo", "kraut", "grizk", "grizti", "grazink", "parvaziuok")) for w in words):
             return "vacuum", {"action": "dock"}
         if any(w.startswith(("baterij", "busen", "veikia", "daro", "kur")) for w in words) or words[0] in ("kiek", "ka", "ar"):
@@ -535,9 +606,9 @@ DOCKED = {"kraunasi bazėje", "stovi bazėje, pilnai įkrautas"}
 
 class VacuumWatcher:
     """Fone stebi siurblį ir praneša (balsu ir į telefoną), kai jis baigia valyti arba įstringa.
-    Kol valo, tikrinama kas minutę, kitaip kas 5 minutes (kad nekankintume siurblio tinkle)."""
+    Tikrinama kas minutę, todėl pastebima ir tai, kad jis dingo iš tinklo ar gavo kitą adresą."""
 
-    def __init__(self, vacuum: Vacuum, announcer, clock=time.monotonic, busy_s: float = 60, idle_s: float = 300):
+    def __init__(self, vacuum: Vacuum, announcer, clock=time.monotonic, busy_s: float = 60, idle_s: float = 60):
         self.vacuum = vacuum
         self.announcer = announcer
         self.clock = clock
@@ -554,12 +625,15 @@ class VacuumWatcher:
     def tick(self) -> None:
         if not self.vacuum.configured or self.clock() < self._next:
             return
+        waited = self.vacuum.waiting
         try:
             state, battery = self.vacuum.state()
         except (ToolError, MiioError, OSError) as exc:
             log.debug("Siurblys nepasiekiamas: %s", exc)
-            self._next = self.clock() + self.idle_s
+            self._next = self.clock() + (self.busy_s if self.vacuum.searching else self.idle_s)
             return
+        if waited and self.vacuum.found_again():
+            self.announcer.add(f"{self.vacuum.name} vėl prisijungė. Pasakyk, jei jį paleisti.", kind="vacuum")
         prev, self.last = self.last, state
         self._next = self.clock() + (self.busy_s if state in CLEANING else self.idle_s)
         if prev not in CLEANING or state == prev:
@@ -593,6 +667,8 @@ class VacuumWatcher:
 
 VACUUM_WORDS = ("siurb", "dulkiu", "robota", "robotas", "robotuk", "roboto")
 FILLER = {"jarvis", "jarvi", "prasau", "gal", "gali", "galetum", "nu", "ok", "o", "a", "tai", "man", "mano"}
+# Kiti dalykai toje pačioje frazėje: tada tai ne viena siurblio komanda
+OTHER_THINGS = ("muzik", "dain", "youtub", "televiz", "telik", "spotif", "svies", "kompiuter")
 START_VERBS = {"ijunk", "paleisk", "pradek", "startuok", "siurbk", "pasiurbk", "issiurbk", "isvalyk", "valyk",
                "uzleisk", "start", "pradeti"}
 STOP_VERBS = {"isjunk", "sustabdyk", "stabdyk", "sustok", "stok", "stop", "baik", "nutrauk"}
