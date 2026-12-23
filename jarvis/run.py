@@ -26,12 +26,15 @@ from collections import deque
 from pathlib import Path
 from typing import Callable
 
+from dotenv import load_dotenv
+
 from .config import ROOT, ConfigError, load_settings
 from .updater import REQUEST_FILE, Pending, Updater
 
 log = logging.getLogger("jarvis.run")
 
 RESTART_SELF = 3
+RESTART_FILE = "restart_request"  # data/ failas: nustatymų vedlys prašo persikrauti su nauju .env
 TICK_S = 2.0
 QUICK_IDLE_S = 10  # tiek tylos reikia atnaujinti iškart (po CI ar paprašius): tik kad nepertrauktų sakinio
 # Jei commit'ui patikrų nėra, tiek palaukiame – gal CI dar neprasidėjo (GitHub jas sukuria per kelias sekundes,
@@ -224,6 +227,21 @@ class Supervisor:
             return True
         return False
 
+    def reload_settings(self) -> None:
+        """Pasikeitė .env (setup_wizard): perkrauna procesus, kai Jarvis tyli."""
+        flag = self.data_dir / RESTART_FILE
+        if not flag.exists() or not self.quiet(QUICK_IDLE_S):
+            return
+        try:
+            flag.unlink()
+        except OSError:
+            return  # kitaip persikrautume be galo
+        load_dotenv(ROOT / ".env", override=True)  # vaikai paveldi mūsų aplinką, todėl atnaujiname ją
+        if self.restart_all():
+            self.notify("Nauji nustatymai įjungti.")
+        else:
+            log.warning("Perkrovus su naujais nustatymais serveris neatsako. Patikrinkite .env")
+
     def poll_ci(self, now: float) -> None:
         """Ar GitHub yra nauja versija ir ar jos CI jau praėjo. Praėjus – atnaujiname iškart (kai Jarvis tyli)."""
         sha = self.updater.remote_head()
@@ -293,6 +311,7 @@ class Supervisor:
 
     def tick(self) -> None:
         self.watch_children()
+        self.reload_settings()
         manual = self.take_request()
         now = self.clock()
         if self.pending is None and not manual and self.ci_poll_s and now >= self.next_poll:
@@ -361,6 +380,7 @@ class Supervisor:
 
     def run(self) -> int:
         self.updater.save_state(supervisor_pid=os.getpid())
+        (self.data_dir / RESTART_FILE).unlink(missing_ok=True)  # ką tik paleisti jau skaitome naują .env
         self.start_all()
         if self.wait_healthy():
             self_restart = bool(self.updater.state().get("announce"))

@@ -12,6 +12,8 @@ import re
 import unicodedata
 from typing import Any
 
+from .lt import read_number
+
 FUZZY = 0.8
 
 FILLER = {
@@ -135,6 +137,7 @@ GENERIC_MEDIA = {
 # „išjunk YouTube“: „isjunk“ panašus į „ijunk“, todėl šie žodžiai niekada nereiškia „atidaryk/paleisk“
 CLOSE_LIKE = {"isjunk", "isjunkite", "isjungti", "uzdaryk", "uzdarykite", "uzdaryti", "isciunk", "isciung"}
 PAUSE_VERBS = {"sustabdyk", "pristabdyk", "stabdyk", "sustok", "pauze"}
+VOLUME_STARTS = ("gars", "pagarsin", "pritild", "patild", "patylin", "sumazin", "padidin", "tyliau")
 PC_PLACE = ("kompiuter", "kompa", "kompe", "kompu")
 STOP_WORDS = {"per", "i", "is", "in", "on", "e", "a"}  # „paleisk per YouTube“, „YouTube'e“
 
@@ -151,6 +154,33 @@ def _generic(words: list[str]) -> bool:
     if len(words) > 2:
         return False
     return difflib.SequenceMatcher(None, " ".join(words), "vaizdo irasa").ratio() >= 0.6
+
+
+def volume_level(words: list[str]) -> int | None:
+    """„pritildyk kompiuterį iki penkiasdešimt“, „nustatyk garsą šešiasdešimt procentų“ -> 50, 60.
+    Kiekvienas žodis turi būti suprastas: kitaip (pvz. „... ir paleisk muziką“) sprendžia Claude."""
+    volume = to = False
+    level = None
+    i = 0
+    while i < len(words):
+        w = words[i]
+        number = read_number(words, i)
+        if number is not None:
+            if level is not None:
+                return None  # „šešis dešimt“: šešiasdešimt ar dešimt – neaišku
+            level, used = number
+            i += used
+            continue
+        if w.startswith(VOLUME_STARTS):
+            volume = True
+        elif w in ("iki", "ties", "ant"):
+            to = True
+        elif not (w.startswith(PC_PLACE + ("procent",)) or w in ("nustatyk", "padaryk", "i", "per", "proc")):
+            return None
+        i += 1
+    named = any(w.startswith("gars") and not w.startswith("garsiau") for w in words)
+    # „patildyk penkiais“ – žingsnis, ne lygis: be „garsą“ būtinas „iki“
+    return level if level is not None and level <= 100 and volume and (to or named) else None
 
 
 def normalize(text: str) -> str:
@@ -198,6 +228,9 @@ class QuickCommands:
         m = _VOLUME.match(phrase)
         if m and int(m.group(4)) <= 100:
             return "media_control", {"action": "set_volume", "amount": int(m.group(4))}
+        level = volume_level(words)
+        if level is not None:
+            return "media_control", {"action": "set_volume", "amount": level}
         m = _TAB.match(phrase)
         if m and m.group(3) != "0":
             return "chrome_control", {"action": "go_to_tab", "tab_number": int(m.group(3))}

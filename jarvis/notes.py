@@ -9,6 +9,7 @@ telefone ir kompiuteryje sąrašai visada tie patys.
 from __future__ import annotations
 
 import json
+import logging
 import threading
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
@@ -17,6 +18,8 @@ from typing import Any, Callable
 
 from .lt import plain, plural, tokens
 from .tools.base import Tool, ToolError, tool
+
+log = logging.getLogger("jarvis")
 
 MAX_NOTES = 500
 MAX_LISTS = 30
@@ -117,6 +120,8 @@ class Notes:
         self.notes: list[Note] = []
         self.lists: dict[str, NoteList] = {}
         self.version = 0
+        # Užrašas su data: grąžina klausimą „Priminti rytoj 9:00?“ arba "" (nustato serveris, žr. initiative.py)
+        self.offer_reminder: Callable[[Note], str] | None = None
         self._load()
 
     # ---- failas ----
@@ -162,6 +167,20 @@ class Notes:
             self.notes = self.notes[-MAX_NOTES:]
             self._save()
         return "Užsirašiau."
+
+    def add_and_offer(self, text: str) -> str:
+        """Užrašas pokalbyje (balsu ar per Claude): jei jame yra data, iškart pasiūlomas priminimas."""
+        with self._lock:
+            reply = self.add_note(text)
+            note = self.notes[-1]
+        if self.offer_reminder is None:
+            return reply
+        try:
+            question = self.offer_reminder(note)
+        except Exception:  # užrašas jau išsaugotas – pasiūlymo klaida neturi jo sugadinti
+            log.exception("Priminimo iš užrašo klaida")
+            question = ""
+        return f"{reply} {question}".strip()
 
     def read_notes(self, query: str = "") -> str:
         with self._lock:
@@ -346,7 +365,7 @@ class Notes:
         items_schema = {"type": "array", "items": {"type": "string"}}
         return [
             tool("note_add", "Užsirašo užrašą (pastabą) vartotojui. Užrašai matomi ir telefone.",
-                 {"text": {"type": "string"}}, lambda a: self.add_note(str(a.get("text", "")))),
+                 {"text": {"type": "string"}}, lambda a: self.add_and_offer(str(a.get("text", "")))),
             tool("notes_read", "Perskaito užrašus: query – žodžiai, pagal kuriuos ieškoti, arba \"\" – paskutiniai.",
                  {"query": {"type": "string"}}, lambda a: self.read_notes(str(a.get("query", "")))),
             tool("note_delete", "Ištrina užrašą: which = \"last\", \"all\" arba žodžiai iš užrašo.",
@@ -369,7 +388,9 @@ class Notes:
 
     def context(self) -> str:
         return ("Užrašams naudok note_add, notes_read, note_delete; sąrašams (pirkinių ir kt.) – list_add, list_show, "
-                "list_remove, list_clear. Tai ne atmintis apie vartotoją (remember).")
+                "list_remove, list_clear. Tai ne atmintis apie vartotoją (remember). Datą užraše rašyk aiškiai "
+                "(„gruodžio 23 d. 19:00“). Jei note_add atsakymas baigiasi klausimu „Priminti ...?“, užduok jį "
+                "vartotojui tais pačiais žodžiais; po „taip“ priminimas nustatomas be tavęs.")
 
     # ---- greitos komandos be AI ----
     def match(self, text: str) -> tuple[str, dict[str, Any]] | None:

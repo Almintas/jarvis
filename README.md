@@ -167,7 +167,7 @@ Prieš paspausdamas galutinį „Užsakyti“ ar „Apmokėti“, Jarvis visada 
 
 Šis adresas leidžia matyti jūsų kalendorių, todėl niekam jo nerodykite (`.env` į GitHub nekeliamas).
 
-**Gmail (3 min.):**
+**Gmail (3 min.):** paprasčiausia paleisti `nustatyti.bat` (žr. „Atsarginės kopijos“), jis atidarys reikiamą puslapį, patikrins prisijungimą ir įrašys `.env`. Rankomis:
 1. Įjunkite 2 veiksmų patvirtinimą: [myaccount.google.com/security](https://myaccount.google.com/security).
 2. Sukurkite programos slaptažodį: [myaccount.google.com/apppasswords](https://myaccount.google.com/apppasswords), pavadinimas „Jarvis“. Google parodys 16 raidžių slaptažodį.
 3. `.env` faile: `JARVIS_GMAIL_ADDRESS=jusu@gmail.com` ir `JARVIS_GMAIL_APP_PASSWORD=<16 raidžių>`.
@@ -247,10 +247,12 @@ Per Claude (įrankis `home_assistant`): „kas prie durų?“ (Jarvis pažiūri 
 | „perjunk televizorių į HDMI 2“, „pauzė televizoriuje“ | Įvestis, pauzė |
 | „pasirink Ingridos paskyrą“, „televizoriuje pasirink antrą paskyrą“ | YouTube paskyra „Kas žiūri?“ lange (vardai iš `JARVIS_TV_YOUTUBE_ACCOUNTS`, ta tvarka kaip ekrane) |
 | „įjunk Go3“, „Go3 Ingridos profilis“, „įjunk Go3 antrą profilį“ | Atidaro Go3 televizoriuje ir pasirenka profilį (vardai iš `JARVIS_TV_GO3_PROFILES`, ta tvarka kaip ekrane) |
-| „Go3 įjunk LNK“, „perjunk į TV3 kanalą“, „Go3 penktas kanalas“, „Go3 kitas kanalas“ | Go3 tiesioginės TV kanalai (pavadinimai iš `JARVIS_TV_GO3_CHANNELS`, numerių tvarka; numeriu veikia ir be to) |
+| „įjunk BTV“, „Go3 įjunk LNK“, „perjunk į TV3 kanalą“, „Go3 penktas kanalas“, „Go3 kitas kanalas“ | Go3 tiesioginės TV kanalai. Oficialius Go3 numerius Jarvis žino; jei televizoriuje jie kitokie, surašykite `JARVIS_TV_GO3_CHANNELS` |
 | „atidaryk Go3 telefone“ | Go3 programėlė pačiame telefone |
 
 Komandoje turi būti žodis „televizorius“, kitaip „garsiau“ ar „pauzė“ valdo kompiuterį. Go3 komandoms užtenka žodžio „Go3“. Telefonas be kompiuterio moka tas pačias Go3 komandas (profilius ir kanalus pasiima iš kompiuterio).
+
+**Kai televizorius neatsiliepia**, Jarvis per kelias sekundes tai pasako ir žadina jį fone: atsibudus įvykdo prašymą, o nepavykus praneša ir dar 15 min. laukia, kol televizorius atsiras tinkle.
 
 **Go3 pastabos:** Jarvis Go3 valdo pultelio mygtukais, kaip žmogus: profilio pasirinkimui Go3 paleidžiamas iš naujo ir profilis parenkamas iš kairės, kanalas perjungiamas skaičių mygtukais. Jei Go3 jūsų televizoriuje kraunasi ilgiau ar profiliai išdėstyti kitaip, pasakykite, ir laukimo laikas bus pataisytas. Kitus prašymus („parodyk televizoriuje, kad vakarienė paruošta“) supranta Claude per įrankį `lg_tv`.
 
@@ -290,6 +292,7 @@ Naudojamas tas pats susiejimo raktas (`data/lg_tv.json`) kaip pagrindinio Jarvio
 | Failai | „rask failą ataskaita“, „atidaryk failą sutartis“, „rask pdf failą CV“, „rask nuotrauką Palanga“, „rask aplanką draudimas“ |
 
 - **Užrašai ir sąrašai** saugomi `data/notes.json` kompiuteryje ir yra **tie patys telefone**: programėlėje spauskite sąrašo ženkliuką viršuje. Paspaudus dalyką jis išbraukiamas (nupirkta), ilgai palaikius – ištrinamas. Parduotuvėje be ryšio sąrašas vis tiek matomas, o pakeitimai nusiunčiami kompiuteriui, kai jis vėl pasiekiamas. Be kompiuterio telefonas supranta ir balsu: „užsirašyk ...“, „pridėk ... į pirkinių sąrašą“, „kas pirkinių sąraše“.
+- **Priminimai iš užrašų.** Jei užraše yra data („užsirašyk, kad rytoj 18 val. susitikimas su Tomu“), Jarvis iškart paklausia „Priminti rytoj 17:00?“ – atsakykite „taip“ arba „ne“. Apie renginius primena prieš valandą, apie darbus – nurodytu laiku, o jei laiko nėra – 9:00. Telefone įrašytiems ir senesniems užrašams tą patį pasiūlo pranešimu su mygtukais „Taip“ ir „Ne“. Nebenorite – „nesiūlyk to daugiau“; vėl įjungti – „įjunk pasiūlymus“.
 - „Užsirašyk“ dabar reiškia užrašą. Kad Jarvis ką nors įsimintų apie jus, sakykite „prisimink, kad ...“.
 - **Failai** ieškomi Darbalaukyje, Dokumentuose, Atsisiuntimuose, Paveikslėliuose, Muzikoje, Vaizdo įrašuose ir OneDrive (kitus aplankus nurodo `JARVIS_FILE_DIRS`). Jarvis pasako, kur failas ir kada keistas, ir parodo jį Explorer lange. „Atidaryk failą“ atidaro tik dokumentus, nuotraukas, muziką ir vaizdo įrašus: programos (`.exe`, `.bat` ir pan.) niekada nepaleidžiamos. Sudėtingesnius prašymus („kur yra mano CV?“) supranta Claude per įrankį `find_file`.
 
@@ -415,6 +418,7 @@ jarvis/
   testenv.py           testinė aplinka naršyklėje: tikras arba netikras LG televizorius (testas.bat)
   weather.py           Orai iš Open-Meteo
   notes.py             Užrašai ir sąrašai (data/notes.json), bendri su telefonu
+  note_reminders.py    Data užraše -> pasiūlymas priminti
   files.py             Failų paieška vartotojo aplankuose
   jobs.py              Ilgų darbų stebėjimas (siuntimai, programos) ir pranešimas, kai baigiasi
   done.py              python -m jarvis.done <komanda>: praneša, kai komanda baigiasi
@@ -429,6 +433,7 @@ jarvis/
   cloud.py             Serveris debesyje (JARVIS_ROLE=cloud) ir sinchronizacija su kompiuteriu
   run.py               Prižiūrėtojas: serveris + balsas viename lange, perleidimas nulūžus, savaiminis atnaujinimas
   updater.py           Atnaujinimas iš GitHub: git pull, paketai, testai, grąžinimas nepavykus
+  setup_wizard.py      Atsarginių kopijų ir Gmail nustatymas klausimais (nustatyti.bat)
   backup.py            Užšifruotos atsarginės kopijos (GitHub ar OneDrive) ir atkūrimas
 jarvis.bat             Paleidžia viską (python -m jarvis.run)
 install-shortcut.bat   JARVIS nuorodos su ikona: darbalaukis, Start meniu, Ctrl+Alt+J
@@ -503,7 +508,11 @@ Konsolės langas paleidžiamas sumažintas, matosi tik HUD. Jei Jarvis jau veiki
 
 ## Atsarginės kopijos
 
-Jarvis kasdien (`JARVIS_BACKUP_HOURS`, tik jei kas pasikeitė) išsaugo **užrašus, sąrašus, atmintį, priminimus, automatizacijas, televizoriaus raktą, veido ir balso atspaudus**, `config/*.json` ir `.env`. Viskas supakuojama ir **užšifruojama jūsų slaptažodžiu** (AES-256), tad net jei kas gautų failą, nieko neperskaitytų. Apsaugos nuotraukos ir atsisiųsti modeliai nekopijuojami. Nemokamai, du būdai (galima abu):
+Jarvis kasdien (`JARVIS_BACKUP_HOURS`, tik jei kas pasikeitė) išsaugo **užrašus, sąrašus, atmintį, priminimus, automatizacijas, televizoriaus raktą, veido ir balso atspaudus**, `config/*.json` ir `.env`. Viskas supakuojama ir **užšifruojama jūsų slaptažodžiu** (AES-256), tad net jei kas gautų failą, nieko neperskaitytų. Apsaugos nuotraukos ir atsisiųsti modeliai nekopijuojami. Nemokamai.
+
+**Greičiausia: paleiskite `nustatyti.bat`.** Jis sugalvoja slaptažodį, atidaro užpildytą GitHub puslapį, padaro pirmą kopiją, patikrina, ar ją pavyksta iššifruoti, tada prijungia Gmail ir perkrauna Jarvį. GitHub rakto dažniausiai nereikia: naudojamas tas pats prisijungimas, kuriuo `git` atnaujina Jarvį.
+
+Rankomis yra du būdai (galima abu):
 
 **A. Privati GitHub saugykla (rekomenduoju: matosi visos ankstesnės versijos).**
 1. [github.com/new](https://github.com/new): pavadinimas `jarvis-backup`, pažymėkite **Private**, *Create repository*.
@@ -850,7 +859,7 @@ Visos užklausos privalo turėti antraštę `Authorization: Bearer <JARVIS_TOKEN
 - **Žurnalas**: kiekviena komanda, įrankio iškvietimas, atsakymas ir nepavykęs prisijungimas rašomas į `logs/actions.jsonl`.
 - Įrankių ciklas apribotas iki 5 kartų vienai komandai.
 
-Modelis: `claude-opus-5-5` (keičiamas per `JARVIS_MODEL`). API režime, jei Claude atsisako atsakyti, API automatiškai pabando atsarginį modelį (`fallbacks: "default"`).
+Modelis: `claude-opus-5-6` (Claude plano režime) arba `claude-opus-5-5` (API režime); keičiamas per `JARVIS_MODEL`. API režime, jei Claude atsisako atsakyti, API automatiškai pabando atsarginį modelį (`fallbacks: "default"`).
 
 ## Testai
 

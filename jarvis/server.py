@@ -316,6 +316,7 @@ def create_app(
         toolbox = Toolbox(launcher, [], load_sites(settings.sites_file))
     doing = Activity()  # ką Jarvis dabar daro (balsu sakoma, kol laukiama atsakymo)
     dup_guard = DuplicateGuard()
+    command_source = {"last": VOICE_SOURCE}  # kas davė paskutinę komandą (kompiuterio balsas ar telefonas)
     voice = voice or VoiceService()
     log = log or ActionLog(settings.log_file)
     launcher = launcher or AppLauncher(load_allowlist(settings.apps_file))
@@ -440,6 +441,9 @@ def create_app(
             brain.status = lambda text: hub.publish("thinking", text)
         if hasattr(brain, "activity"):
             brain.activity = doing.set  # balso klientas pasako: „Ieškau internete.“
+        if hasattr(brain, "late"):
+            # Rezultatas pasakytas iškart, bet Claude po to dar ką nors atliko: praneša tam, kas davė komandą
+            brain.late = lambda text: daily.announcer.add(text, kind="late", only=command_source["last"])
     except AttributeError:
         pass
 
@@ -457,6 +461,7 @@ def create_app(
         leave_delay_s=settings.leave_after_min * 60,
     )
     automations.execute = run_automation_command
+    router.offers = automations
     if not in_cloud:  # automatizacijos (išėjimas iš namų, laikas) gyvena kompiuteryje
         router.automations = automations
         toolbox.extra.setdefault("automation", automations.tool())
@@ -484,8 +489,9 @@ def create_app(
         run_tool=run_offered_tool, now=daily.now, home=lambda: automations.presence.home,
         calendar=daily.google.calendar if daily.google is not None else None,
         tv_ready=lambda: bool(getattr(tv, "configured", False)), lead_min=settings.interest_lead_min,
-        enabled=settings.initiative, log=log,
+        enabled=settings.initiative, log=log, notes=notes, reminders=daily.reminders,
     )
+    notes.offer_reminder = initiative.offer_note
     toolbox.extra.setdefault("initiative", initiative.tool())
     router.early.append(initiative)
     if daily.google is not None:
@@ -621,7 +627,8 @@ def create_app(
             log.write("claude_error", text=text, error=type(exc).__name__, message=message)
             hub.publish("error", _explain(exc, message))
             raise HTTPException(status.HTTP_502_BAD_GATEWAY, _explain(exc, message)) from exc
-        log.write("reply", text=text, reply=reply.text, via=settings.brain, ms=round((time.monotonic() - started) * 1000))
+        log.write("reply", text=text, reply=reply.text, via=settings.brain, ms=round((time.monotonic() - started) * 1000),
+                  model=getattr(b, "answered_by", "") or settings.model)
         learned.observe(text, reply.actions)
         if announce:
             hub.publish("speaking", reply.text)
@@ -643,6 +650,7 @@ def create_app(
             return CommandOut(reply=out.reply if out else "", actions=[], duplicate=True,
                               lang=out.lang if out else None, interpret=out.interpret if out else None)
         out = None
+        command_source["last"] = source
         doing.reset()
         try:
             out = run_command(text, b, announce=source != VOICE_SOURCE)
