@@ -33,6 +33,9 @@ MIN_S = 0.4  # trumpiau nei tai – neįmanoma spręsti, praleidžiama
 # „Jarvis, …“ dingdavo be žodžio. Tokia frazė dar atpažįstama, bet priimama tik jei joje aiškiai
 # pasakytas „Jarvis“ (televizorius jo beveik niekada nesako). Žr. assistant.step_name.
 RESCUE_MARGIN = 0.25
+# Visai prie ribos (pvz. 0,39 prie 0,45): televizorius tiek beveik niekada nesurenka (logai: 0,0–0,27),
+# todėl užtenka, kad frazė prasidėtų „Jarvis“ ir turėtų komandą
+CLOSE_MARGIN = 0.12
 
 
 def _download(path: Path) -> None:
@@ -111,6 +114,10 @@ class SpeakerCheck:
     def near_owner(self) -> bool:
         """Ar ką tik atmesta frazė buvo netoli ribos (tyliai kalbantis savininkas, ne aiškiai kitas balsas)."""
         return 0.0 < self.last_gap <= RESCUE_MARGIN
+
+    def close_to_owner(self) -> bool:
+        """Ar ką tik atmesta frazė buvo visai prie ribos (žr. CLOSE_MARGIN)."""
+        return 0.0 < self.last_gap <= CLOSE_MARGIN
 
     def is_owner(self, audio: np.ndarray) -> bool:
         self.last_gap = 0.0

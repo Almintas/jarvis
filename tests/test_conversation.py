@@ -413,6 +413,28 @@ def test_quiet_voice_without_real_wake_word_is_ignored():
     assert a.api.commands == []
 
 
+class CloseOwner(NearOwner):
+    def close_to_owner(self):
+        return True
+
+
+def test_voice_just_below_limit_with_command_needs_no_second_check():
+    # Per muziką Whisper be užuominos vardo neišgirdo, bet balsas visai prie ribos (0,42 prie 0,45)
+    stt = PlainSTT("Jarvis, sustabdyk YouTube", plain=["Sustabdyk YouTube"])
+    a = assistant(loud(5) + quiet(30), stt, verifier=CloseOwner(False))
+    while a.mic.frames:
+        a.step_name()
+    assert a.api.commands == ["sustabdyk YouTube"]
+
+
+def test_voice_just_below_limit_without_command_still_checked():
+    stt = PlainSTT("Jarvis.", plain=["Tai va."])
+    a = assistant(loud(5) + quiet(30), stt, verifier=CloseOwner(False))
+    while a.mic.frames:
+        a.step_name()
+    assert a.api.commands == [] and a.api.states.count(("listening", "")) == 0
+
+
 def test_far_from_owner_voice_is_not_even_transcribed():
     stt = PlainSTT("Jarvis, paleisk Raid")
     a = assistant(loud(5) + quiet(30), stt, verifier=NearOwner(False, near=False))
@@ -528,6 +550,10 @@ def test_speaker_check_tells_how_far_below_limit(tmp_path):
     assert check.near_owner()
     check.last_gap = 0.4
     assert not check.near_owner()
+    check.last_gap = 0.1
+    assert check.close_to_owner()
+    check.last_gap = 0.2
+    assert check.near_owner() and not check.close_to_owner()
 
 
 def test_speaker_check_survives_model_errors(tmp_path):

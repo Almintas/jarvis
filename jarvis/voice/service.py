@@ -129,6 +129,10 @@ class VoiceService:
         """Ar paskutinė atmesta frazė buvo netoli savininko balso ribos (žr. speaker.RESCUE_MARGIN)."""
         return self._speaker is not None and self._speaker.near_owner()
 
+    def close_to_owner(self) -> bool:
+        """Ar paskutinė atmesta frazė buvo visai prie ribos (žr. speaker.CLOSE_MARGIN)."""
+        return self._speaker is not None and self._speaker.close_to_owner()
+
     def _voice(self):
         if self._tts is None:
             from .tts import make_tts

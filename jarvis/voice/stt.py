@@ -26,7 +26,10 @@ HOTWORDS = ("paleisk įjunk uždaryk išjunk atidaryk sustabdyk Raid Siurbikas s
 
 # Vardai, kuriuos Jarvis dažnai girdi (kanalai, komandos, paslaugos): be užuominos Whisper juos rašo
 # lietuviškai „kaip girdisi“ ir paieška tada nieko neranda
-NAMES = "Samoška Žalgiris Go3 Hapoel Makabi Armstrong Chrome Spotify Netflix Discord Steam Gmail"
+# Be sporto komandų: užuominoje „Žalgiris“ Whisper juo užrašydavo kitus žodžius („Jarvis, paleisk“ ->
+# „Žalgiris paleisk“, logai 12-23: prašymas „YouTube kompiuteryje“ -> „Žalgiris.“). Savus vardus – per
+# JARVIS_STT_HOTWORDS.
+NAMES = "Samoška Go3 Armstrong Chrome Spotify Netflix Discord Steam Gmail"
 MAX_HOTWORDS = 60  # užuomina dalijasi Whisper „atmintimi“ (~220 žodžių dalių) – per ilga trukdytų
 
 
@@ -198,7 +201,9 @@ def _plain(text: str) -> str:
     return " ".join(re.sub(r"[^a-z0-9]+", " ", text).split())
 
 
-_PROMPT_ECHOES = (_plain(PROMPT), _plain(PROMPT.replace("Jarvis", "")))
+# Ir atsarginė užuomina: logai 12-23 – „Klausimai apie kompiuterį, programas ir…“, kai nieko nepasakyta
+_PROMPT_ECHOES = (_plain(PROMPT), _plain(PROMPT.replace("Jarvis", "")), _plain(RETRY_PROMPT),
+                  *(_plain(part) for part in RETRY_PROMPT.split(". ")))
 
 
 def clean(text: str) -> str:
