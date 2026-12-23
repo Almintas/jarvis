@@ -121,11 +121,14 @@ def test_translator_reads_google_answer():
 # ---------- serveris ----------
 
 class FakeVoice(VoiceService):
-    def __init__(self, text="", lang="lt", owner=True, unprompted=None):
+    def __init__(self, text="", lang="lt", owner=True, unprompted=None, verified=False):
         super().__init__()
-        self.text, self.lang, self.owner = text, lang, owner
+        self.text, self.lang, self.owner, self.verified = text, lang, owner, verified
         self.unprompted = text if unprompted is None else unprompted
         self.spoken = []
+
+    def owner_verified(self):
+        return self.verified
 
     def confirm_wake(self, audio):
         from jarvis.voice.assistant import sounds_like_wake
@@ -209,6 +212,40 @@ def test_hear_ignores_name_suggested_only_by_whisper_prompt(make_client):
     c = make_client(voice=FakeVoice("Jarvis, paleisk Raid", unprompted="Džiarvis, paleisk Raid"))
     body = c.post("/hear", content=wav(loud(10)[0]), headers=headers).json()
     assert body["addressed"] is True and body["command"] == "paleisk Raid"
+
+
+def test_hear_trusts_verified_owner_voice_without_second_check(make_client):
+    headers = {**AUTH, "Content-Type": "audio/wav"}
+    # 12-23 12:38 „Hei Jarvis, paleisk siurblį“ atmestas, nors balsas tiko (0,69)
+    c = make_client(voice=FakeVoice("Hei Jarvis, paleisk siurblį.", unprompted="Hei, paleisk siurblį.",
+                                    verified=True))
+    body = c.post("/hear", content=wav(loud(10)[0]), headers=headers).json()
+    assert body["addressed"] is True and body["command"] == "paleisk siurblį."
+
+
+def test_speaker_check_marks_only_real_comparisons_as_verified():
+    from jarvis.voice.speaker import SpeakerCheck
+
+    class Always(SpeakerCheck):
+        active = True
+
+        def score(self, audio):
+            return 0.69
+
+    check = Always("nėra.npy")
+    assert check.is_owner(np.zeros(16000 * 2, dtype=np.int16)) and check.verified
+    assert check.is_owner(np.zeros(1000, dtype=np.int16)) and not check.verified  # per trumpa – tik praleista
+
+
+def test_voice_service_warm_up_loads_whisper_once():
+    loads = []
+
+    class Stub(VoiceService):
+        def _whisper(self):
+            loads.append(1)
+
+    Stub().warm_up()
+    assert loads == [1]
 
 
 @pytest.mark.parametrize("text, ok", [

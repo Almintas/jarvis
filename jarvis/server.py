@@ -685,7 +685,10 @@ def create_app(
         if not await run_in_threadpool(voice.is_owner, audio):
             log.write("not_owner", text=text, source=source_of(request))
             return HearOut(text=text, addressed=False, command="", owner=False)
-        if command is not None and not follow_up and not await run_in_threadpool(voice.confirm_wake, audio):
+        # Antra patikra reikalinga tik kai balso patikra neįjungta: savininko balsas (pvz. 0,69) jau įrodo, kad
+        # tai ne triukšmas ar TV, o patikra be užuominos kartais atmesdavo tikrą „Hei Jarvis“
+        if (command is not None and not follow_up and not voice.owner_verified()
+                and not await run_in_threadpool(voice.confirm_wake, audio)):
             # „Jarvis“ girdisi tik su užuomina: tikriausiai triukšmas ar TV, ne kvietimas
             log.write("hear_rejected", text=text, source=source_of(request))
             return HearOut(text=text, addressed=False, command="")
@@ -1028,6 +1031,7 @@ def create_app(
     app.state.automations = automations
     app.state.personality = personality
     app.state.faces = faces
+    app.state.voice = voice
     app.state.greeter = greeter
     app.state.dashboard = dashboard
     app.state.backup = backup
@@ -1058,8 +1062,11 @@ def main() -> None:
     logging.config.dictConfig(log_config)
     logfile.catch_crashes()
     settings = load_settings()
+    app = create_app(settings)
+    # Whisper įkeliamas iškart, ne per pirmą telefono „Jarvis“ (tada pirmas kvietimas užtrukdavo ~15 s)
+    threading.Thread(target=app.state.voice.warm_up, name="jarvis-whisper-warmup", daemon=True).start()
     # HUD laiko atvirą /events ryšį: be ribos uvicorn jo laukdavo, kol prižiūrėtojas po 15 s procesą nužudydavo
-    uvicorn.run(create_app(settings), host=settings.host, port=settings.port, log_config=log_config,
+    uvicorn.run(app, host=settings.host, port=settings.port, log_config=log_config,
                 timeout_graceful_shutdown=2)
 
 

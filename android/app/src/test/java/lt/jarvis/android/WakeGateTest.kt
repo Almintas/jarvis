@@ -50,6 +50,16 @@ class WakeGateTest {
     }
 
     @Test
+    fun talkingInTheRoomDoesNotRaiseNoiseToSpeechLevel() {
+        val gate = WakeGate()
+        // 5 s: pusė laiko kalba (1200), tarp žodžių tylu (150) – triukšmas lieka tylos lygio
+        repeat(64) { gate.feed(0.0f, if (it % 2 == 0) 1200.0 else 150.0, 0.5f) }
+        assertTrue(gate.noise < 300.0)
+        gate.feed(0.7f, 700.0, 0.5f)
+        assertTrue(gate.feed(0.8f, 700.0, 0.5f)) // įprastas balsas, ne riksmas
+    }
+
+    @Test
     fun wakeLogKeepsNewestFirstAndLimitsSize() {
         var log = ""
         repeat(5) { log = WakeLog.append(log, "e$it", max = 3) }

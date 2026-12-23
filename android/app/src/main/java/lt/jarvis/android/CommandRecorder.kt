@@ -49,7 +49,7 @@ class CommandRecorder(noiseFloor: Double, private val noSpeechChunks: Int = NO_S
         const val NO_SPEECH_CHUNKS = 50 // 4 s nieko nepasakius – atšaukiama
         private const val MAX_CHUNKS = 125 // ilgiausia komanda 10 s
         private const val MIN_SPEECH_CHUNKS = 3
-        private const val MIN_SPEECH_RMS = 600.0
+        private const val MIN_SPEECH_RMS = 450.0 // buvo 600: per atstumą komanda kartais nepradėdavo
         const val SPEECH_RATIO = 2.5
 
         fun rms(chunk: ShortArray): Double {

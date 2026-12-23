@@ -608,8 +608,8 @@ class JarvisService : Service() {
      */
     private fun hearPhrase(phrase: ShortArray, tones: ToneGenerator) {
         if (System.currentTimeMillis() < serverDownUntil) return
-        // Jei serveris lėtas, eilė neauga: ne daugiau kaip viena frazė laukia
-        if (pendingPhrases.incrementAndGet() > 2) {
+        // Jei serveris lėtas, eilė neauga (bet „Hei Jarvis“ po triukšmo frazės neišmetamas)
+        if (pendingPhrases.incrementAndGet() > MAX_PENDING_PHRASES) {
             pendingPhrases.decrementAndGet()
             return
         }
@@ -1255,6 +1255,7 @@ class JarvisService : Service() {
         private const val HOME_SYNC_MS = 30 * 60_000L
         // Pertraukimas kalbant: „Hey Jarvis“ tikimybė bent tokia (net jei pažadinimo slenkstis žemesnis)
         private const val BARGE_MIN_SCORE = 0.6f
+        private const val MAX_PENDING_PHRASES = 4
         // Dažnos frazės be kompiuterio: įgarsinamos Gemini iš anksto, kol kompiuteris dar pasiekiamas
         private val OFFLINE_PHRASES: List<String>
             get() = Thinking.ALL + listOf("Laikmatis baigėsi.", HomeRemote.AWAY,

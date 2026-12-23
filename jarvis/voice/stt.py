@@ -129,8 +129,8 @@ class WhisperSTT:
         )
         return " ".join(s.text for s in segments if s.no_speech_prob < 0.6)
 
-    def _run_lang(self, samples: np.ndarray, language: str) -> str:
-        segments, _ = self._model.transcribe(samples, language=language, beam_size=self.beam_size,
+    def _run_lang(self, samples: np.ndarray, language: str, beam_size: int | None = None) -> str:
+        segments, _ = self._model.transcribe(samples, language=language, beam_size=beam_size or self.beam_size,
                                              vad_filter=True, condition_on_previous_text=False)
         return " ".join(s.text for s in segments if s.no_speech_prob < 0.6)
 
@@ -139,14 +139,15 @@ class WhisperSTT:
         Ja tikrinama, ar „Jarvis“ tikrai pasakytas, o ne „pasufleruotas“ užuominos triukšme."""
         if audio.size == 0:
             return ""
-        samples = audio.astype(np.float32) / 32768.0
+        # „Jarvis“ būna frazės pradžioje: užtenka pirmų 2,5 s ir beam 1, kad pažadinimas nevėluotų
+        samples = audio[: int(SAMPLE_RATE * 2.5)].astype(np.float32) / 32768.0
         try:
-            return clean(self._run_lang(samples, "lt"))
+            return clean(self._run_lang(samples, "lt", beam_size=1))
         except Exception as exc:
             if self.device == "cpu":
                 raise
             self._fallback_to_cpu(exc)
-            return clean(self._run_lang(samples, "lt"))
+            return clean(self._run_lang(samples, "lt", beam_size=1))
 
     def _pick_language(self, samples: np.ndarray, langs: tuple[str, ...]) -> str:
         """Kuria iš `langs` kalbama (gyvas vertimas: lietuvių ar pašnekovo kalba)."""
