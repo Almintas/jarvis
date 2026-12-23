@@ -314,7 +314,7 @@ def test_user_command_searches_even_if_hud_just_did(tmp_path):
         v.state()  # HUD
     assert len(scans) == 1
     online["ip"] = "192.168.1.9"
-    now[0] += 60
+    now[0] += 30
     with pytest.raises(Unreachable):
         v.state()  # HUD per dažnai neieško
     assert len(scans) == 1
@@ -363,3 +363,29 @@ def test_watcher_tells_when_awaited_vacuum_is_back(tmp_path):
 def test_vacuum_match_one_command_only(text, action):
     found = Vacuum("192.168.1.2", DEVICE_TOKEN).match(text)
     assert found == (("vacuum", {"action": action}) if action else None)
+
+
+def test_missing_vacuum_found_without_any_command(tmp_path):
+    """„Jei mato, kad siurblio nėra, tegul jį suranda iškart“ – fone, be vartotojo komandos."""
+    from jarvis.reminders import Announcer
+    from jarvis.vacuum import VacuumWatcher
+
+    v, now, online, scans = _moved_vacuum(tmp_path)
+    watcher = VacuumWatcher(v, Announcer(), clock=lambda: now[0])
+    online["ip"] = "192.168.1.2"
+    watcher.tick()
+    online["ip"] = "192.168.1.9"  # maršrutizatorius davė kitą adresą
+    now[0] += 61
+    watcher.tick()  # pirmas nepavykęs tikrinimas pats suranda
+    assert v.ip == "192.168.1.9" and len(scans) == 1
+
+    online["ip"] = None  # išjungtas: pusvalandį ieškoma kas minutę, vėliau retai
+    for _ in range(90):
+        now[0] += 61
+        watcher.tick()
+    assert 30 <= len(scans) <= 42
+    online["ip"] = "192.168.1.12"
+    for _ in range(11):
+        now[0] += 61
+        watcher.tick()
+    assert v.ip == "192.168.1.12"

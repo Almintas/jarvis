@@ -45,9 +45,9 @@ class Unreachable(ToolError):
 
 
 HELLO = bytes.fromhex("21310020" + "ff" * 28)
+# Siurbliui dingus ieškoma iškart, pirmą pusvalandį – kas minutę, vėliau (matyt, jis išjungtas) – kas 10 min.
 REDISCOVER_EVERY_S = 10 * 60
-# Po nepavykusios vartotojo komandos (siurblys ką tik įjungtas ir dar jungiasi prie Wi-Fi) fone ieškome dažniau
-WAITING_EVERY_S = 60
+MISSING_EVERY_S = 60
 WAITING_FOR_S = 30 * 60
 NOT_FOUND = ("Siurblys neatsako, o paieškojęs visame namų tinkle jo neradau. Greičiausiai jis išjungtas arba dar "
              "neprisijungė prie Wi-Fi. Kai tik atsiras, pranešiu.")
@@ -320,7 +320,8 @@ class Vacuum:
                 pass
         self._configured_ip = ip.strip()
         self.clock = time.monotonic
-        self._searched_at = -1e9  # fono tikrinimas kas 5 min. neturi kas kartą skenuoti viso tinklo
+        self._searched_at = -1e9  # fono tikrinimas neturi kas kartą skenuoti viso tinklo
+        self._missing_since: float | None = None  # nuo kada siurblys neatsako
         self._search_lock = threading.Lock()
         self._user = threading.local()  # .search – ši gija vykdo vartotojo komandą, todėl ieškoti galima iškart
         self.on_command: Callable[[], None] | None = None  # stebėtojas tada patikrina siurblį greičiau
@@ -347,18 +348,30 @@ class Vacuum:
         """Kaip Miio.send, bet jei siurblys neatsako – suranda jį tinkle (naujas IP) ir bando dar kartą."""
         ip = self.ip
         try:
-            return self.client.send(method, params)
+            result = self.client.send(method, params)
+            self._missing_since = None
+            return result
         except Unreachable:
+            if self._missing_since is None:  # ką tik dingo – ieškome iškart, nelaukdami komandos
+                self._missing_since, self._searched_at = self.clock(), -1e9
             force = getattr(self._user, "search", False)
             self._user.search = False  # viena komanda – viena paieška
             if not self.token or not self.rediscover(force=force, tried=ip):
                 raise
-        return self.client.send(method, params)
+        result = self.client.send(method, params)
+        self._missing_since = None
+        return result
 
     @property
     def waiting(self) -> bool:
         """Vartotojo komanda neseniai nepavyko, nes siurblio nebuvo tinkle."""
         return self.clock() < self._waiting_until
+
+    @property
+    def searching(self) -> bool:
+        """Ar siurblio dabar ieškome dažnai (ką tik dingo arba jo laukia vartotojas)."""
+        since = self._missing_since
+        return self.waiting or (since is not None and self.clock() - since < WAITING_FOR_S)
 
     def rediscover(self, force: bool = False, tried: str | None = None) -> bool:
         """Ieško siurblio tinkle: kuris Xiaomi įrenginys atsako mūsų tokenu. Rastą IP įsimena.
@@ -368,7 +381,7 @@ class Vacuum:
         with self._search_lock:
             if tried is not None and tried != self.ip:
                 return True  # kol laukėme, kita gija jau rado naują adresą
-            every = WAITING_EVERY_S if self.waiting else REDISCOVER_EVERY_S
+            every = MISSING_EVERY_S if self.searching else REDISCOVER_EVERY_S
             if not force and self.clock() - self._searched_at < every:
                 return False
             return self._search()
@@ -593,9 +606,9 @@ DOCKED = {"kraunasi bazėje", "stovi bazėje, pilnai įkrautas"}
 
 class VacuumWatcher:
     """Fone stebi siurblį ir praneša (balsu ir į telefoną), kai jis baigia valyti arba įstringa.
-    Kol valo, tikrinama kas minutę, kitaip kas 5 minutes (kad nekankintume siurblio tinkle)."""
+    Tikrinama kas minutę, todėl pastebima ir tai, kad jis dingo iš tinklo ar gavo kitą adresą."""
 
-    def __init__(self, vacuum: Vacuum, announcer, clock=time.monotonic, busy_s: float = 60, idle_s: float = 300):
+    def __init__(self, vacuum: Vacuum, announcer, clock=time.monotonic, busy_s: float = 60, idle_s: float = 60):
         self.vacuum = vacuum
         self.announcer = announcer
         self.clock = clock
@@ -617,7 +630,7 @@ class VacuumWatcher:
             state, battery = self.vacuum.state()
         except (ToolError, MiioError, OSError) as exc:
             log.debug("Siurblys nepasiekiamas: %s", exc)
-            self._next = self.clock() + (self.busy_s if self.vacuum.waiting else self.idle_s)
+            self._next = self.clock() + (self.busy_s if self.vacuum.searching else self.idle_s)
             return
         if waited and self.vacuum.found_again():
             self.announcer.add(f"{self.vacuum.name} vėl prisijungė. Pasakyk, jei jį paleisti.", kind="vacuum")

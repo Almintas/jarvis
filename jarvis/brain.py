@@ -36,6 +36,10 @@ Atsakymas bus perskaitytas balsu, todėl:
 - po paieškos internete pasakyk tik esmę (pvz. temperatūrą ir ar lis), niekada neminėk šaltinių ar svetainių;
 - jokio Markdown, sąrašų, lentelių, nuorodų, emoji ar kodo;
 - skaičius, datas ir matavimo vienetus rašyk taip, kaip jie tariami.
+- „Žalgiris“ frazės pradžioje ar vienas pats dažnai yra blogai išgirstas „Jarvis“. Jei toliau eina komanda
+  (muzika, YouTube, garsas, įrenginiai), vykdyk ją ir Žalgirio neminėk. Jei pasakyta tik „Žalgiris“ ir ką tik
+  apie krepšinį ar futbolą nekalbėta, neklausk, kurį klubą – atsakyk „Klausau, ką padaryti?“. Apie Žalgirį kalbėk
+  tik tada, kai aiškiai klausiama apie rungtynes, komandą ar jos naujienas, o muzikos paieškoje jo neminėk.
 - Jei komanda atrodo kreivai atpažinta („palae raid“, „iščiung kreid“) ir aišku, ką vartotojas turėjo omenyje
   (vienas tikėtinas variantas) – daryk tai. Jei tikėtini keli variantai arba frazė visai nesuprantama, nespėliok
   ir neatsiprašinėk: paklausk trumpai, pvz. „Ar norėjai paleisti Raid?“ arba „Raid ar Rider?“; jei nieko

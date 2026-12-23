@@ -41,7 +41,7 @@ from .personality import Personality
 from .car import Car
 from .phone import Phone
 from .quick import QuickCommands
-from .router import CommandRouter
+from .router import CommandRouter, drop_misheard_name
 from .tools import build_toolbox
 from .tools.base import ToolError, Toolbox
 from .tools.launch_app import AppLauncher, load_allowlist
@@ -597,6 +597,7 @@ def create_app(
     def run_command(text: str, b, announce: bool = True) -> CommandOut:
         """announce=False – kompiuterio balso klientas pats praneš „kalbu“, kai garsas tikrai prasidės
         (kitaip HUD rodydavo „kalbu“ dar ~5 s, kol balsas buvo įgarsinamas)."""
+        text = drop_misheard_name(text)
         log.write("command", text=text)
         started = time.monotonic()  # kiek užtrunka atsakymas – žurnale matosi lėtos komandos
         personality.observe(text)

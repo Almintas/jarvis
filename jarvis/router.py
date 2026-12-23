@@ -27,6 +27,8 @@ CLOSE_VERBS = {
     "baik", "baikite", "stabdyk", "sustabdyk", "close", "quit", "exit", "kill",
     "isciunk", "isciung",  # taip Whisper kartais užrašo „išjunk“
 }
+SOUND_VERBS = {"grok", "pagrok", "leisk", "uzleisk", "pagarsink", "patildyk", "patylink", "pritildyk", "nutildyk",
+               "nustatyk", "padaryk", "pakeisk", "pristabdyk", "tesk"}
 # Whisper „įjunk“ dažnai užrašo kaip „išjunk“. Jei „išjunk X“, o X neveikia, vartotojas beveik visada
 # norėjo jį įjungti, todėl paleidžiame (o „uždaryk X“ lieka tik uždarymu).
 MISHEARD_ON_VERBS = {"isjunk", "isjunkite", "isjungti", "isciunk", "isciung"}
@@ -42,6 +44,16 @@ def normalize(text: str) -> str:
     text = unicodedata.normalize("NFKD", text.lower())
     text = "".join(c for c in text if not unicodedata.combining(c))
     return " ".join(re.sub(r"[^a-z0-9]+", " ", text).split())
+
+
+def drop_misheard_name(text: str) -> str:
+    """„Žalgiris paleisk muziką“ -> „paleisk muziką“: „Jarvis“ kartais išgirstamas kaip „Žalgiris“ (logai).
+    Tik kai po vardo iškart eina komandos veiksmažodis; „Žalgiris žais su kuo?“ nekeičiama."""
+    head, _, rest = text.strip().partition(" ")
+    words = normalize(rest).split()
+    if normalize(head) == "zalgiris" and words and words[0] in LAUNCH_VERBS | CLOSE_VERBS | SOUND_VERBS:
+        return rest.strip()
+    return text
 
 
 def _closest(word: str, options) -> str | None:

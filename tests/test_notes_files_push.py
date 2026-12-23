@@ -183,7 +183,7 @@ def test_notify_endpoint(tmp_path):
 
 class FakeVacuum:
     configured = True
-    waiting = False
+    waiting = searching = False
     name = "Siurbikas"
 
     def __init__(self):
