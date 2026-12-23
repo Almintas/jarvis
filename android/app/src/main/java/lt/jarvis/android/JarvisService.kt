@@ -185,7 +185,8 @@ class JarvisService : Service() {
             .apply { acquire() }
         audioThread = Thread({ audioLoop() }, "jarvis-audio").apply { start() }
         monitorTask?.cancel(false)
-        monitorTask = monitor.scheduleWithFixedDelay({ checkLaptop() }, 30, 30, TimeUnit.SECONDS)
+        // Kompiuteris tikrinamas fone: klausymas prasideda iškart, nelaukiant /health ir sinchronizavimo
+        monitorTask = monitor.scheduleWithFixedDelay({ checkLaptop() }, 0, LAPTOP_CHECK_S, TimeUnit.SECONDS)
         phoneSyncTask?.cancel(false)
         phoneSyncTask = monitor.scheduleWithFixedDelay({ syncPhone() }, 5, 15, TimeUnit.SECONDS)
         presenceTask?.cancel(false)
@@ -363,7 +364,14 @@ class JarvisService : Service() {
 
     /** Patikrina, ar kompiuterio serveris pasiekiamas, ir prireikus perjungia režimą. */
     private fun checkLaptop() {
-        val online = prefs.isConfigured && runCatching { JarvisApi(prefs.serverUrl, prefs.token).health() }.isSuccess
+        fun ping() = prefs.isConfigured && runCatching { JarvisApi(prefs.serverUrl, prefs.token).health() }.isSuccess
+        var online = ping()
+        if (!online && laptopOnline && prefs.isConfigured) {
+            // Vienas nepavykęs kartas (užimtas Whisper, Wi-Fi trūkčiojimas) dar nereiškia, kad kompiuteris išjungtas:
+            // anksčiau telefonas iškart pereidavo į „Hey Jarvis“ ir „Jarvis“ nebeveikdavo
+            Thread.sleep(3_000)
+            online = ping()
+        }
         setLaptop(online)
         checkCloud(online)
         if (online && System.currentTimeMillis() - homeSyncedAt > HOME_SYNC_MS) syncHome()
@@ -431,6 +439,7 @@ class JarvisService : Service() {
     private fun setLaptop(online: Boolean) {
         val changed = laptopOnline != online
         laptopOnline = online
+        if (prefs.laptopWasOnline != online) prefs.laptopWasOnline = online
         JarvisStatus.update { it.copy(laptop = online) }
         if (!changed) return
         Log.i(TAG, if (online) "Kompiuteris pasiekiamas" else "Kompiuteris nepasiekiamas: veikiu telefone")
@@ -443,6 +452,11 @@ class JarvisService : Service() {
         // Režime „Jarvis“ vardą atpažįsta kompiuteris, todėl be jo klausomasi „Hey Jarvis“ telefone
         if (prefs.wakeMode == Prefs.WAKE_NAME && running.get()) reload.set(true)
         if (running.get() && JarvisStatus.state.value.phase == Phase.WAITING) setPhase(Phase.WAITING)
+    }
+
+    /** Užklausa kompiuteriui nepavyko: patikriname dar kartą fone, o ne iškart keičiame režimą. */
+    private fun laptopMaybeLost() {
+        runCatching { monitor.execute { checkLaptop() } }
     }
 
     private fun stopListening() {
@@ -471,7 +485,9 @@ class JarvisService : Service() {
     @SuppressLint("MissingPermission") // leidimas patikrinamas MainActivity prieš paleidžiant
     private fun audioLoop() {
         try {
-            checkLaptop()
+            // Paskutinė žinoma būsena: režimas „Jarvis“ veikia iškart, jei kompiuteris ką tik buvo pasiekiamas
+            laptopOnline = prefs.isConfigured && prefs.laptopWasOnline
+            JarvisStatus.update { it.copy(laptop = laptopOnline) }
             do {
                 reload.set(false)
                 listenLoop()
@@ -608,8 +624,8 @@ class JarvisService : Service() {
      */
     private fun hearPhrase(phrase: ShortArray, tones: ToneGenerator) {
         if (System.currentTimeMillis() < serverDownUntil) return
-        // Jei serveris lėtas, eilė neauga: ne daugiau kaip viena frazė laukia
-        if (pendingPhrases.incrementAndGet() > 2) {
+        // Jei serveris lėtas, eilė neauga (bet „Hei Jarvis“ po triukšmo frazės neišmetamas)
+        if (pendingPhrases.incrementAndGet() > MAX_PENDING_PHRASES) {
             pendingPhrases.decrementAndGet()
             return
         }
@@ -624,7 +640,7 @@ class JarvisService : Service() {
                     Log.w(TAG, "hear", e)
                     // Serveris nepasiekiamas: kurį laiką nesiunčiame, kad neeikvotume baterijos
                     serverDownUntil = System.currentTimeMillis() + 15_000
-                    if (isUnreachable(e)) setLaptop(false) else fail(e.message ?: e.toString())
+                    if (isUnreachable(e)) laptopMaybeLost() else fail(e.message ?: e.toString())
                     return@execute
                 }
                 if (JarvisStatus.state.value.error.isNotEmpty()) JarvisStatus.update { it.copy(error = "") }
@@ -648,7 +664,7 @@ class JarvisService : Service() {
                         Log.e(TAG, "command", e)
                         if (isUnreachable(e)) {
                             // Kompiuteris dingo tarp atpažinimo ir komandos: atsako telefonas
-                            setLaptop(false)
+                            laptopMaybeLost()
                             more = respondOnPhone(heard.command)
                         } else {
                             tones.startTone(ToneGenerator.TONE_PROP_NACK, 300)
@@ -954,7 +970,7 @@ class JarvisService : Service() {
             } catch (e: Exception) {
                 Log.w(TAG, "interpret", e)
                 if (isUnreachable(e)) {
-                    setLaptop(false)
+                    laptopMaybeLost()
                     speakOnPhone("Kompiuteris nepasiekiamas, vertimą baigiu.")
                     break
                 }
@@ -1100,7 +1116,7 @@ class JarvisService : Service() {
             tones.startTone(ToneGenerator.TONE_PROP_NACK, 300)
             if (isUnreachable(e)) {
                 // Įrašas jau padarytas kompiuterio Whisper'iui, todėl paprašome pakartoti telefonui
-                setLaptop(false)
+                laptopMaybeLost()
                 speakOnPhone("Kompiuteris nepasiekiamas. Pakartokite, atsakysiu iš telefono.")
             } else {
                 JarvisStatus.update { it.copy(error = e.message ?: e.toString()) }
@@ -1255,6 +1271,8 @@ class JarvisService : Service() {
         private const val HOME_SYNC_MS = 30 * 60_000L
         // Pertraukimas kalbant: „Hey Jarvis“ tikimybė bent tokia (net jei pažadinimo slenkstis žemesnis)
         private const val BARGE_MIN_SCORE = 0.6f
+        private const val MAX_PENDING_PHRASES = 4
+        private const val LAPTOP_CHECK_S = 20L
         // Dažnos frazės be kompiuterio: įgarsinamos Gemini iš anksto, kol kompiuteris dar pasiekiamas
         private val OFFLINE_PHRASES: List<String>
             get() = Thinking.ALL + listOf("Laikmatis baigėsi.", HomeRemote.AWAY,

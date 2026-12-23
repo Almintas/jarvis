@@ -101,12 +101,29 @@ class VoiceService:
 
             vs = self._settings()
             self._speaker = SpeakerCheck(vs.voiceprint, vs.speaker_threshold, vs.speaker_check)
+        self._verified = False
         if not self._speaker.active:
             return True
         try:
-            return self._speaker.is_owner(audio)
+            ok = self._speaker.is_owner(audio)
+            self._verified = ok and getattr(self._speaker, "verified", False)
+            return ok
         except ImportError:  # sherpa-onnx neįdiegtas – patikra praleidžiama
             return True
+
+    def owner_verified(self) -> bool:
+        """Ar paskutinė [is_owner] frazė tikrai patikrinta pagal įrašytą balsą (ne tik praleista)."""
+        return getattr(self, "_verified", False)
+
+    def warm_up(self) -> None:
+        """Įkelia Whisper fone paleidus serverį, kad pirmas kvietimas nelauktų modelio."""
+        try:
+            with self._lock:
+                self._whisper()
+        except Exception as exc:  # be balso paketų serveris veikia ir toliau
+            import logging
+
+            logging.getLogger("jarvis.voice").info("Whisper iš anksto neįkeltas: %s", exc)
 
     def near_owner(self) -> bool:
         """Ar paskutinė atmesta frazė buvo netoli savininko balso ribos (žr. speaker.RESCUE_MARGIN)."""

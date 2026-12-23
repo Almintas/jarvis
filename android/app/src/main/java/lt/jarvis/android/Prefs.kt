@@ -181,6 +181,11 @@ class Prefs(context: Context) {
     val canRun: Boolean
         get() = true
 
+    /** Ar kompiuteris buvo pasiekiamas paskutinį kartą (kad įjungus klausymą režimas „Jarvis“ veiktų iškart). */
+    var laptopWasOnline: Boolean
+        get() = sp.getBoolean("laptop_was_online", false)
+        set(v) = sp.edit().putBoolean("laptop_was_online", v).apply()
+
     companion object {
         const val WAKE_NAME = "name"
         const val WAKE_HEY = "hey"

@@ -121,6 +121,7 @@ class SpeakerCheck:
 
     def is_owner(self, audio: np.ndarray) -> bool:
         self.last_gap = 0.0
+        self.verified = False  # True tik kai balsas iš tikrųjų palygintas ir tiko
         if not self.active or audio.size < MIN_S * SAMPLE_RATE:
             return True
         try:
@@ -135,10 +136,12 @@ class SpeakerCheck:
             best = self.best_window(audio)
             if best >= limit:
                 log.info("Balsas: visa frazė %.2f, bet jos dalis %.2f (riba %.2f) – savininkas", score, best, limit)
+                self.verified = True
                 return True
         if not ok:
             self.last_gap = limit - score
         log.info("Balsas: %.2f (riba %.2f) – %s", score, limit, "savininkas" if ok else "ne savininkas, ignoruoju")
+        self.verified = ok
         return ok
 
     def best_window(self, audio: np.ndarray) -> float:
