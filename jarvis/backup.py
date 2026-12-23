@@ -49,7 +49,7 @@ KEEP_FILES = 30
 MAX_FILE_MB = 20
 # Ko nekopijuoti iš data/: apsaugos nuotraukos, modeliai (atsisiunčiami iš naujo), pačios kopijų ir atnaujinimų būsenos
 SKIP_DIRS = {"security", "models", "__pycache__"}
-SKIP_FILES = {STATE_FILE, "update_state.json", "update_request"}
+SKIP_FILES = {STATE_FILE, "update_state.json", "update_request", "restart_request"}
 ANNOUNCE_ERROR_EVERY_S = 24 * 3600
 
 
