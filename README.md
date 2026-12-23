@@ -183,6 +183,7 @@ Skaičiuojami tik „Pagrindiniai“ laiškai (be reklamų ir socialinių tinkl�
 | „sustabdyk siurblį“, „pristabdyk siurblį“ | Sustoja |
 | „siurbly, grįžk į bazę“, „grąžink siurblį į bazę“ | Grįžta krautis |
 | „kiek siurblio baterijos“, „ką veikia siurblys“ | Būsena ir baterija |
+| „surask siurblį“ | Suranda siurblį namų tinkle, jei pasikeitė jo adresas |
 
 Jarvis siurblį valdo tiesiai namų Wi-Fi tinkle (Xiaomi miio protokolu), be debesies ir nemokamai, todėl kompiuteris turi būti tame pačiame tinkle kaip siurblys. Telefonas siurblį ir televizorių valdo ir be kompiuterio, kai yra namų Wi-Fi: nustatymus jis pasiima iš kompiuterio pats (`GET /home/devices`). Kokias komandas supranta jūsų modelis, Jarvis sužino pats iš viešos Xiaomi specifikacijos ([miot-spec.org](https://miot-spec.org)) pirmą kartą ir išsaugo `data/vacuum_spec.json`.
 
@@ -197,7 +198,7 @@ Jarvis siurblį valdo tiesiai namų Wi-Fi tinkle (Xiaomi miio protokolu), be deb
    ```
 5. Perkraukite serverį ir sakykite „Jarvis, kiek siurblio baterijos?“.
 
-- Jei maršrutizatorius siurbliui duoda kitą IP, Jarvis jį suranda pats: paklausia visų Xiaomi įrenginių tinkle (UDP 54321), kuris atsako jūsų tokenu, ir naują adresą įsimena `data/vacuum.json` (ieško ne dažniau kaip kas 10 min.). Kad to visai nereikėtų, maršrutizatoriuje siurbliui galima priskirti pastovų adresą (DHCP reservation).
+- Jei maršrutizatorius siurbliui duoda kitą IP, Jarvis jį suranda pats: paklausia visų Xiaomi įrenginių tinkle (UDP 54321), kuris atsako jūsų tokenu, ir naują adresą įsimena `data/vacuum.json` (gavęs jūsų komandą ieško iškart, fone – ne dažniau kaip kas 10 min.; galima ir paprašyti: „surask siurblį“). Jei siurblio tinkle nėra, Jarvis tai pasako ir praneša, kai jis vėl prisijungia. Kad to visai nereikėtų, maršrutizatoriuje siurbliui galima priskirti pastovų adresą (DHCP reservation).
 - Tokenas pasikeičia tik iš naujo susiejus siurblį su Xiaomi Home programėle. Tada jį ištraukite dar kartą.
 - Slaptažodis naudojamas tik jūsų kompiuteryje veikiančiame įrankyje, Jarvis jo nežino ir nesaugo.
 

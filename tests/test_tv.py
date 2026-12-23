@@ -875,3 +875,38 @@ def test_look_black_screenshot_means_app_blocks_capture(tmp_path):
     buf = io.BytesIO()
     Image.new("RGB", (960, 540), (200, 30, 30)).save(buf, "JPEG")
     assert tv.run("look").image
+
+
+def test_power_on_says_when_tv_did_not_wake(tmp_path):
+    """Logai, gruodžio 20 d.: du kartus „Įjungiu televizorių“, o televizorius liko išjungtas ir Jarvis tylėjo."""
+    from jarvis.reminders import Announcer
+
+    fake = FakeTv(online=False)
+    tv, _, woken = make_tv(tmp_path, fake, mac="A8:23:FE:12:34:56")
+    said, jobs = [], []
+    tv.announcer = Announcer()
+    tv.announcer.listeners.append(lambda item: said.append(item["text"]))
+    tv.background = jobs.append
+    assert tv.run("on") == "Įjungiu televizorių."  # atsako iškart, tikrina fone
+    jobs.pop()()
+    assert len(woken) > 2 and len(said) == 1 and "neįsijungė" in said[0]
+    fake.online = True
+    tv.run("on")
+    jobs.pop()()
+    assert len(said) == 1
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("pritildyk televizorių iki aštuonių", ("set_volume", 8)),
+    ("pagarsink televizorių iki 20", ("set_volume", 20)),
+    ("pritildyk televizorių", ("volume_down", 0)),
+    ("televizorius garsiau per penkis", ("volume_up", 5)),
+    ("pritildyk televizorių keštuonių", None),  # logai: norėta „iki aštuonių“, o tik truputį pritildė
+    ("kitas kanalas per televizorių", ("channel_up", 0)),
+    ("televizoriuje įjunk ankstesnį kanalą", ("channel_down", 0)),
+    ("Paiku ir dabar pasirink viršuje TV ir junk BTV kanalą", None),  # logai: perjungė „kitą kanalą“
+    ("įjunk penktą kanalą per televizorių", None),
+])
+def test_volume_level_and_named_channels(text, expected):
+    found = LgTv("192.168.1.5").match(text)
+    assert (found and (found[1]["action"], found[1]["amount"])) == expected

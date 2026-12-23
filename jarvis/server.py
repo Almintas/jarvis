@@ -348,6 +348,8 @@ def create_app(
                     settings.data_dir or settings.log_file.parent / "data", settings.tv_kind,
                     accounts=settings.tv_youtube_accounts, go3_profiles=settings.tv_go3_profiles,
                     go3_channels=settings.tv_go3_channels)
+    if isinstance(tv, LgTv):
+        tv.announcer = daily.announcer  # „Televizorius neįsijungė“, jei į įjungimo signalą neatsiliepia
     data_dir = settings.data_dir or settings.log_file.parent / "data"
     if not in_cloud and settings.tv_ip and isinstance(tv, LgTv) and tv.player is None and \
             os.environ.get("JARVIS_TV_YOUTUBE_LINK", "1").strip().lower() not in ("0", "ne", "false"):
@@ -409,6 +411,7 @@ def create_app(
     if settings.ntfy_topic:
         daily.announcer.listeners.append(Ntfy(settings.ntfy_topic, settings.ntfy_server, parse_kinds(settings.ntfy_kinds)))
     vacuum_watch = VacuumWatcher(vacuum, daily.announcer)
+    vacuum.on_command = vacuum_watch.poke
     # Durų skambutis per Home Assistant: „Kažkas skambina į duris.“ + durų kameros nuotrauka telefone
     doorbell = DoorbellWatcher(home, daily.announcer, settings.ha_doorbell, settings.ha_door_camera)
     # Ekrano skydelis (HUD): orai, kalendorius, priminimai, užrašai, kompiuteris ir įrenginiai vienoje vietoje
