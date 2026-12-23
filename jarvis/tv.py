@@ -32,6 +32,8 @@ from .tools.base import Tool, ToolError, ToolText, tool
 log = logging.getLogger("jarvis")
 
 SETUP = "Televizorius neprijungtas. Į .env failą įrašykite JARVIS_TV_IP (televizoriaus IP adresą tinkle)."
+STARTING = ("Televizorius neatsiliepia, todėl bandau jį įjungti. Kai įsijungs, padarysiu, ko prašei, "
+            "o jei nepavyks – pasakysiu.")
 OFF = "Televizorius išjungtas arba nepasiekiamas. Sakykite „įjunk televizorių“."
 
 APPS = {
@@ -348,25 +350,27 @@ def ssdp_lg_tvs(near_ip: str = "", timeout: float = 2.0) -> list[str]:
 
 
 def find_tv_ip(mac: str, near_ip: str = "") -> str:
-    """Televizoriaus naujas IP, kai maršrutizatorius jam davė kitą adresą: pagal MAC ARP lentelėje,
-    o jei MAC nesutampa (pvz. televizorius persijungė iš laido į Wi-Fi) – vienintelis rastas LG televizorius."""
+    """Televizoriaus IP, kai žinomu adresu (near_ip) jis neatsiliepia: pagal MAC ARP lentelėje, o jei MAC nesutampa
+    (pvz. televizorius persijungė iš laido į Wi-Fi) – vienintelis rastas LG televizorius. Trunka ~2–3 s."""
     want = mac.replace("-", ":").upper()
-    if want and (ip := arp_table().get(want)):
+
+    def by_mac() -> str:
+        ip = arp_table().get(want, "") if want else ""
+        return "" if ip == near_ip else ip  # Windows dar ilgai prisimena seną, nebeatsiliepiantį adresą
+
+    if ip := by_mac():
         return ip
-    tvs = ssdp_lg_tvs(near_ip)
-    if want and (ip := arp_table().get(want)):  # SSDP atsakymas papildo ARP lentelę
+    # SSDP kartais neperduodamas (Wi-Fi maršrutizatoriai, keli tinklo adapteriai), todėl tuo pat metu tikriname
+    # visą namų tinklą, kuris įrenginys turi atvirus webOS prievadus 3000/3001
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        ssdp, scan = pool.submit(ssdp_lg_tvs, near_ip), pool.submit(scan_webos, near_ip)
+        tvs, open_hosts = ssdp.result(), scan.result()
+    if ip := by_mac():  # po SSDP atsakymo ir prisijungimų ARP lentelėje atsiranda ir televizorius
         return ip
-    if len(tvs) == 1:
-        return tvs[0]
     if tvs:
-        return ""
-    # SSDP kartais neperduodamas (Wi-Fi maršrutizatoriai, keli tinklo adapteriai): tikriname visą namų tinklą,
-    # kuris įrenginys turi atvirus webOS prievadus 3000/3001
-    open_hosts = scan_webos(near_ip)
+        return tvs[0] if len(tvs) == 1 else ""
     log.info("Televizoriaus paieška: SSDP nieko nerado, webOS prievadai atviri: %s; ARP lentelėje %s nėra.",
              ", ".join(open_hosts) or "niekur", want or "MAC")
-    if want and (ip := arp_table().get(want)):  # po prisijungimų ARP lentelėje atsiranda ir televizorius
-        return ip
     return open_hosts[0] if len(open_hosts) == 1 else ""
 
 
@@ -385,7 +389,7 @@ def scan_webos(near_ip: str, port_open: Callable[[str, int], bool] = _quick_port
     if not base:
         return []
     hosts = [f"{base}.{n}" for n in range(1, 255) if f"{base}.{n}" != local]
-    with ThreadPoolExecutor(max_workers=64) as pool:
+    with ThreadPoolExecutor(max_workers=128) as pool:
         hits = list(pool.map(lambda ip: port_open(ip, 3001) and port_open(ip, 3000), hosts))
     return [ip for ip, hit in zip(hosts, hits) if hit]
 
@@ -408,6 +412,10 @@ BUTTONS = {
 ORDINALS = {"pirm": 1, "antr": 2, "trec": 3, "ketvirt": 4, "penkt": 5}
 BOOT_WAIT = 35.0  # kiek sekundžių laukti, kol televizorius po Wake-on-LAN atsibus ir priims komandas
 BOOT_SETTLE = 4.0  # atsibudus webOS dar kelias sekundes krauna programėlių paleidiklį
+WATCH_FOR = 15 * 60.0  # kiek laiko laukti dingusio televizoriaus, kad praneštume, jog jis vėl pasiekiamas
+WATCH_EVERY = 5.0
+WATCH_SEARCH_EVERY = 60.0  # kas kiek laukiant ieškoti jo ir kitu adresu
+PENDING_FOR = 3 * 60.0  # vėliau senos komandos nebevykdome: žmogus gal jau žiūri ką kita
 NO_AUTO_WAKE = {"on", "off", "pair", "status", "look"}  # komandos, dėl kurių išjungto televizoriaus nežadiname
 LOOK_HINT = " Pažiūrėkite į televizoriaus ekraną (veiksmas look) ir pasirinkite eilės numeriu."
 WAKE_FAILED = ("Siunčiau įjungimo signalą, bet televizorius neatsibudo. Televizoriaus nustatymuose įjunkite "
@@ -420,7 +428,33 @@ GO3_WAIT = 10.0  # Go3 kraunasi lėčiau: kiek laukti, kol atsiras profilių lan
 GO3_HOME_WAIT = 6.0  # po profilio pasirinkimo, kol Go3 pradės rodyti tiesioginę TV
 # Skaičiai žodžiais kanalų pavadinimuose: „TV trys“ -> tv3
 DIGIT_WORDS = {"vienas": "1", "du": "2", "trys": "3", "tris": "3", "tri": "3", "keturi": "4", "penki": "5",
-               "sesi": "6", "septyni": "7", "astuoni": "8", "devyni": "9", "plius": "plus", "pliusas": "plus"}
+               "sesi": "6", "septyni": "7", "astuoni": "8", "devyni": "9", "plius": "plus", "pliusas": "plus",
+               "pliusa": "plus", "pliuso": "plus"}
+
+
+# Oficialūs Go3 Lietuva kanalų numeriai (go3.lt/api/products/lives, platform=SMART_TV, 2026-12-23).
+# JARVIS_TV_GO3_CHANNELS juos pakeičia, jei televizoriuje numeriai kitokie.
+GO3_CHANNELS = {
+    1: "TV3", 2: "TV6", 3: "TV8", 4: "TV3 Plus", 8: "LRT", 9: "LNK", 10: "BTV", 11: "TV1", 12: "Info TV", 13: "2TV",
+    14: "Lietuvos rytas", 15: "Delfi TV", 16: "LRT Plius", 17: "Balticum TV", 20: "Go3 Films", 23: "Viasat Kino",
+    24: "Viasat Kino Action", 25: "Viasat Kino World", 26: "Viasat Kino Comedy", 27: "Viasat Epic Drama",
+    29: "Balticum Auksinis", 30: "Duo Crime", 31: "Duo Comedy", 33: "FX Life", 34: "AMC", 35: "Duo Star",
+    36: "Filmzone", 37: "Filmbox", 38: "Film UA Drama", 39: "Star Cinema", 40: "Bolt", 42: "Kino 7", 50: "TV Extra",
+    52: "Kanal 7", 53: "Super Baltic", 60: "Viasat History", 61: "Viasat Explore", 62: "Viasat Nature",
+    63: "National Geographic", 64: "History Channel", 65: "DocuBox", 66: "Discovery", 67: "TLC",
+    68: "Investigation Discovery", 69: "Animal Planet", 70: "Travel Channel", 71: "Food Network", 72: "HGTV",
+    73: "National Geographic Wild", 74: "History 2", 75: "Duo Drama", 76: "Travelxp", 80: "Go3 Sport 1",
+    81: "Go3 Sport 2", 82: "Go3 Sport Open", 83: "Go3 Sport 3", 84: "Go3 Sport 4", 85: "Sport 1", 86: "Eurosport 1",
+    87: "Eurosport 2", 88: "Setanta Sports", 89: "Setanta Sports 2", 92: "Prime Fight", 100: "Nickelodeon",
+    101: "Nick Junior", 102: "Nicktoons", 103: "Kidzone Max", 104: "Kidzone Mini", 105: "Cartoon Network",
+    110: "Euronews", 112: "BBC News", 113: "CNN", 115: "Freedom", 116: "RADA TV", 120: "MCM Top", 121: "RFM TV",
+    122: "My Hits", 123: "Power Hit Radio", 124: "PWR Gold",
+}
+GO3_ALIASES = {"lrttelevizija": "lrt", "lietuvosrytastv": "lietuvosrytas", "go3filmai": "go3films",
+               "eurosport": "eurosport1", "history": "historychannel", "setanta": "setantasports"}
+# Kanalai, kuriuos užtenka pavadinti („įjunk BTV“): kitų pavadinimai gali reikšti ir programą, dainą ar svetainę
+GO3_BARE = {"tv3", "tv6", "tv8", "tv3plus", "lrt", "lrtplus", "lnk", "btv", "tv1", "infotv", "2tv", "delfitv",
+            "lietuvosrytas", "lietuvosrytastv"}
 
 
 def _split_names(names: str | list[str]) -> list[str]:
@@ -461,6 +495,7 @@ class LgTv:
         self.accounts = _split_names(accounts)
         self.go3_profiles = _split_names(go3_profiles)  # Go3 profilių vardai ta tvarka, kaip ekrane (iš kairės)
         self.go3_channels = _split_names(go3_channels)  # Go3 kanalai jų numerių tvarka: 1-as, 2-as...
+        self.channels = dict(enumerate(self.go3_channels, 1)) or dict(GO3_CHANNELS)  # numeris -> pavadinimas
         self.mac = mac.strip()
         self.kind = kind.strip().lower() or "auto"
         self.data_dir = Path(data_dir) if data_dir else None
@@ -481,7 +516,12 @@ class LgTv:
         # Ryšys su YouTube televizoriuje (jarvis/yt_screen.py): žino, kas groja, ir gali paleisti video tiesiai.
         # Objektas su playing() -> video ID arba None (neprisijungta) ir play(video, playlist, index) -> bool.
         self.player = None
-        self.announcer = None  # pranešimai, kai televizorius neatsibunda; nustato serveris
+        self.announcer = None  # pranešimai, kai televizorius neatsibunda ar grįžta; nustato serveris
+        self._wake_lock = threading.Lock()
+        self._waking = 0  # veikiančio fono laukimo numeris (0 – nelaukiame)
+        self._booting = False  # ar dabar siunčiame įjungimo signalą (o ne tik laukiame, kol atsiras)
+        self._wake_id = 0
+        self._pending: list[tuple[float, tuple[str, str, int, str]]] = []  # komandos, laukiančios televizoriaus
         self.background = lambda job: threading.Thread(target=job, name="jarvis-tv-on", daemon=True).start()
         state = self.webos._state()
         if self.ip and state.get("env_ip") == self.ip and state.get("found_ip"):
@@ -523,6 +563,8 @@ class LgTv:
             log.warning("Televizoriaus paieška tinkle: %s", exc)
             return False
         if not found or found == self.ip:
+            if found:  # kol ieškojome, atsiliepė tuo pačiu adresu
+                return self._reachable()
             log.info("Televizoriaus tinkle neradau (žinomas adresas %s, MAC %s).", self.ip, self._known_mac() or "?")
             return False
         log.info("Televizorius rastas kitu adresu: %s (buvo %s). Įsimenu.", found, self.ip)
@@ -535,13 +577,17 @@ class LgTv:
             raise ToolError(SETUP)
         if action == "on":
             return self.power_on()
+        if action == "off":
+            self._forget_pending()
         can_wake = action not in NO_AUTO_WAKE and bool(self._known_mac())
-        online = self._reachable() or self._rediscover()
-        if can_wake and not online:
-            # greitas patikrinimas (~2 s) vietoj ilgo WebSocket laukimo, kai televizorius akivaizdžiai išjungtas
-            log.info("Televizorius išjungtas, žadinu Wake-on-LAN prieš „%s“.", action)
-            self.wake_and_wait()
-            return self._dispatch(action, value, amount, account)
+        online = self._reachable() or (not self._waking and self._rediscover())  # laukiant ieško fono gija
+        if not online:
+            # Nelaukiame WebSocket ryšio (dar ~10 s tylos), kai televizoriaus akivaizdžiai nėra
+            if not can_wake:
+                if action in ("look", "pair"):
+                    self._wait_for_tv(wake=False)
+                raise ToolError(OFF)
+            return self._wake_then(action, value, amount, account)
         try:
             return self._dispatch(action, value, amount, account)
         except ToolError as exc:
@@ -549,8 +595,100 @@ class LgTv:
             if str(exc) != OFF or not can_wake:
                 raise
             log.info("Televizorius nepasiekiamas, žadinu Wake-on-LAN ir kartoju „%s“.", action)
-        self.wake_and_wait()
-        return self._dispatch(action, value, amount, account)
+        return self._wake_then(action, value, amount, account)
+
+    def _wake_then(self, action: str, value: str, amount: int, account: str) -> str:
+        """Žadina televizorių ir įvykdo komandą. Su pranešimais – fone: Jarvis atsako iškart, o ne po 40 s tylos
+        (logai, gruodžio 20 d.), ir pats pasako, kai komanda įvykdyta arba televizorius neatsibudo."""
+        log.info("Televizorius išjungtas, žadinu Wake-on-LAN prieš „%s“.", action)
+        if self.announcer is None:
+            self.wake_and_wait()
+            return self._dispatch(action, value, amount, account)
+        self._wait_for_tv(wake=True, command=(action, value, amount, account))
+        return STARTING
+
+    # ---- laukimas fone ----
+    def _wait_for_tv(self, wake: bool, command: tuple[str, str, int, str] | None = None) -> None:
+        if self.announcer is None:
+            return
+        with self._wake_lock:
+            if command is not None:
+                self._pending.append((self.clock(), command))
+            if self._waking and (self._booting or not wake):
+                return  # jau žadiname ar laukiame – komanda tik prisideda prie laukiančių
+            self._booting = wake
+            self._wake_id += 1
+            self._waking = job = self._wake_id  # ankstesnis laukimas (jei buvo) baigiasi
+        self.background(lambda: self._wait_job(job, wake))
+
+    def _forget_pending(self) -> None:
+        """„Išjunk televizorių“: nebežadiname ir nebevykdome, kas dar laukė."""
+        with self._wake_lock:
+            self._pending.clear()
+            self._waking, self._booting = 0, False
+
+    def _wait_job(self, job: int, wake: bool) -> None:
+        def stopped() -> bool:
+            return self._waking != job
+
+        missing = not wake  # apie grįžimą pranešame tik tada, kai žmogus jau žino, kad televizoriaus nėra
+        try:
+            online = False
+            if wake:
+                try:
+                    self.wake_and_wait(stopped)
+                    online = True
+                except ToolError:
+                    if stopped():
+                        return
+                    self._booting = False  # pakartota komanda vėl žadins
+                    log.info("Televizorius po įjungimo signalo neatsibudo.")
+                    self.announcer.add("Televizorius neįsijungė: jis neatsiliepia į įjungimo signalą ir namų tinkle "
+                                       "jo nerandu. Įjunk jį pulteliu, o kai jį pamatysiu, pasakysiu.", kind="tv")
+                    missing = True
+            if not online and not self._watch(stopped):
+                return
+            self._tv_is_back(job, missing)
+        finally:
+            with self._wake_lock:
+                if self._waking == job:
+                    self._waking, self._booting = 0, False
+                    self._pending.clear()
+
+    def _watch(self, stopped: Callable[[], bool]) -> bool:
+        """Laukia, kol dingęs televizorius vėl atsilieps (pvz. įjungtas pulteliu)."""
+        until = self.clock() + WATCH_FOR
+        search = self.clock() + WATCH_SEARCH_EVERY
+        while self.clock() < until and not stopped():
+            self.webos.sleep(WATCH_EVERY)
+            found = self._reachable()
+            if not found and self.clock() >= search:
+                found = self._rediscover()
+                search = self.clock() + WATCH_SEARCH_EVERY
+            if found and not stopped():
+                self.webos.sleep(BOOT_SETTLE)
+                return not stopped()
+        return False
+
+    def _tv_is_back(self, job: int, missing: bool) -> None:
+        with self._wake_lock:
+            if self._waking != job:
+                return
+            commands = [c for at, c in self._pending if self.clock() - at <= PENDING_FOR]
+            self._pending.clear()
+            self._waking, self._booting = 0, False
+        said = []
+        for command in commands:
+            try:
+                said.append(str(self._dispatch(*command)))
+            except ToolError as exc:
+                said.append(str(exc))
+        if missing:
+            said.insert(0, "Televizorius vėl pasiekiamas.")
+        elif said:
+            said.insert(0, "Televizorius įsijungė.")
+        if said:
+            self.announcer.add(" ".join(said), kind="tv")
 
     def _dispatch(self, action: str, value: str, amount: int, account: str = "") -> str:
         if self._is_netcast():
@@ -559,19 +697,22 @@ class LgTv:
 
     def _reachable(self) -> bool:
         ports = {"netcast": (8080,), "webos": (3001, 3000)}.get(self.kind, (3001, 3000, 8080))
-        return any(self.port_open(self.ip, p) for p in ports)
+        with ThreadPoolExecutor(max_workers=len(ports)) as pool:  # kartu, kad išjungto nelauktume kelis kartus
+            return any(pool.map(lambda p: self.port_open(self.ip, p), ports))
 
-    def wake_and_wait(self) -> None:
+    def wake_and_wait(self, stopped: Callable[[], bool] = lambda: False) -> None:
         """Žadina televizorių ir laukia, kol jis priims komandas (Wake-on-LAN kartojamas, paketas gali dingti)."""
         mac = self._known_mac()
         deadline = self.clock() + BOOT_WAIT
         sent = 0.0
-        while self.clock() < deadline:
+        while self.clock() < deadline and not stopped():
             if self.clock() >= sent:
                 if sent:  # atsibudęs televizorius galėjo gauti kitą IP
                     if self._rediscover():
                         self.webos.sleep(BOOT_SETTLE)
                         return
+                    if stopped():
+                        break
                 self.wake(mac)
                 sent = self.clock() + 5
             if self._reachable():
@@ -586,19 +727,10 @@ class LgTv:
             raise ToolError("Kad Jarvis galėtų įjungti televizorių, reikia jo MAC adreso: įrašykite JARVIS_TV_MAC "
                             "į .env arba vieną kartą pasakykite bet kokią komandą, kai televizorius įjungtas.")
         self.wake(mac)
-        if self.announcer is not None:
-            self.background(self._confirm_on)
+        # Fone kartoja žadinimą ir, jei televizorius neatsibudo, tai pasako: anksčiau „Įjungiu televizorių“ skambėjo
+        # kaip pavykęs veiksmas, nors televizorius likdavo išjungtas (logai, gruodžio 20 d.)
+        self._wait_for_tv(wake=True)
         return "Įjungiu televizorių."
-
-    def _confirm_on(self) -> None:
-        """Fone kartoja žadinimą ir, jei televizorius vis tiek neatsibudo, tai pasako. Anksčiau „Įjungiu
-        televizorių“ skambėjo kaip pavykęs veiksmas, nors televizorius likdavo išjungtas (logai, gruodžio 20 d.)."""
-        try:
-            self.wake_and_wait()
-        except ToolError:
-            log.info("Televizorius po įjungimo signalo neatsibudo.")
-            self.announcer.add("Televizorius neįsijungė: jis neatsiliepia į įjungimo signalą. Įjunk jį pulteliu.",
-                               kind="tv")
 
     def _installed_app(self, name: str) -> tuple[str, str] | None:
         """Ieško tarp televizoriuje įdiegtų programėlių (pavadinimas gali būti išgirstas kreivai)."""
@@ -798,7 +930,10 @@ class LgTv:
         return f"Įjungiu Go3, {index}-as profilis."
 
     def go3_channel_number(self, value: str) -> int | None:
-        """„5“, „penktas“, „LRT“, „TV trys“ -> kanalo numeris Go3 (pavadinimai iš JARVIS_TV_GO3_CHANNELS)."""
+        """„5“, „penktas“, „LRT“, „TV trys“ -> kanalo numeris Go3 (pavadinimai iš self.channels)."""
+        exact = self._go3_exact(value)
+        if exact:  # „Kino 7“, „2TV“: skaičius – pavadinimo dalis, ne kanalo numeris
+            return exact
         words = [plain(w) for w in value.split() if plain(w)]
         for i, w in enumerate(words):
             n = read_number(words, i)
@@ -809,31 +944,37 @@ class LgTv:
                     return num
         return self.go3_channel_index(value)
 
-    def go3_channel_index(self, value: str) -> int | None:
+    def _go3_exact(self, value: str) -> int | None:
         key = _channel_key(value)
-        if not key:
-            return None
-        keys = [_channel_key(c) for c in self.go3_channels]
-        if key in keys:
-            return keys.index(key) + 1
-        # ilgiausias pavadinimas, esantis frazėje („įjunk LRT Plius kanalą“ -> LRT Plius, ne LRT)
-        inside = [(len(k), i) for i, k in enumerate(keys) if k and k in key]
-        if inside:
-            return max(inside)[1] + 1
-        close = difflib.get_close_matches(key, keys, n=1, cutoff=0.8)
-        return keys.index(close[0]) + 1 if close else None
+        numbers = {_channel_key(name): n for n, name in self.channels.items()}
+        return numbers.get(key) or numbers.get(GO3_ALIASES.get(key, "")) if key else None
+
+    def go3_channel_index(self, value: str) -> int | None:
+        """Kanalo numeris pagal pavadinimą frazėje („įjunk LRT Plius kanalą“ -> LRT Plius, ne LRT)."""
+        exact = self._go3_exact(value)
+        if exact or not _channel_key(value):
+            return exact
+        words = value.split()
+        for size in range(len(words) - 1, 0, -1):  # ilgiausias pavadinimas, sudarytas iš gretimų žodžių
+            for i in range(len(words) - size + 1):
+                found = self._go3_exact(" ".join(words[i:i + size]))
+                if found:
+                    return found
+        numbers = {_channel_key(name): n for n, name in self.channels.items()}
+        close = difflib.get_close_matches(_channel_key(value), list(numbers), n=1, cutoff=0.8)
+        # „tv2“ panašus į „tv1“, bet skaičius pavadinime turi sutapti
+        if close and re.sub(r"\D", "", close[0]) == re.sub(r"\D", "", _channel_key(value)):
+            return numbers[close[0]]
+        return None
 
     def _go3_channel(self, value: str, amount: int) -> str:
         number = amount if 0 < amount < 1000 else self.go3_channel_number(value)
         if number is None:
-            if self.go3_channels:
-                raise ToolError(f"Neradau Go3 kanalo „{value}“. Sakykite kanalo numerį arba vieną iš: "
-                                f"{', '.join(self.go3_channels[:10])}.")
-            raise ToolError("Sakykite kanalo numerį, pvz. „Go3 penktas kanalas“, arba įrašykite kanalų sąrašą "
-                            "JARVIS_TV_GO3_CHANNELS į .env, kad veiktų pavadinimai." + LOOK_HINT)
+            raise ToolError(f"Neradau Go3 kanalo „{value}“. Sakykite kanalo numerį arba vieną iš: "
+                            f"{', '.join(list(self.channels.values())[:10])}.")
         if self._go3_open(restart=False):
             self.webos.sleep(GO3_WAIT)
-            if self.go3_profiles:
+            if self.go3_profiles or self.webos._state().get("go3_profile"):
                 # profilių langas: paskutinį kartą pasirinktas profilis (arba pirmas)
                 last = self._last("go3_profile")
                 if last > 1:
@@ -843,7 +984,7 @@ class LgTv:
                 self.webos.sleep(GO3_HOME_WAIT)
         # Tiesioginėje TV kanalą perjungia pultelio skaičių mygtukai
         self.webos.buttons(list(str(number)), gap=0.25)
-        name = self.go3_channels[number - 1] if number <= len(self.go3_channels) else ""
+        name = self.channels.get(number, "")
         return f"Go3 perjungiu į {name}." if name else f"Go3 perjungiu į {number} kanalą."
 
     def _press_profile(self, index: int, left: int) -> None:
@@ -1089,7 +1230,11 @@ class LgTv:
                 "youtube_account": self._last("youtube_account"),  # kurią paskyrą rinktis „Kas žiūri?“ lange
                 # Go3: programėlės ID televizoriuje, profiliai ir kanalai – kad telefonas mokėtų tą patį
                 "go3_app": self.webos._state().get("go3_app", ""), "go3_profiles": list(self.go3_profiles),
-                "go3_channels": list(self.go3_channels)}
+                "go3_channels": self._channel_list()}
+
+    def _channel_list(self) -> list[str]:
+        """Kanalai sąrašu numerių tvarka, kaip jų tikisi telefonas; „-“ – tokio numerio nėra."""
+        return [self.channels.get(n, "-") for n in range(1, max(self.channels) + 1)]
 
     def tool(self) -> Tool:
         return tool(
@@ -1108,7 +1253,8 @@ class LgTv:
             "kanalą ar YouTube paskyrą pagal pavadinimą, kurio nežinai, ar kai klausia, kas rodoma ekrane; tada "
             "rinkis eilės numeriu), "
             "go3 (atidaryti Go3), go3_profile (value – Go3 profilio vardas arba eilės numeris), "
-            "go3_channel (value – kanalo pavadinimas, pvz. LRT, TV3, arba amount – kanalo numeris Go3). "
+            "go3_channel (value – kanalo pavadinimas, pvz. BTV, LRT, TV3: numerius Jarvis žino pats, neklausk jų; arba "
+            "amount – kanalo numeris Go3). "
             "channel_up/channel_down, kai atidarytas Go3, perjungia Go3 kanalus. "
             "Jei prašyme minimas televizorius ar TV (ir kreivai išgirstas, pvz. „tebidizulio“), YouTube ir kitus "
             "veiksmus atlik šiuo įrankiu televizoriuje, ne kompiuterio naršyklėje.",
@@ -1262,15 +1408,21 @@ class LgTv:
             return None  # „atidaryk Go3 telefone“ – telefono programėlė, ne televizorius
         channel_word = any(w.startswith("kanal") for w in words)
         if not idx:
-            # be „Go3“: tik žinomas kanalo pavadinimas su žodžiu „kanalas“ arba „perjunk į ...“
-            if not self.go3_channels or not (channel_word or words[0].startswith(("perjunk", "persijunk"))):
+            # be „Go3“: žinomas kanalo pavadinimas su žodžiu „kanalas“, po „perjunk į ...“ arba vien „įjunk BTV“
+            if not self.configured or any(w.startswith(("youtub", "hdmi", "ivest")) for w in words):
                 return None
-            if any(w.startswith(("youtub", "hdmi", "ivest")) for w in words):
-                return None
+            if any(w in QUESTION_WORDS for w in words):
+                return None  # „ką rodo BTV kanalas“ – klausimas, ne perjungimas
             rest = [o for o, p in toks if not p.startswith(("kanal", "perjunk", "persijunk", "ijunk", "paleisk",
                                                              "rodyk", "parodyk")) and not p.startswith(TV_WORDS)]
-            index = self.go3_channel_index(" ".join(rest))
-            return act("go3_channel", self.go3_channels[index - 1]) if index else None
+            name = " ".join(rest).strip(" ,.?!")
+            if channel_word or words[0].startswith(("perjunk", "persijunk")):
+                index = self.go3_channel_index(name)
+            elif _channel_key(name) in GO3_BARE and len(rest) < len(words):
+                index = self._go3_exact(name)
+            else:
+                return None
+            return act("go3_channel", self.channels[index]) if index else None
         rest_toks = [t for i, t in enumerate(toks) if i not in idx]
         rest = [p for _, p in rest_toks]
         if any(w.startswith(("profil", "paskyr", "akaunt", "account")) for w in rest):
@@ -1289,10 +1441,13 @@ class LgTv:
                 return act("channel_up")
         skip = ("kanal", "ijunk", "paleisk", "atidaryk", "perjunk", "persijunk", "rodyk", "parodyk", "nr", "numer")
         value = " ".join(o for o, p in rest_toks if not p.startswith(skip) and not p.startswith(TV_WORDS)).strip(" ,.?!")
+        exact = self._go3_exact("go3 " + value) or self._go3_exact(value) if value else None  # „Go3 Sport 1“
+        if exact:
+            return act("go3_channel", self.channels[exact])
         if value and (self.go3_channel_number(value) is not None):
             index = self.go3_channel_index(value)
             if index and not any(plain(w)[:1].isdigit() or plain(w).startswith(tuple(ORDINALS)) for w in value.split()):
-                return act("go3_channel", self.go3_channels[index - 1])
+                return act("go3_channel", self.channels[index])
             return act("go3_channel", value)
         return act("go3")
 
@@ -1332,6 +1487,7 @@ class LgTv:
         return "lg_tv", {"action": "go3_profile" if go3 else "youtube_account", "value": value, "amount": 0}
 
 
+QUESTION_WORDS = {"ka", "kas", "kada", "kiek", "ar", "kur", "koks", "kokia", "koki", "kokie", "kokius", "kodel", "kelintas"}
 LOUDER = ("garsiau", "pagarsink", "garsint")
 QUIETER = ("tyliau", "patylink", "pritildyk", "sumazink")
 VOLUME_WORDS = ("gars", "truput", "zingsn", "padaryk")
