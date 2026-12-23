@@ -457,6 +457,7 @@ def create_app(
         leave_delay_s=settings.leave_after_min * 60,
     )
     automations.execute = run_automation_command
+    router.offers = automations
     if not in_cloud:  # automatizacijos (išėjimas iš namų, laikas) gyvena kompiuteryje
         router.automations = automations
         toolbox.extra.setdefault("automation", automations.tool())
@@ -484,8 +485,9 @@ def create_app(
         run_tool=run_offered_tool, now=daily.now, home=lambda: automations.presence.home,
         calendar=daily.google.calendar if daily.google is not None else None,
         tv_ready=lambda: bool(getattr(tv, "configured", False)), lead_min=settings.interest_lead_min,
-        enabled=settings.initiative, log=log,
+        enabled=settings.initiative, log=log, notes=notes, reminders=daily.reminders,
     )
+    notes.offer_reminder = initiative.offer_note
     toolbox.extra.setdefault("initiative", initiative.tool())
     router.early.append(initiative)
     if daily.google is not None:
