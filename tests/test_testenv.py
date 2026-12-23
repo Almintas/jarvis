@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 import socket
 
 import pytest
@@ -124,9 +125,12 @@ def test_real_mode_wake_reports_when_tv_does_not_wake(tmp_path, monkeypatch):
     sent = []
     real.send_wake = lambda mac, ip="": sent.append((mac, ip))
     real.WAKE_WATCH_S = 0.1
-    monkeypatch.setattr(te.threading, "Thread", lambda target, args=(), daemon=None: SimpleNamespace(
-        start=lambda: target(*args)))
+    done = []
+    monkeypatch.setattr(real, "_watch_wake", lambda mac, watch=real._watch_wake: done.append(watch(mac)))
     assert real.tv.run("on") == "Įjungiu televizorių."
+    deadline = time.monotonic() + 10
+    while not done and time.monotonic() < deadline:  # stebėjimas vyksta atskiroje gijoje
+        time.sleep(0.02)
     assert sent == [("AA:BB:CC:00:11:22", "192.168.1.7")]
     texts = [e["text"] for e in real.events]
     assert texts[0].startswith("Wake-on-LAN: MAC AA:BB:CC:00:11:22, į 255.255.255.255, 192.168.1.255 ir tiesiai 192.168.1.7")

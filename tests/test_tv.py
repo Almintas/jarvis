@@ -288,7 +288,8 @@ def test_netcast(tmp_path):
         posts.append((path, xml))
         return 200
 
-    tv = LgTv("192.168.1.61", kind="netcast", netcast=NetCast("192.168.1.61", "123456", post=post), data_dir=tmp_path)
+    tv = LgTv("192.168.1.61", kind="netcast", netcast=NetCast("192.168.1.61", "123456", post=post), data_dir=tmp_path,
+              port_open=lambda ip, port: port == 8080)
     assert tv.run("volume_down", amount=2) == "Televizorius tyliau."
     assert posts[0][0] == "/roap/api/auth" and "<value>123456</value>" in posts[0][1]
     assert [p for p, _ in posts[1:]] == ["/roap/api/command"] * 2
@@ -297,7 +298,8 @@ def test_netcast(tmp_path):
     assert "<value>1</value>" in posts[-1][1]
     with pytest.raises(ToolError, match="nepalaiko"):
         tv.run("youtube", "x")
-    assert "kodas" in LgTv("1.1.1.1", kind="netcast", netcast=NetCast("1.1.1.1", "", post=post)).run("pair")
+    assert "kodas" in LgTv("1.1.1.1", kind="netcast", netcast=NetCast("1.1.1.1", "", post=post),
+                           port_open=lambda ip, port: True).run("pair")
 
 
 def test_wake_on_lan_also_sends_directly_to_tv(monkeypatch):
@@ -395,7 +397,7 @@ def test_home_devices_export(tmp_path):
     data = r.json()
     assert data["tv"] == {"ip": "192.168.1.60", "mac": "A8:23:FE:12:34:56", "kind": "webos",
                           "client_key": "KEY123", "netcast_key": "", "youtube_accounts": [], "youtube_account": 1,
-                          "go3_app": "", "go3_profiles": [], "go3_channels": []}
+                          "go3_app": "", "go3_profiles": [], "go3_channels": tv._channel_list()}
     assert data["vacuum"]["token"] == DEVICE_TOKEN and data["vacuum"]["model"] == "xiaomi.vacuum.c102gl"
     assert data["vacuum"]["spec"]["start"] == [2, 1] and data["vacuum"]["spec"]["dock"] == [3, 1]
     assert c.get("/home/devices").status_code == 401
@@ -580,6 +582,7 @@ def test_youtube_account_phrase_picks_go3_profile_when_name_is_only_there(tmp_pa
     ("Go3 ankstesnis kanalas", "channel_down", ""),
     ("perjunk į TV3 kanalą", "go3_channel", "TV3"),
     ("įjunk LRT kanalą", "go3_channel", "LRT"),
+    ("įjunk LRT", "go3_channel", "LRT"),
     ("perjunk į LRT Plius", "go3_channel", "LRT Plius"),
 ])
 def test_match_go3(tmp_path, text, action, value):
@@ -587,7 +590,7 @@ def test_match_go3(tmp_path, text, action, value):
     assert tv.match(text) == ("lg_tv", {"action": action, "value": value, "amount": 0})
 
 
-@pytest.mark.parametrize("text", ["įjunk LRT", "kitas kanalas televizoriuje", "perjunk televizorių į HDMI 2",
+@pytest.mark.parametrize("text", ["atidaryk LRT", "ką rodo LRT kanalas", "kitas kanalas televizoriuje", "perjunk televizorių į HDMI 2",
                                   "kokia mano Gmail paskyra"])
 def test_match_go3_leaves_other_commands(tmp_path, text):
     tv, _, _ = make_tv(tmp_path, **GO3)
@@ -595,12 +598,35 @@ def test_match_go3_leaves_other_commands(tmp_path, text):
     assert not found or not found[1]["action"].startswith("go3")
 
 
-def test_go3_channel_names_need_config(tmp_path):
+@pytest.mark.parametrize("text,value", [
+    ("įjunk BTV", "BTV"), ("Įjunk BTV kanala", "BTV"), ("įjunk TV trys per televizorių", "TV3"),
+    ("Paiku ir dabar pasirink viršuje TV ir junk BTV kanalą", "BTV"),  # logai: perjungė „kitą kanalą“
+    ("perjunk į LRT pliusą", "LRT Plius"), ("Go3 Sport 1", "Go3 Sport 1"), ("Go3 įjunk Kino 7", "Kino 7"),
+    ("įjunk Discovery kanalą", "Discovery"), ("Go3 kanalas 10", "10"),
+    ("paleisk Discovery", None), ("perjunk į TV2 kanalą", None), ("perjunk dainą", None),
+])
+def test_go3_official_channel_numbers(tmp_path, text, value):
+    """Be .env sąrašo kanalai atpažįstami pagal oficialius Go3 numerius."""
     tv, _, _ = make_tv(tmp_path)
-    assert tv.match("perjunk į TV3 kanalą") is None or tv.match("perjunk į TV3 kanalą")[1]["action"] != "go3_channel"
-    assert tv.match("Go3 penktas kanalas")[1] == {"action": "go3_channel", "value": "penktas", "amount": 0}
-    with pytest.raises(ToolError, match="JARVIS_TV_GO3_CHANNELS"):
-        make_tv(tmp_path, FakeTv(foreground="lt.go3.tv"))[0].run("go3_channel", "LNK")
+    found = tv.match(text)
+    assert (found[1]["value"] if found and found[1]["action"] == "go3_channel" else None) == value
+
+
+def test_go3_channel_by_official_number(tmp_path):
+    tv, fake, _ = make_tv(tmp_path, FakeTv(foreground="lt.go3.tv"))
+    assert tv.run("go3_channel", "BTV") == "Go3 perjungiu į BTV."
+    assert fake.pressed == ["1", "0"]
+    assert tv.go3_channel_number("Kino 7") == 42 and tv.go3_channel_number("penktas") == 5
+    # telefonas pavadinimo vietą sąraše laiko numeriu
+    assert tv.export()["go3_channels"].index("BTV") == 9 and tv.export()["go3_channels"][4] == "-"
+
+
+def test_go3_channel_passes_profile_picker_after_voice_choice(tmp_path):
+    """Profilio vardų .env nėra, bet žmogus jau rinkosi antrą profilį: be jo skaičiai dingtų profilių lange."""
+    tv, fake, _ = make_tv(tmp_path, FakeTv(foreground="com.webos.app.livetv"))
+    tv.webos._save(go3_profile=2)
+    tv.run("go3_channel", "BTV")
+    assert fake.pressed == ["LEFT"] * 5 + ["RIGHT", "ENTER", "1", "0"]
 
 
 def test_server_routes_go3_to_tv(tmp_path):
@@ -838,7 +864,7 @@ def test_generic_songs_search_in_english_as_playlist(tmp_path):
 
 
 def test_look_returns_tv_screen_image_for_claude(tmp_path):
-    """„Įjunk BTV“, kai kanalų pavadinimų nežinome: Claude pažiūri į ekraną ir renkasi eilės numeriu."""
+    """Kai Go3 profilių vardų nežinome, Claude pažiūri į ekraną ir renkasi eilės numeriu."""
     from jarvis.tools.base import ToolText
 
     fetched = []
@@ -848,7 +874,7 @@ def test_look_returns_tv_screen_image_for_claude(tmp_path):
     assert "YouTube" in out and "eilės numeriu" in out
     assert fetched == ["https://192.168.1.60:3001/resources/shot.jpg"]
     with pytest.raises(ToolError, match="veiksmas look"):
-        tv.run("go3_channel", "BTV")
+        tv.run("go3_profile", "Ingrida")
     # išjungto televizoriaus dėl nuotraukos nežadiname
     fake.online = False
     with pytest.raises(ToolError):
@@ -904,9 +930,90 @@ def test_power_on_says_when_tv_did_not_wake(tmp_path):
     ("pritildyk televizorių keštuonių", None),  # logai: norėta „iki aštuonių“, o tik truputį pritildė
     ("kitas kanalas per televizorių", ("channel_up", 0)),
     ("televizoriuje įjunk ankstesnį kanalą", ("channel_down", 0)),
-    ("Paiku ir dabar pasirink viršuje TV ir junk BTV kanalą", None),  # logai: perjungė „kitą kanalą“
     ("įjunk penktą kanalą per televizorių", None),
 ])
 def test_volume_level_and_named_channels(text, expected):
     found = LgTv("192.168.1.5").match(text)
     assert (found and (found[1]["action"], found[1]["amount"])) == expected
+
+
+def background_tv(tmp_path, fake):
+    from jarvis.reminders import Announcer
+
+    tv, _, woken = make_tv(tmp_path, fake, mac="A8:23:FE:12:34:56")
+    said, jobs = [], []
+    tv.announcer = Announcer()
+    tv.announcer.listeners.append(lambda item: said.append(item["text"]))
+    tv.background = jobs.append
+    return tv, woken, said, jobs
+
+
+def test_sleeping_tv_answers_at_once_and_runs_command_later(tmp_path):
+    """Logai, gruodžio 20 d.: „įjunk televizorių ir įjunk Go3“ – 40 s tylos."""
+    fake = FakeTv(online=False, foreground="com.webos.app.livetv")
+    tv, woken, said, jobs = background_tv(tmp_path, fake)
+    before = tv.clock()
+    assert "bandau jį įjungti" in tv.run("go3")
+    assert "bandau jį įjungti" in tv.run("set_volume", amount=9)
+    assert tv.clock() - before < 3 and len(jobs) == 1 and fake.sent == []
+    fake.online = True
+    jobs.pop()()
+    assert said == ["Televizorius įsijungė. Atidarau Go3 televizoriuje. Televizoriaus garsas 9."]
+
+
+def test_missing_tv_is_announced_when_it_comes_back(tmp_path):
+    fake = FakeTv(online=False, foreground="com.webos.app.livetv")
+    tv, woken, said, jobs = background_tv(tmp_path, fake)
+    tv.run("go3")
+    real_sleep, start = tv.webos.sleep, tv.clock()
+
+    def sleep(seconds):
+        real_sleep(seconds)
+        fake.online = tv.clock() - start > back_after
+
+    tv.webos.sleep = sleep
+    back_after = 100
+    jobs.pop()()
+    assert "neįsijungė" in said[0]
+    assert said[1:] == ["Televizorius vėl pasiekiamas. Atidarau Go3 televizoriuje."]
+    # įjungtas gerokai vėliau: tik pranešame, senos komandos nebevykdome
+    fake.online, start, back_after = False, tv.clock(), 400
+    said.clear(), fake.sent.clear()
+    tv.run("go3")
+    jobs.pop()()
+    assert said[1:] == ["Televizorius vėl pasiekiamas."] and fake.sent == []
+
+
+def test_repeated_command_wakes_again_after_failure(tmp_path):
+    fake = FakeTv(online=False)
+    tv, woken, said, jobs = background_tv(tmp_path, fake)
+    tv.run("go3")
+    real_sleep = tv.webos.sleep
+
+    def sleep(seconds):
+        real_sleep(seconds)
+        if said and len(jobs) == 0:  # jau pranešta, kad neįsijungė: žmogus prašo dar kartą
+            tv.run("go3")
+
+    tv.webos.sleep = sleep
+    jobs.pop()()
+    assert len(jobs) == 1 and len(said) == 1  # senas laukimas baigėsi, naujas žadins iš naujo
+
+
+def test_turning_off_cancels_waiting_commands(tmp_path):
+    fake = FakeTv(online=False)
+    tv, woken, said, jobs = background_tv(tmp_path, fake)
+    tv.run("go3")
+    with pytest.raises(ToolError, match="išjungtas"):
+        tv.run("off")
+    jobs.pop()()
+    assert woken == [] and said == []
+
+
+def test_find_tv_ip_ignores_stale_arp_entry(monkeypatch):
+    from jarvis import tv as tvmod
+
+    monkeypatch.setattr(tvmod, "arp_table", lambda: {"24:E8:53:99:31:DA": "192.168.1.7"})
+    monkeypatch.setattr(tvmod, "ssdp_lg_tvs", lambda near="": [])
+    monkeypatch.setattr(tvmod, "scan_webos", lambda near: ["192.168.1.12"])
+    assert tvmod.find_tv_ip("24:E8:53:99:31:DA", "192.168.1.7") == "192.168.1.12"
