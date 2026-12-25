@@ -14,12 +14,24 @@ import kotlin.math.max
  * Aplinkos triukšmas – tyliausių paskutinių ~5 s gabalų lygis (20-as procentilis), ne vidurkis.
  * Anksčiau vidurkis apimdavo ir paties žmogaus ar televizoriaus kalbą, triukšmo lygis išaugdavo
  * iki kalbos lygio, ir „Hey Jarvis“ tekdavo rėkti kelis kartus.
+ *
+ * Modelis išmokytas angliškai: lietuviškai ištartam „Hei Džarvis“ dažnai duoda tik 0,2–0,3. Todėl po
+ * „beveik“ išgirsto vardo [REPEAT_CHUNKS] gabalų slenkstis žemesnis: žmogus, kurio neišgirdo, kartoja,
+ * o atsitiktinis garsas du kartus iš eilės į vardą panašus būna retai.
+ *
+ * @param repeats ar taikyti žemesnį slenkstį kartojant (ne, kol kalba pats Jarvis).
  */
-class WakeGate(private val patience: Int = PATIENCE) {
+class WakeGate(private val patience: Int = PATIENCE, private val repeats: Boolean = true) {
     private val levels = ArrayDeque<Double>()
     private val history = ArrayDeque<Double>()
     private var above = 0
     private var rejectedLogged = false
+    private var attempt = 0f // didžiausia dabartinio bandymo tikimybė
+    private var repeatLeft = 0 // kiek gabalų dar galioja žemesnis slenkstis
+
+    /** Ar paskutinį kartą pabusta tik dėl žemesnio slenksčio kartojant (žurnalui). */
+    var wokeOnRepeat = false
+        private set
 
     /** Aplinkos triukšmo lygis (RMS): tyliausi paskutinių ~5 s gabalai. */
     val noise: Double
@@ -37,6 +49,8 @@ class WakeGate(private val patience: Int = PATIENCE) {
         levels.clear()
         above = 0
         rejectedLogged = false
+        attempt = 0f
+        repeatLeft = 0
     }
 
     /** @return true – Jarvis turi pabusti. */
@@ -47,7 +61,10 @@ class WakeGate(private val patience: Int = PATIENCE) {
         history.addLast(rms)
         while (history.size > HISTORY) history.removeFirst()
 
-        if (score < threshold) {
+        val limit = if (repeatLeft > 0) threshold * REPEAT_RATIO else threshold
+        if (repeatLeft > 0) repeatLeft--
+        trackAttempt(score)
+        if (score < limit) {
             above = 0
             rejectedLogged = false
             return false
@@ -55,8 +72,8 @@ class WakeGate(private val patience: Int = PATIENCE) {
         above++
         if (above < patience) return false
 
-        val loudest = levels.maxOrNull() ?: 0.0
-        val speech = max(noise * SPEECH_OVER_NOISE, MIN_SPEECH_RMS)
+        val loudest = this.loudest
+        val speech = speechLevel
         if (loudest < speech) {
             // Tylus garsas: modelis „išgirdo“ triukšme. Žurnale tik kartą per vieną tokį šuolį.
             if (!rejectedLogged) {
@@ -65,12 +82,33 @@ class WakeGate(private val patience: Int = PATIENCE) {
             }
             return false
         }
+        wokeOnRepeat = score < threshold
         return true
+    }
+
+    private val loudest get() = levels.maxOrNull() ?: 0.0
+    private val speechLevel get() = max(noise * SPEECH_OVER_NOISE, MIN_SPEECH_RMS)
+
+    /** Bandymas baigiasi tikimybei nukritus; „beveik“ išgirstas ir garsiai pasakytas įjungia žemesnį slenkstį. */
+    private fun trackAttempt(score: Float) {
+        if (!repeats) return
+        if (score >= ATTEMPT_END) {
+            attempt = max(attempt, score)
+            return
+        }
+        if (attempt >= NEAR_MISS_MIN && loudest >= speechLevel) repeatLeft = REPEAT_CHUNKS
+        attempt = 0f
     }
 
     companion object {
         /** Kiek 80 ms gabalų iš eilės tikimybė turi būti virš slenksčio. */
         const val PATIENCE = 2
+        /** Mažesnė tikimybė nelaikoma bandymu pasakyti „Hey Jarvis“. */
+        const val NEAR_MISS_MIN = 0.15f
+        /** Tikimybei nukritus žemiau, bandymas baigtas. */
+        const val ATTEMPT_END = 0.05f
+        const val REPEAT_CHUNKS = 250 // ~20 s
+        const val REPEAT_RATIO = 0.6f
         private const val WINDOW = 16 // ~1,3 s, kaip „Hey Jarvis“ modelio langas
         private const val HISTORY = 64 // ~5 s
         private const val MIN_HISTORY = 12
