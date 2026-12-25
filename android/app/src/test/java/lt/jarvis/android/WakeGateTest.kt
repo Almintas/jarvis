@@ -59,6 +59,48 @@ class WakeGateTest {
         assertTrue(gate.feed(0.8f, 700.0, 0.5f)) // įprastas balsas, ne riksmas
     }
 
+    /** Vienas „Hey Jarvis“ bandymas įprastu balsu, kurio tikimybė [peak]. */
+    private fun say(gate: WakeGate, peak: Float, rms: Double = 1500.0): Boolean {
+        var woke = false
+        for (score in listOf(0.1f, peak, peak, 0.1f, 0.0f)) woke = gate.feed(score, rms, 0.35f) || woke
+        return woke
+    }
+
+    @Test
+    fun repeatedWeakHeyJarvisWakes() {
+        val gate = WakeGate()
+        quiet(gate)
+        assertFalse(say(gate, 0.23f))
+        quiet(gate)
+        assertTrue(say(gate, 0.31f))
+        assertTrue(gate.wokeOnRepeat)
+    }
+
+    @Test
+    fun weakHeyJarvisLongAfterTheFirstDoesNotWake() {
+        val gate = WakeGate()
+        quiet(gate)
+        assertFalse(say(gate, 0.23f))
+        quiet(gate, WakeGate.REPEAT_CHUNKS)
+        assertFalse(say(gate, 0.31f))
+    }
+
+    @Test
+    fun quietNoiseDoesNotLowerTheBar() {
+        val gate = WakeGate()
+        quiet(gate)
+        assertFalse(say(gate, 0.23f, rms = 130.0))
+        assertFalse(say(gate, 0.31f))
+    }
+
+    @Test
+    fun repeatsCanBeSwitchedOff() {
+        val gate = WakeGate(repeats = false)
+        quiet(gate)
+        assertFalse(say(gate, 0.23f))
+        assertFalse(say(gate, 0.31f))
+    }
+
     @Test
     fun wakeLogKeepsNewestFirstAndLimitsSize() {
         var log = ""

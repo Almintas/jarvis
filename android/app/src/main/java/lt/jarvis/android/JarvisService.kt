@@ -83,7 +83,7 @@ class JarvisService : Service() {
     // Pertraukimas kalbant: kol Jarvis kalba, „Hey Jarvis“ (ar „Jarvis“) jį nutildo ir klausomasi naujos komandos
     private val barged = AtomicBoolean(false)
     private var bargeDetector: WakeWordDetector? = null
-    private val bargeGate = WakeGate()
+    private val bargeGate = WakeGate(repeats = false)
     @Volatile private var bargeBroken = false
     private lateinit var prefs: Prefs
     private lateinit var replyCache: ReplyCache
@@ -675,8 +675,8 @@ class JarvisService : Service() {
                 // Žurnale matosi ir „beveik“ išgirsti „Hey Jarvis“ (tikimybė žemiau slenksčio): kitaip nežinotume,
                 // ar modelis vardą girdi silpnai, ar visai negirdi
                 if (score > nearMiss) nearMiss = score
-                if (score < 0.05f && nearMiss > 0f) {
-                    if (nearMiss >= NEAR_MISS_MIN && nearMiss < prefs.threshold) {
+                if (score < WakeGate.ATTEMPT_END && nearMiss > 0f) {
+                    if (nearMiss >= WakeGate.NEAR_MISS_MIN && nearMiss < prefs.threshold) {
                         WakeLog.add(this, "„Hey Jarvis“ beveik: %.2f (slenkstis %.2f)".format(nearMiss, prefs.threshold))
                     }
                     nearMiss = 0f
@@ -689,7 +689,8 @@ class JarvisService : Service() {
                 if (woke) {
                     nearMiss = 0f
                     Log.i(TAG, "Hey Jarvis ($score)")
-                    WakeLog.add(this, "„Hey Jarvis“ %.2f%s".format(score, if (laptopOnline) "" else " (be kompiuterio)"))
+                    val how = (if (gate.wokeOnRepeat) " (pakartojus)" else "") + (if (laptopOnline) "" else " (be kompiuterio)")
+                    WakeLog.add(this, "„Hey Jarvis“ %.2f%s".format(score, how))
                     handleCommand(recorder, chunk, gate.noise, tones)
                     detector.reset()
                     gate.reset()
@@ -1102,7 +1103,7 @@ class JarvisService : Service() {
         setPhase(Phase.LISTENING)
         runCatching { recorder.stop() }
         val result = try {
-            phoneRecognizer.recognizeBlocking()
+            hearOnPhone(followUp)
         } finally {
             if (running.get()) recorder.startRecording()
         }
@@ -1137,6 +1138,22 @@ class JarvisService : Service() {
                 }
                 false
             }
+        }
+    }
+
+    /**
+     * Android atpažinimas kartais pasiduoda po sekundės („nieko neišgirdau“), žmogui dar nepradėjus kalbėti.
+     * Po pažadinimo tada klausomasi iš naujo; pokalbio tęsinyje tyla reiškia pabaigą.
+     */
+    private fun hearOnPhone(followUp: Boolean): PhoneRecognizer.Result {
+        val started = SystemClock.elapsedRealtime()
+        while (true) {
+            val result = phoneRecognizer.recognizeBlocking()
+            val waited = SystemClock.elapsedRealtime() - started
+            if (followUp || !running.get() || result !is PhoneRecognizer.Result.NothingHeard ||
+                waited >= PHONE_COMMAND_WAIT_MS
+            ) return result
+            WakeLog.add(this, "Komanda (telefonas): atpažinimas baigėsi po $waited ms, klausausi toliau")
         }
     }
 
@@ -1415,7 +1432,8 @@ class JarvisService : Service() {
         private const val SPEED_CHECK_CHUNKS = 750 // ~1 min.
         private const val SLOW_MODEL_MS = 60
         private const val SLOW_LOG_EVERY_MS = 10 * 60_000L
-        private const val NEAR_MISS_MIN = 0.15f
+        // Tiek laiko po pažadinimo laukiama komandos telefone, net jei Android atpažinimas pasiduoda anksčiau
+        private const val PHONE_COMMAND_WAIT_MS = 4_000L
         private const val MIC_TAKEN_ERROR = "Mikrofoną naudoja kita programėlė. Jarvis vėl girdės, kai ji jį atlaisvins."
         private const val SILENT_MIC_ERROR = "Mikrofonas negauna garso. Atidarykite Jarvis programėlę – klausymas atsinaujins."
 
