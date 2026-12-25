@@ -161,6 +161,8 @@ Jarvis įdiegtas ne iš Play parduotuvės, todėl Android Auto jį rodo tik įju
 
 Režime „Hey Jarvis“ nustatymuose matosi juosta, kiek Jarvis tikras, kad išgirdo „Hey Jarvis“. Jei dažnai nesuveikia, sumažinkite jautrumo slenkstį (pvz. 0,4); jei suveikia be reikalo, padidinkite.
 
+Modelis išmokytas angliškai, todėl lietuviškai ištartą vardą kartais girdi silpnai. Tada nustatymuose spauskite **Įrašyti mano „Hey Jarvis“**: 4 kartus pasakykite vardą ir vieną sakinį. Telefone lieka tik garso požymiai, pats įrašas neišsaugomas ir niekur nesiunčiamas. Pavyzdžiai naudojami, kai klausosi pats telefonas (režimas „Hey Jarvis“ arba išjungtas kompiuteris).
+
 ## Ką reikia žinoti
 
 - **Žalias mikrofono taškas ir pranešimas** visada matosi, kol Jarvis klausosi. Android to reikalauja kiekvienai programai, kuri klausosi fone, to išjungti negalima.
@@ -178,6 +180,7 @@ Režime „Hey Jarvis“ nustatymuose matosi juosta, kiek Jarvis tikras, kad iš
 app/src/main/java/lt/jarvis/android/
   PhraseSegmenter.kt    režimas „Jarvis“: frazių išskyrimas pagal garsumą (siunčiama į /hear)
   WakeWordDetector.kt   režimas „Hey Jarvis“: openWakeWord srautinis atpažinimas (mel → embedding → hey_jarvis)
+  WakeVoice.kt          savininko „Hey Jarvis“ pavyzdžiai: panašumas pagal garso požymius (įrašo WakeEnroller, WakeEnrollment)
   JarvisService.kt      fono paslauga: mikrofonas, pažadinimas, komanda, atsakymas
   CommandRecorder.kt    komandos įrašymas iki tylos, WAV
   JarvisApi.kt          /hear, /command, /voice, /speak, /state, /health su Bearer slaptažodžiu

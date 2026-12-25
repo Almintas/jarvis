@@ -28,6 +28,10 @@ class WakeWordDetector(context: Context) : Closeable {
     private val features = ArrayDeque<FloatArray>()
     private var predictions = 0
 
+    /** Paskutinio gabalo garso požymiai (96 skaičiai), palyginimui su savininko pavyzdžiais (WakeVoice). */
+    var lastEmbedding = FloatArray(EMBED_DIM)
+        private set
+
     init {
         val opts = OrtSession.SessionOptions().apply {
             setIntraOpNumThreads(1)
@@ -77,7 +81,8 @@ class WakeWordDetector(context: Context) : Closeable {
             embedding.run(mapOf(embedding.inputNames.first() to t)).use { out ->
                 @Suppress("UNCHECKED_CAST")
                 val v = (out[0].value as Array<Array<Array<FloatArray>>>)[0][0][0]
-                features.addLast(v.copyOf())
+                lastEmbedding = v.copyOf()
+                features.addLast(lastEmbedding)
             }
         }
         while (features.size > FEATURE_WINDOW) features.removeFirst()

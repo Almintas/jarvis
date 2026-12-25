@@ -53,8 +53,11 @@ class WakeGate(private val patience: Int = PATIENCE, private val repeats: Boolea
         repeatLeft = 0
     }
 
-    /** @return true – Jarvis turi pabusti. */
-    fun feed(score: Float, rms: Double, threshold: Float): Boolean {
+    /**
+     * @param voiceMatch garsas sutampa su savininko pavyzdžiais (WakeVoice): slenksčio siekti nebereikia.
+     * @return true – Jarvis turi pabusti.
+     */
+    fun feed(score: Float, rms: Double, threshold: Float, voiceMatch: Boolean = false): Boolean {
         rejected = null
         levels.addLast(rms)
         while (levels.size > WINDOW) levels.removeFirst()
@@ -64,13 +67,11 @@ class WakeGate(private val patience: Int = PATIENCE, private val repeats: Boolea
         val limit = if (repeatLeft > 0) threshold * REPEAT_RATIO else threshold
         if (repeatLeft > 0) repeatLeft--
         trackAttempt(score)
-        if (score < limit) {
-            above = 0
-            rejectedLogged = false
+        if (score >= limit) above++ else above = 0
+        if (above < patience && !voiceMatch) {
+            if (above == 0) rejectedLogged = false
             return false
         }
-        above++
-        if (above < patience) return false
 
         val loudest = this.loudest
         val speech = speechLevel
@@ -82,7 +83,7 @@ class WakeGate(private val patience: Int = PATIENCE, private val repeats: Boolea
             }
             return false
         }
-        wokeOnRepeat = score < threshold
+        wokeOnRepeat = score < threshold && above >= patience
         return true
     }
 

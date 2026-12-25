@@ -21,9 +21,15 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** Nustatymai: serveris, slaptažodis, pažadinimo žodis, balsas, baterija. */
 class SettingsActivity : AppCompatActivity() {
@@ -87,6 +93,61 @@ class SettingsActivity : AppCompatActivity() {
             }
             status.text = text
         }
+    }
+
+    private val micPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) recordWakeVoice()
+        else findViewById<TextView>(R.id.wakeVoiceStatus).text = "Be mikrofono leidimo pavyzdžių neįrašysiu."
+    }
+    private var enrolling: Job? = null
+
+    private fun showWakeVoice() {
+        val has = prefs.wakeVoice.isNotBlank()
+        findViewById<TextView>(R.id.wakeVoiceStatus).text =
+            if (has) "✓ Tavo „Hey Jarvis“ pavyzdžiai įrašyti. Jei Jarvis dažnai pabunda be reikalo, ištrink juos arba įrašyk iš naujo."
+            else "Jei „Hey Jarvis“ tenka kartoti, įrašyk, kaip jį tari tu: 4 kartus vardą ir vieną sakinį. " +
+                "Garsas niekur nesiunčiamas ir neišsaugomas."
+        findViewById<Button>(R.id.wakeVoiceRecord).text =
+            if (enrolling != null) "Nutraukti" else if (has) "Įrašyti iš naujo" else "Įrašyti mano „Hey Jarvis“"
+        findViewById<View>(R.id.wakeVoiceDelete).visibility = if (has && enrolling == null) View.VISIBLE else View.GONE
+    }
+
+    private fun recordWakeVoice() {
+        if (enrolling != null) return
+        val status = findViewById<TextView>(R.id.wakeVoiceStatus)
+        val wasListening = JarvisStatus.state.value.phase != Phase.OFF
+        val job = lifecycleScope.launch(start = CoroutineStart.LAZY) {
+            var message: String? = null
+            try {
+                // Mikrofoną tuo metu naudoja tik įrašymas: klausymas sustabdomas ir po to vėl įjungiamas
+                if (wasListening) {
+                    JarvisService.stop(this@SettingsActivity)
+                    withTimeoutOrNull(4_000) { JarvisStatus.state.first { it.phase == Phase.OFF } }
+                }
+                val voice = withContext(Dispatchers.IO) {
+                    WakeEnroller.record(this@SettingsActivity, { !isActive }) { text -> runOnUiThread { status.text = text } }
+                }
+                if (voice != null) {
+                    prefs.wakeVoice = voice.encode()
+                    WakeLog.add(this@SettingsActivity, "Įrašyti „Hey Jarvis“ pavyzdžiai (riba %.2f)".format(voice.threshold))
+                } else {
+                    message = "Neįrašyta: baigėsi laikas. Pabandyk dar kartą."
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                message = "Nepavyko: ${e.message}"
+            } finally {
+                enrolling = null
+                showWakeVoice()
+                message?.let { status.text = it }
+                if (wasListening) runCatching { JarvisService.start(this@SettingsActivity) }
+            }
+        }
+        enrolling = job
+        showWakeVoice()
+        status.text = "Ruošiuosi…"
+        job.start()
     }
 
     private fun showWakeLog() {
@@ -156,6 +217,16 @@ class SettingsActivity : AppCompatActivity() {
         findViewById<Button>(R.id.clearWakeLog).setOnClickListener {
             WakeLog.clear(this)
             showWakeLog()
+        }
+        showWakeVoice()
+        findViewById<Button>(R.id.wakeVoiceRecord).setOnClickListener {
+            val running = enrolling
+            if (running != null) running.cancel() else micPermission.launch(android.Manifest.permission.RECORD_AUDIO)
+        }
+        findViewById<Button>(R.id.wakeVoiceDelete).setOnClickListener {
+            prefs.wakeVoice = ""
+            showWakeVoice()
+            JarvisService.reload(this)
         }
         findViewById<Button>(R.id.back).setOnClickListener { finish() }
         findViewById<Button>(R.id.save).setOnClickListener { saveAndTest() }
@@ -244,6 +315,7 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     override fun onPause() {
+        enrolling?.cancel() // išėjus iš ekrano įrašymas nutraukiamas ir klausymas grįžta
         // Adresas ir slaptažodis išsaugomi ir be mygtuko, jei atrodo tvarkingi
         val url = serverUrl.text.toString().trim()
         val tok = token.text.toString().trim()

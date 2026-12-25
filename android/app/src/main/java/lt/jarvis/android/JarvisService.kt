@@ -566,6 +566,7 @@ class JarvisService : Service() {
             fail("Nepavyko įkelti „Hey Jarvis“ modelio: ${e.message}")
             return
         }
+        val wakeVoice = if (detector == null) null else WakeVoice.decode(prefs.wakeVoice)
         val segmenter = PhraseSegmenter()
         val minBuf = AudioRecord.getMinBufferSize(
             WakeWordDetector.SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
@@ -614,6 +615,7 @@ class JarvisService : Service() {
                         busy.set(false)
                     }
                     detector?.reset()
+                    wakeVoice?.reset()
                     gate.reset()
                     segmenter.reset()
                     continue
@@ -627,6 +629,7 @@ class JarvisService : Service() {
                         busy.set(false)
                     }
                     detector?.reset()
+                    wakeVoice?.reset()
                     gate.reset()
                     segmenter.reset()
                     continue
@@ -642,6 +645,7 @@ class JarvisService : Service() {
                     // Išmetamas garsas, susikaupęs kol kalbėjome (kad Jarvis neišgirstų savęs)
                     dropBuffered(recorder, chunk)
                     detector?.reset()
+                    wakeVoice?.reset()
                     gate.reset()
                     segmenter.reset()
                     setPhase(Phase.WAITING)
@@ -671,7 +675,8 @@ class JarvisService : Service() {
                     slowMs = 0
                     slowChunks = 0
                 }
-                val woke = gate.feed(score, CommandRecorder.rms(chunk), prefs.threshold)
+                val ownVoice = wakeVoice?.feed(detector.lastEmbedding, score) == true
+                val woke = gate.feed(score, CommandRecorder.rms(chunk), prefs.threshold, ownVoice)
                 // Žurnale matosi ir „beveik“ išgirsti „Hey Jarvis“ (tikimybė žemiau slenksčio): kitaip nežinotume,
                 // ar modelis vardą girdi silpnai, ar visai negirdi
                 if (score > nearMiss) nearMiss = score
@@ -689,10 +694,11 @@ class JarvisService : Service() {
                 if (woke) {
                     nearMiss = 0f
                     Log.i(TAG, "Hey Jarvis ($score)")
-                    val how = (if (gate.wokeOnRepeat) " (pakartojus)" else "") + (if (laptopOnline) "" else " (be kompiuterio)")
+                    val how = (if (ownVoice) " (tavo balso pavyzdys)" else if (gate.wokeOnRepeat) " (pakartojus)" else "") + (if (laptopOnline) "" else " (be kompiuterio)")
                     WakeLog.add(this, "„Hey Jarvis“ %.2f%s".format(score, how))
                     handleCommand(recorder, chunk, gate.noise, tones)
                     detector.reset()
+                    wakeVoice?.reset()
                     gate.reset()
                 }
             }
