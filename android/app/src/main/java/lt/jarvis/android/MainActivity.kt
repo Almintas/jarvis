@@ -100,6 +100,10 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         hud.onResume()
         AppUpdater.checkAsync(this, everyMs = AppUpdater.ON_OPEN_MS)  // atidarius – iškart ieško naujos versijos
+        // Android nutildė mikrofoną, nes klausymas buvo paleistas fone: dabar programėlė matoma – paleidžiame iš naujo
+        if (JarvisService.micSilent && JarvisStatus.state.value.phase != Phase.OFF) {
+            runCatching { JarvisService.start(this) }
+        }
         findViewById<TextView>(R.id.hint).text = hintText(JarvisStatus.state.value)
     }
 

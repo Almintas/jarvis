@@ -69,6 +69,7 @@ class JarvisService : Service() {
     @Volatile private var serverDownUntil = 0L
     private val hearing = Executors.newSingleThreadExecutor()
     @Volatile private var destroyed = false
+    @Volatile private var silentReloadAt = 0L
     @Volatile private var activeRecorder: AudioRecord? = null
     private var audioThread: Thread? = null
     private var wakeLock: PowerManager.WakeLock? = null
@@ -146,6 +147,12 @@ class JarvisService : Service() {
             ACTION_LISTEN_NOW -> {
                 WakeLog.add(this, "Paspaustas „Kalbėti“ (programėlė ar pranešimas)")
                 listenNow.set(true)
+            }
+            ACTION_START -> if (running.get() && micSilent) {
+                // Programėlė atidaryta: paslauga vėl iškeliama į priekį (Android grąžina mikrofoną),
+                // o klausymas perkraunamas su nauju AudioRecord
+                WakeLog.add(this, "Programėlė atidaryta: mikrofonas paleidžiamas iš naujo")
+                reload.set(true)
             }
             ACTION_RELOAD -> {
                 // Pakeistas pažadinimo režimas: klausymas perkraunamas su naujais nustatymais
@@ -459,6 +466,21 @@ class JarvisService : Service() {
         if (running.get() && JarvisStatus.state.value.phase == Phase.WAITING) setPhase(Phase.WAITING)
     }
 
+    /** Mikrofonas duoda tik tylą: pranešame ir kartą per minutę bandome jį paleisti iš naujo. */
+    private fun onSilentMic() {
+        if (!micSilent) {
+            micSilent = true
+            Log.w(TAG, "mikrofonas duoda tik nulius")
+            WakeLog.add(this, "Mikrofonas negauna garso (Android jį nutildė)")
+            fail(SILENT_MIC_ERROR)
+        }
+        val now = System.currentTimeMillis()
+        if (now - silentReloadAt > 60_000) {
+            silentReloadAt = now
+            reload.set(true)
+        }
+    }
+
     /** Užklausa kompiuteriui nepavyko: patikriname dar kartą fone, o ne iškart keičiame režimą. */
     private fun laptopMaybeLost() {
         runCatching { monitor.execute { checkLaptop() } }
@@ -537,6 +559,8 @@ class JarvisService : Service() {
         val chunk = ShortArray(WakeWordDetector.CHUNK)
         val gate = WakeGate()
         var n = 0
+        var zeroRun = 0
+        var nearMiss = 0f
         try {
             recorder.startRecording()
             activeRecorder = recorder
@@ -545,6 +569,15 @@ class JarvisService : Service() {
             JarvisStatus.update { it.copy(error = "", score = 0f) }
             while (running.get() && !reload.get()) {
                 if (!readChunk(recorder, chunk)) break
+                // Android nutildo mikrofoną (vien nuliai), kai paslauga paleista fone: tada „Hey Jarvis“
+                // niekada nesuveikia, o klaidos nesimato. Tikras mikrofonas tyloje vis tiek duoda triukšmo.
+                zeroRun = if (chunk.all { it == 0.toShort() }) zeroRun + 1 else 0
+                if (zeroRun == SILENT_MIC_CHUNKS) onSilentMic()
+                if (zeroRun == 0 && micSilent) {
+                    micSilent = false
+                    JarvisStatus.update { it.copy(error = "") }
+                    WakeLog.add(this, "Mikrofonas vėl girdi")
+                }
                 val lang = interpretLang
                 if (lang != null) {
                     interpretLang = null
@@ -601,12 +634,22 @@ class JarvisService : Service() {
                 }
                 val score = detector.process(chunk)
                 val woke = gate.feed(score, CommandRecorder.rms(chunk), prefs.threshold)
+                // Žurnale matosi ir „beveik“ išgirsti „Hey Jarvis“ (tikimybė žemiau slenksčio): kitaip nežinotume,
+                // ar modelis vardą girdi silpnai, ar visai negirdi
+                if (score > nearMiss) nearMiss = score
+                if (score < 0.05f && nearMiss > 0f) {
+                    if (nearMiss >= NEAR_MISS_MIN && nearMiss < prefs.threshold) {
+                        WakeLog.add(this, "„Hey Jarvis“ beveik: %.2f (slenkstis %.2f)".format(nearMiss, prefs.threshold))
+                    }
+                    nearMiss = 0f
+                }
                 if (++n % 6 == 0) JarvisStatus.update { it.copy(score = score) }
                 gate.rejected?.let {
                     Log.i(TAG, "Hey Jarvis atmestas ($score): $it")
                     WakeLog.add(this, "„Hey Jarvis“ atmestas: %.2f, %s".format(score, it))
                 }
                 if (woke) {
+                    nearMiss = 0f
                     Log.i(TAG, "Hey Jarvis ($score)")
                     WakeLog.add(this, "„Hey Jarvis“ %.2f%s".format(score, if (laptopOnline) "" else " (be kompiuterio)"))
                     handleCommand(recorder, chunk, gate.noise, tones)
@@ -1300,6 +1343,13 @@ class JarvisService : Service() {
         private const val BARGE_MIN_SCORE = 0.6f
         private const val MAX_PENDING_PHRASES = 4
         private const val LAPTOP_CHECK_S = 20L
+        private const val SILENT_MIC_CHUNKS = 50 // ~4 s vien nulių
+        private const val NEAR_MISS_MIN = 0.15f
+        const val SILENT_MIC_ERROR = "Mikrofonas negauna garso. Atidarykite Jarvis programėlę – klausymas atsinaujins."
+
+        /** Mikrofonas nutildytas (žr. onSilentMic): atidarius programėlę klausymas paleidžiamas iš naujo. */
+        @Volatile var micSilent = false
+            private set
         // Dažnos frazės be kompiuterio: įgarsinamos Gemini iš anksto, kol kompiuteris dar pasiekiamas
         private val OFFLINE_PHRASES: List<String>
             get() = Thinking.ALL + listOf("Laikmatis baigėsi.", HomeRemote.AWAY,
