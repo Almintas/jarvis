@@ -348,6 +348,25 @@
                 android:progressTint="#4FD8FF" />
         </LinearLayout>
 
+        <TextView
+            android:id="@+id/wakeVoiceStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp" />
+
+        <Button
+            android:id="@+id/wakeVoiceRecord"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="Įrašyti mano „Hey Jarvis“" />
+
+        <Button
+            android:id="@+id/wakeVoiceDelete"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Ištrinti pavyzdžius" />
+
         <Switch
             android:id="@+id/speak"
             android:layout_width="match_parent"

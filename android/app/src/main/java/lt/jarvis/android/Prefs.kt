@@ -59,6 +59,11 @@ class Prefs(context: Context) {
         get() = sp.getFloat("threshold", 0.5f)
         set(v) = sp.edit().putFloat("threshold", v).apply()
 
+    /** Savininko „Hey Jarvis“ pavyzdžiai (WakeVoice.encode); tuščia – neįrašyti. Lieka tik telefone. */
+    var wakeVoice: String
+        get() = sp.getString("wake_voice", "") ?: ""
+        set(v) = sp.edit().putString("wake_voice", v).apply()
+
     var speakReplies: Boolean
         get() = sp.getBoolean("speak_replies", true)
         set(v) = sp.edit().putBoolean("speak_replies", v).apply()
