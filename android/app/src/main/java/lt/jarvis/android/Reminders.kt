@@ -183,7 +183,13 @@ class ReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         when (intent.action) {
             Reminders.ACTION_FIRE -> Reminders.fire(context, intent.getIntExtra(Reminders.EXTRA_ID, -1))
-            Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED -> Reminders.rescheduleAll(context)
+            Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED -> {
+                Reminders.rescheduleAll(context)
+                // Klausymo iš fono Android įjungti neleidžia, todėl bent parodoma, kad jis dingo
+                if (Prefs(context).wantListening && JarvisStatus.state.value.phase == Phase.OFF) {
+                    JarvisService.notifyStopped(context)
+                }
+            }
         }
     }
 }

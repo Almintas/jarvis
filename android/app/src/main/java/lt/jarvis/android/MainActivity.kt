@@ -104,6 +104,12 @@ class MainActivity : AppCompatActivity() {
         if (JarvisService.micSilent && JarvisStatus.state.value.phase != Phase.OFF) {
             runCatching { JarvisService.start(this) }
         }
+        // Klausymą sustabdė ne žmogus, o Android (pvz. per naktį): atidarius programėlę jis grįžta be mygtuko
+        if (prefs.wantListening && prefs.canRun && JarvisStatus.state.value.phase == Phase.OFF &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        ) {
+            runCatching { JarvisService.start(this) }
+        }
         findViewById<TextView>(R.id.hint).text = hintText(JarvisStatus.state.value)
     }
 

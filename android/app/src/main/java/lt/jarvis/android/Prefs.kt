@@ -59,6 +59,14 @@ class Prefs(context: Context) {
         get() = sp.getFloat("threshold", 0.5f)
         set(v) = sp.edit().putFloat("threshold", v).apply()
 
+    /**
+     * Ar žmogus nori, kad Jarvis klausytųsi: įjungta paleidus klausymą, išjungiama tik jam pačiam išjungus.
+     * Jei klausymą sustabdė Android (perkrovimas, atnaujinimas, atmintis), atidarius programėlę jis grįžta pats.
+     */
+    var wantListening: Boolean
+        get() = sp.getBoolean("want_listening", false)
+        set(v) = sp.edit().putBoolean("want_listening", v).apply()
+
     /** Savininko „Hey Jarvis“ pavyzdžiai (WakeVoice.encode); tuščia – neįrašyti. Lieka tik telefone. */
     var wakeVoice: String
         get() = sp.getString("wake_voice", "") ?: ""
