@@ -104,6 +104,10 @@ class JarvisService : Service() {
     private var phoneSyncTask: ScheduledFuture<*>? = null
     // Ar telefonas namie (namų Wi-Fi tinkle): automatizacijoms ir kad žinotume, ar siurblį galima valdyti tiesiogiai
     private var presenceTask: ScheduledFuture<*>? = null
+    // Ar mikrofonas vis dar duoda garsą (watchMic)
+    private var watchTask: ScheduledFuture<*>? = null
+    @Volatile private var lastChunkAt = 0L
+    private var aliveAt = 0L
     @Volatile private var atHome: Boolean? = null
     @Volatile private var reportedHome: Boolean? = null
     @Volatile private var reportedAt = 0L
@@ -138,12 +142,15 @@ class JarvisService : Service() {
         phoneBrain = PhoneBrain(prefs, { seconds, label -> extras.timer(seconds, label) }, extras)
         phoneRecognizer = PhoneRecognizer(this)
         home = HomeDevices(prefs)
-        createChannel()
+        createChannel(this)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
+                if (running.get()) WakeLog.add(this, "Klausymas išjungtas mygtuku")
+                prefs.wantListening = false
+                ListenGap.clear(this)
                 stopListening()
                 return START_NOT_STICKY
             }
@@ -173,7 +180,7 @@ class JarvisService : Service() {
             Log.e(TAG, "startForeground", e)
             JarvisStatus.update { it.copy(phase = Phase.OFF, error = "Atidarykite Jarvis programėlę ir įjunkite iš jos") }
             WakeLog.add(this, "Klausymas neįsijungė: Android neleido mikrofono fone")
-            notifyStopped()
+            notifyStopped(this)
             stopSelf()
             return START_NOT_STICKY
         }
@@ -197,8 +204,12 @@ class JarvisService : Service() {
     @SuppressLint("WakelockTimeout")
     private fun startListening() {
         if (!running.compareAndSet(false, true)) return
+        prefs.wantListening = true
+        ListenGap.report(this)
+        WakeLog.add(this, "Klausymas įjungtas (versija ${BuildConfig.VERSION_CODE})")
         micWatch.reset()
         micSilent = false
+        lastChunkAt = SystemClock.elapsedRealtime()
         getSystemService(NotificationManager::class.java).cancel(STOPPED_NOTIFICATION_ID)
         wakeLock = (getSystemService(Context.POWER_SERVICE) as PowerManager)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Jarvis::listen")
@@ -211,8 +222,29 @@ class JarvisService : Service() {
         phoneSyncTask = monitor.scheduleWithFixedDelay({ syncPhone() }, 5, 15, TimeUnit.SECONDS)
         presenceTask?.cancel(false)
         presenceTask = monitor.scheduleWithFixedDelay({ checkPresence() }, 10, PRESENCE_CHECK_S, TimeUnit.SECONDS)
+        watchTask?.cancel(false)
+        watchTask = monitor.scheduleWithFixedDelay({ watchMic() }, 5, WATCH_MIC_S, TimeUnit.SECONDS)
         watchWifi()
         watchCar()
+    }
+
+    /** Ar garso gija tikrai gauna garsą: mikrofonui „pakibus“ skaitymas niekada nebaigtųsi, o Jarvis atrodytų įjungtas. */
+    private fun watchMic() {
+        val quiet = SystemClock.elapsedRealtime() - lastChunkAt
+        if (quiet < MIC_STUCK_MS) {
+            if (System.currentTimeMillis() - aliveAt >= ListenGap.ALIVE_EVERY_MS) {
+                aliveAt = System.currentTimeMillis()
+                ListenGap.alive(this)
+            }
+            return
+        }
+        val recorder = activeRecorder ?: return
+        // Vykdant komandą ar kalbant mikrofonas neskaitomas: tai ne gedimas
+        if (busy.get() || JarvisStatus.state.value.phase != Phase.WAITING) return
+        WakeLog.add(this, "Mikrofonas nebeatsako ${quiet / 1000} s: paleidžiu iš naujo")
+        lastChunkAt = SystemClock.elapsedRealtime()
+        reload.set(true)
+        runCatching { recorder.stop() }
     }
 
     /** Android Auto: ar telefonas prijungtas prie mašinos (Jarvio mašinos ekrane atidaryti nereikia). */
@@ -521,6 +553,8 @@ class JarvisService : Service() {
         phoneSyncTask = null
         presenceTask?.cancel(false)
         presenceTask = null
+        watchTask?.cancel(false)
+        watchTask = null
         networkCallback?.let { cb ->
             runCatching { getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(cb) }
         }
@@ -546,12 +580,24 @@ class JarvisService : Service() {
             // Paskutinė žinoma būsena: režimas „Jarvis“ veikia iškart, jei kompiuteris ką tik buvo pasiekiamas
             laptopOnline = prefs.isConfigured && prefs.laptopWasOnline
             JarvisStatus.update { it.copy(laptop = laptopOnline) }
-            do {
+            var failures = 0
+            while (running.get()) {
                 reload.set(false)
+                val started = SystemClock.elapsedRealtime()
                 listenLoop()
-            } while (running.get() && reload.get())
+                if (!running.get()) break
+                if (reload.get()) continue
+                // Mikrofono klaida (pvz. naktį persikrovė Android garso sistema): bandoma vėl, o ne išjungiama
+                if (SystemClock.elapsedRealtime() - started > RETRY_LISTEN_MAX_MS) failures = 0
+                val wait = retryDelay(failures++)
+                if (failures == 1) {
+                    WakeLog.add(this, "Klausymas nutrūko (${JarvisStatus.state.value.error.ifBlank { "nežinoma klaida" }}): bandau iš naujo")
+                }
+                val until = SystemClock.elapsedRealtime() + wait
+                while (running.get() && !reload.get() && SystemClock.elapsedRealtime() < until) Thread.sleep(200)
+            }
         } finally {
-            // Jei klausymas nutrūko dėl klaidos, išjungiama visa paslauga (pranešimas dingsta)
+            // Jei garso gija nutrūko, išjungiama visa paslauga (pranešimas dingsta)
             if (running.get()) ContextCompat.getMainExecutor(this).execute { stopListening() }
         }
     }
@@ -1323,15 +1369,22 @@ class JarvisService : Service() {
 
     private fun readChunk(recorder: AudioRecord, chunk: ShortArray): Boolean {
         var off = 0
+        val before = SystemClock.elapsedRealtime()
         while (off < chunk.size) {
             val n = recorder.read(chunk, off, chunk.size - off)
-            if (n <= 0 && !running.get()) return false // klausymas išjungtas, mikrofonas sustabdytas
+            // Klausymas išjungtas ar perkraunamas, mikrofonas sustabdytas
+            if (n <= 0 && (!running.get() || reload.get())) return false
             if (n < 0) {
                 fail("Mikrofono klaida ($n)")
                 return false
             }
             off += n
         }
+        val now = SystemClock.elapsedRealtime()
+        if (now - before > MIC_STUCK_MS) {
+            WakeLog.add(this, "Telefonas buvo užmigdęs klausymą ${(now - before) / 1000} s")
+        }
+        lastChunkAt = now
         return true
     }
 
@@ -1357,34 +1410,6 @@ class JarvisService : Service() {
         // Sustabdytos paslaugos (sena garso gija) klaidos nerodomos: jos uždengdavo veikiantį klausymą
         if (!running.get() || destroyed) return
         JarvisStatus.update { it.copy(error = message) }
-    }
-
-    private fun createChannel() {
-        val channel = NotificationChannel(CHANNEL_ID, "Jarvis klausosi", NotificationManager.IMPORTANCE_LOW).apply {
-            description = "Rodoma, kol Jarvis laukia pažadinimo žodžio"
-            setShowBadge(false)
-        }
-        getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
-    }
-
-    /** Android sustabdė klausymą ir fone jo grąžinti neleidžia: palietus pranešimą jis vėl įjungiamas. */
-    private fun notifyStopped() {
-        val open = PendingIntent.getActivity(
-            this, 3,
-            Intent(this, MainActivity::class.java).putExtra(MainActivity.EXTRA_AUTO_START, true)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-            PendingIntent.FLAG_IMMUTABLE,
-        )
-        getSystemService(NotificationManager::class.java).notify(
-            STOPPED_NOTIFICATION_ID,
-            NotificationCompat.Builder(this, CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_notification)
-                .setContentTitle("Jarvis nebesiklauso")
-                .setContentText("Android sustabdė klausymą. Palieskite, kad vėl įjungtumėte")
-                .setContentIntent(open)
-                .setAutoCancel(true)
-                .build(),
-        )
     }
 
     private fun buildNotification(text: String): Notification {
@@ -1437,6 +1462,13 @@ class JarvisService : Service() {
         private const val SILENCED_CHECK_CHUNKS = 12 // ~1 s
         private const val SPEED_CHECK_CHUNKS = 750 // ~1 min.
         private const val SLOW_MODEL_MS = 60
+        private const val WATCH_MIC_S = 20L
+        private const val MIC_STUCK_MS = 30_000L
+        private const val RETRY_LISTEN_MAX_MS = 60_000L
+
+        /** Po kiek laiko vėl bandyti klausytis po [failures] nesėkmių iš eilės: 1, 2, 4 … 60 s. */
+        internal fun retryDelay(failures: Int) = minOf(1_000L shl failures.coerceIn(0, 6), RETRY_LISTEN_MAX_MS)
+
         private const val SLOW_LOG_EVERY_MS = 10 * 60_000L
         // Tiek laiko po pažadinimo laukiama komandos telefone, net jei Android atpažinimas pasiduoda anksčiau
         private const val PHONE_COMMAND_WAIT_MS = 4_000L
@@ -1472,6 +1504,35 @@ class JarvisService : Service() {
         fun reload(context: Context) {
             if (JarvisStatus.state.value.phase == Phase.OFF) return
             runCatching { context.startService(Intent(context, JarvisService::class.java).setAction(ACTION_RELOAD)) }
+        }
+
+        private fun createChannel(context: Context) {
+            val channel = NotificationChannel(CHANNEL_ID, "Jarvis klausosi", NotificationManager.IMPORTANCE_LOW).apply {
+                description = "Rodoma, kol Jarvis laukia pažadinimo žodžio"
+                setShowBadge(false)
+            }
+            context.getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+        }
+
+        /** Android sustabdė klausymą ir fone jo grąžinti neleidžia: palietus pranešimą jis vėl įjungiamas. */
+        fun notifyStopped(context: Context) {
+            createChannel(context)
+            val open = PendingIntent.getActivity(
+                context, 3,
+                Intent(context, MainActivity::class.java).putExtra(MainActivity.EXTRA_AUTO_START, true)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                PendingIntent.FLAG_IMMUTABLE,
+            )
+            context.getSystemService(NotificationManager::class.java).notify(
+                STOPPED_NOTIFICATION_ID,
+                NotificationCompat.Builder(context, CHANNEL_ID)
+                    .setSmallIcon(R.drawable.ic_notification)
+                    .setContentTitle("Jarvis nebesiklauso")
+                    .setContentText("Android sustabdė klausymą. Palieskite, kad vėl įjungtumėte")
+                    .setContentIntent(open)
+                    .setAutoCancel(true)
+                    .build(),
+            )
         }
 
         private val announcements = ConcurrentLinkedQueue<Message>()

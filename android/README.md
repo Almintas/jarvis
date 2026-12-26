@@ -167,7 +167,7 @@ Modelis išmokytas angliškai, todėl lietuviškai ištartą vardą kartais gird
 
 - **Žalias mikrofono taškas ir pranešimas** visada matosi, kol Jarvis klausosi. Android to reikalauja kiekvienai programai, kuri klausosi fone, to išjungti negalima.
 - **Baterija.** Mikrofonas lieka įjungtas. Režime „Jarvis“ telefonas tik matuoja garsumą, o kiekvieną išgirstą frazę išsiunčia kompiuteriui (keli šimtai KB), tad triukšmingoje vietoje ar prie televizoriaus siunčiama daugiau. Režime „Hey Jarvis“ kas 80 ms veikia trys maži modeliai, bet niekas nesiunčiama. Tikslių skaičių nežinau; pažiūrėkite *Nustatymai → Baterija* po pirmos dienos. Jei kompiuteris nepasiekiamas, telefonas 15 s nieko nesiunčia ir bando vėl. Kai nereikia, išjunkite: pranešime **Išjungti** arba greitųjų nustatymų mygtukas **Jarvis** (nuleiskite viršutinę juostą → pieštukas → pridėkite Jarvis).
-- **Po telefono perkrovimo** atidarykite programėlę ir įjunkite klausymą patys: Android 14+ draudžia programoms pačioms įjungti mikrofoną paleidžiant telefoną.
+- **Po telefono perkrovimo ar programėlės atnaujinimo** pasirodo pranešimas „Jarvis nebesiklauso“: palieskite jį arba tiesiog atidarykite programėlę, ir klausymas grįš pats. Iš fono mikrofono įjungti Android 14+ neleidžia. Žurnale „Paskutiniai pažadinimai“ parašoma, nuo kada Jarvis nesiklausė ir kodėl.
 - **Be Tailscale neveikia** už namų tinklo ribų: Tailscale telefone turi būti įjungtas.
 - Kol skambinate ar kita programa naudoja mikrofoną, Jarvis negirdi.
 - Mygtukas **Kalbėti dabar**, HUD vidurio palietimas arba pranešimo mygtukas **Kalbėti** leidžia duoti komandą be pažadinimo žodžio.
