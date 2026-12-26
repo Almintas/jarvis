@@ -22,7 +22,8 @@ class PhoneRecognizer(private val context: Context) {
     sealed class Result {
         data class Text(val text: String) : Result()
         data object NothingHeard : Result()
-        data class Error(val message: String) : Result()
+        /** @param transient trumpas sutrikimas: verta bandyti dar kartą su nauju atpažinimu. */
+        data class Error(val message: String, val transient: Boolean = false) : Result()
     }
 
     val isAvailable: Boolean
@@ -65,7 +66,11 @@ class PhoneRecognizer(private val context: Context) {
                             SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
                                 Result.Error("Kalbos atpažinimui reikia interneto")
                             SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> Result.Error("Nėra mikrofono leidimo")
-                            else -> Result.Error("Kalbos atpažinimo klaida ($error)")
+                            else -> Result.Error(
+                                if (isTransient(error)) "Telefono kalbos atpažinimas neatsako ($error). Pabandykite dar kartą"
+                                else "Kalbos atpažinimo klaida ($error)",
+                                isTransient(error),
+                            )
                         }
                         done.countDown()
                     }
@@ -94,6 +99,18 @@ class PhoneRecognizer(private val context: Context) {
 
     companion object {
         private const val TAG = "JarvisStt"
+
+        /**
+         * Klaidos, kurios praeina sukūrus naują atpažinimą: nutrūko ryšys su atpažinimo paslauga (11),
+         * ji dar užimta (8), per daug užklausų (10), paslaugos ar garso sutrikimas (3, 4, 5).
+         */
+        internal fun isTransient(error: Int) = when (error) {
+            SpeechRecognizer.ERROR_SERVER_DISCONNECTED, SpeechRecognizer.ERROR_RECOGNIZER_BUSY,
+            SpeechRecognizer.ERROR_TOO_MANY_REQUESTS, SpeechRecognizer.ERROR_SERVER,
+            SpeechRecognizer.ERROR_CLIENT, SpeechRecognizer.ERROR_AUDIO -> true
+            else -> false
+        }
+
         private val HOTWORDS = listOf(
             "paleisk", "įjunk", "uždaryk", "išjunk", "atidaryk", "sustabdyk", "Raid", "Siurbikas", "siurblį", "bazę",
             "YouTube", "vaizdo įrašą", "televizorių", "garsiau", "tyliau", "pauzė", "paskyrą",

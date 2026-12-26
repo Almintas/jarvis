@@ -1151,11 +1151,11 @@ class JarvisService : Service() {
      */
     private fun handlePhoneCommand(recorder: AudioRecord, tones: ToneGenerator, followUp: Boolean = false): Boolean {
         if (!followUp) tones.startTone(ToneGenerator.TONE_PROP_BEEP, 120)
-        JarvisStatus.update { it.copy(heard = "", reply = "") }
+        JarvisStatus.update { it.copy(heard = "", reply = "", error = "") }
         setPhase(Phase.LISTENING)
         runCatching { recorder.stop() }
         val result = try {
-            hearOnPhone(followUp)
+            hearOnPhone(followUp, tones)
         } finally {
             if (running.get()) recorder.startRecording()
         }
@@ -1187,6 +1187,7 @@ class JarvisService : Service() {
                 if (!followUp) {
                     tones.startTone(ToneGenerator.TONE_PROP_NACK, 300)
                     fail(result.message)
+                    clearErrorLater(result.message)
                 }
                 false
             }
@@ -1197,11 +1198,21 @@ class JarvisService : Service() {
      * Android atpažinimas kartais pasiduoda po sekundės („nieko neišgirdau“), žmogui dar nepradėjus kalbėti.
      * Po pažadinimo tada klausomasi iš naujo; pokalbio tęsinyje tyla reiškia pabaigą.
      */
-    private fun hearOnPhone(followUp: Boolean): PhoneRecognizer.Result {
+    private fun hearOnPhone(followUp: Boolean, tones: ToneGenerator): PhoneRecognizer.Result {
         val started = SystemClock.elapsedRealtime()
+        var retries = 0
         while (true) {
             val result = phoneRecognizer.recognizeBlocking()
             val waited = SystemClock.elapsedRealtime() - started
+            if (result is PhoneRecognizer.Result.Error) {
+                val again = result.transient && retries < RECOGNIZER_RETRIES && running.get()
+                WakeLog.add(this, "Komanda (telefonas): ${result.message}${if (again) ", bandau iš naujo" else ""}")
+                if (!again) return result
+                Thread.sleep(RECOGNIZER_RETRY_MS shl retries++)
+                // Pasakyta komanda dingo kartu su atpažinimu: signalas reiškia, kad ją reikia pakartoti
+                if (!followUp) tones.startTone(ToneGenerator.TONE_PROP_BEEP, 120)
+                continue
+            }
             if (followUp || !running.get() || result !is PhoneRecognizer.Result.NothingHeard ||
                 waited >= PHONE_COMMAND_WAIT_MS
             ) return result
@@ -1406,6 +1417,15 @@ class JarvisService : Service() {
     private fun stripWakeWord(text: String) =
         text.trim().replace(Regex("^(hey\\s+)?(d?žarvis|jarvis)[\\s,.!]*", RegexOption.IGNORE_CASE), "").trim()
 
+    /** Praėjusios komandos klaida po kiek laiko dingsta: Jarvis vėl klausosi, o užrašas rodytų, kad sugedo. */
+    private fun clearErrorLater(message: String) {
+        runCatching {
+            monitor.schedule({
+                JarvisStatus.update { if (it.error == message) it.copy(error = "") else it }
+            }, COMMAND_ERROR_S, TimeUnit.SECONDS)
+        }
+    }
+
     private fun fail(message: String) {
         // Sustabdytos paslaugos (sena garso gija) klaidos nerodomos: jos uždengdavo veikiantį klausymą
         if (!running.get() || destroyed) return
@@ -1472,6 +1492,9 @@ class JarvisService : Service() {
         private const val SLOW_LOG_EVERY_MS = 10 * 60_000L
         // Tiek laiko po pažadinimo laukiama komandos telefone, net jei Android atpažinimas pasiduoda anksčiau
         private const val PHONE_COMMAND_WAIT_MS = 4_000L
+        private const val RECOGNIZER_RETRIES = 2
+        private const val RECOGNIZER_RETRY_MS = 400L // antrą kartą – dvigubai ilgiau
+        private const val COMMAND_ERROR_S = 15L
         private const val MIC_TAKEN_ERROR = "Mikrofoną naudoja kita programėlė. Jarvis vėl girdės, kai ji jį atlaisvins."
         private const val SILENT_MIC_ERROR = "Mikrofonas negauna garso. Atidarykite Jarvis programėlę – klausymas atsinaujins."
 
