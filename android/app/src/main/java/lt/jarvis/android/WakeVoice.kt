@@ -100,3 +100,50 @@ class WakeVoice(private val templates: List<FloatArray>, val threshold: Float) {
         )
     }
 }
+
+/**
+ * Ar žmogus kartoja tą patį: „beveik“ išgirstas bandymas įsimenamas ir kitas garsas lyginamas su juo.
+ * Du kartus pasakytas „Hey Jarvis“ skamba panašiai, o du atsitiktiniai pokalbio žodžiai – ne.
+ */
+class WakeRepeat {
+    private val recent = ArrayDeque<FloatArray>()
+    private val windows = ArrayDeque<FloatArray>()
+    private var peak = 0f
+    private var peakWindows = emptyList<FloatArray>()
+    private var previous: WakeVoice? = null
+
+    fun reset() {
+        recent.clear()
+        windows.clear()
+        peak = 0f
+        previous = null
+    }
+
+    /** @return true – garsas panašus į ankstesnį „beveik“ išgirstą bandymą. */
+    fun feed(embedding: FloatArray, score: Float): Boolean {
+        val same = previous?.feed(embedding, score) == true
+        recent.addLast(embedding)
+        while (recent.size > WakeVoice.STEPS) recent.removeFirst()
+        if (recent.size == WakeVoice.STEPS) {
+            windows.addLast(WakeVoice.window(recent.toList()))
+            // Tikimybė didžiausia kiek vėliau, nei baigiasi vardas, todėl įsimenami ir ankstesni gabalai
+            while (windows.size > KEPT) windows.removeFirst()
+        }
+        if (score >= WakeGate.ATTEMPT_END) {
+            if (score > peak) {
+                peak = score
+                peakWindows = windows.toList()
+            }
+        } else {
+            if (peak >= WakeGate.NEAR_MISS_MIN && peakWindows.isNotEmpty()) {
+                previous = WakeVoice(peakWindows, WakeVoice.MIN_THRESHOLD)
+            }
+            peak = 0f
+        }
+        return same
+    }
+
+    private companion object {
+        const val KEPT = 9
+    }
+}

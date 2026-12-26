@@ -83,7 +83,7 @@ class JarvisService : Service() {
     // Pertraukimas kalbant: kol Jarvis kalba, „Hey Jarvis“ (ar „Jarvis“) jį nutildo ir klausomasi naujos komandos
     private val barged = AtomicBoolean(false)
     private var bargeDetector: WakeWordDetector? = null
-    private val bargeGate = WakeGate(repeats = false)
+    private val bargeGate = WakeGate()
     @Volatile private var bargeBroken = false
     private lateinit var prefs: Prefs
     private lateinit var replyCache: ReplyCache
@@ -613,6 +613,7 @@ class JarvisService : Service() {
             return
         }
         val wakeVoice = if (detector == null) null else WakeVoice.decode(prefs.wakeVoice)
+        val wakeRepeat = WakeRepeat()
         val segmenter = PhraseSegmenter()
         val minBuf = AudioRecord.getMinBufferSize(
             WakeWordDetector.SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
@@ -662,6 +663,7 @@ class JarvisService : Service() {
                     }
                     detector?.reset()
                     wakeVoice?.reset()
+                    wakeRepeat.reset()
                     gate.reset()
                     segmenter.reset()
                     continue
@@ -676,6 +678,7 @@ class JarvisService : Service() {
                     }
                     detector?.reset()
                     wakeVoice?.reset()
+                    wakeRepeat.reset()
                     gate.reset()
                     segmenter.reset()
                     continue
@@ -692,6 +695,7 @@ class JarvisService : Service() {
                     dropBuffered(recorder, chunk)
                     detector?.reset()
                     wakeVoice?.reset()
+                    wakeRepeat.reset()
                     gate.reset()
                     segmenter.reset()
                     setPhase(Phase.WAITING)
@@ -722,7 +726,8 @@ class JarvisService : Service() {
                     slowChunks = 0
                 }
                 val ownVoice = wakeVoice?.feed(detector.lastEmbedding, score) == true
-                val woke = gate.feed(score, CommandRecorder.rms(chunk), prefs.threshold, ownVoice)
+                val repeated = wakeRepeat.feed(detector.lastEmbedding, score)
+                val woke = gate.feed(score, CommandRecorder.rms(chunk), prefs.threshold, ownVoice, repeated)
                 // Žurnale matosi ir „beveik“ išgirsti „Hey Jarvis“ (tikimybė žemiau slenksčio): kitaip nežinotume,
                 // ar modelis vardą girdi silpnai, ar visai negirdi
                 if (score > nearMiss) nearMiss = score
@@ -745,6 +750,7 @@ class JarvisService : Service() {
                     handleCommand(recorder, chunk, gate.noise, tones)
                     detector.reset()
                     wakeVoice?.reset()
+                    wakeRepeat.reset()
                     gate.reset()
                 }
             }

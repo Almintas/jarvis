@@ -60,9 +60,9 @@ class WakeGateTest {
     }
 
     /** Vienas „Hey Jarvis“ bandymas įprastu balsu, kurio tikimybė [peak]. */
-    private fun say(gate: WakeGate, peak: Float, rms: Double = 1500.0): Boolean {
+    private fun say(gate: WakeGate, peak: Float, rms: Double = 1500.0, same: Boolean = true): Boolean {
         var woke = false
-        for (score in listOf(0.1f, peak, peak, 0.1f, 0.0f)) woke = gate.feed(score, rms, 0.35f) || woke
+        for (score in listOf(0.1f, peak, peak, 0.1f, 0.0f)) woke = gate.feed(score, rms, 0.35f, repeatMatch = same) || woke
         return woke
     }
 
@@ -93,12 +93,14 @@ class WakeGateTest {
         assertFalse(say(gate, 0.31f))
     }
 
+    /** Iš tikro žurnalo: pokalbyje 0,21 ir po 7 s kitas žodis 0,24 pažadino Jarvį. */
     @Test
-    fun repeatsCanBeSwitchedOff() {
-        val gate = WakeGate(repeats = false)
+    fun twoDifferentWordsInConversationDoNotWake() {
+        val gate = WakeGate()
         quiet(gate)
-        assertFalse(say(gate, 0.23f))
-        assertFalse(say(gate, 0.31f))
+        assertFalse(say(gate, 0.21f, same = false))
+        quiet(gate, 80)
+        assertFalse(say(gate, 0.24f, same = false))
     }
 
     @Test
