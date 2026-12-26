@@ -109,4 +109,21 @@ class WakeVoiceTest {
         assertFalse(gate.feed(0.12f, 130.0, 0.35f, voiceMatch = true))
         assertTrue(gate.feed(0.12f, 1500.0, 0.35f, voiceMatch = true))
     }
+
+    /** Vienas silpnai išgirstas bandymas; [WakeRepeat] turi atpažinti, ar kitas skamba taip pat. */
+    private fun attempt(repeat: WakeRepeat, sound: List<FloatArray>): Boolean {
+        var same = false
+        sound.forEach { repeat.feed(it, 0f) }
+        for (score in listOf(0.2f, 0.24f, 0.1f)) same = repeat.feed(sound.last(), score) || same
+        repeat(12) { repeat.feed(noise(), 0f) }
+        return same
+    }
+
+    @Test
+    fun repeatedNameIsRecognisedButAnotherWordIsNot() {
+        val repeat = WakeRepeat()
+        assertFalse(attempt(repeat, spoken()))
+        assertTrue(attempt(repeat, spoken()))
+        assertFalse(attempt(repeat, sound()))
+    }
 }

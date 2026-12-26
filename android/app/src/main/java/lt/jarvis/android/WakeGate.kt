@@ -16,12 +16,11 @@ import kotlin.math.max
  * iki kalbos lygio, ir „Hey Jarvis“ tekdavo rėkti kelis kartus.
  *
  * Modelis išmokytas angliškai: lietuviškai ištartam „Hei Džarvis“ dažnai duoda tik 0,2–0,3. Todėl po
- * „beveik“ išgirsto vardo [REPEAT_CHUNKS] gabalų slenkstis žemesnis: žmogus, kurio neišgirdo, kartoja,
- * o atsitiktinis garsas du kartus iš eilės į vardą panašus būna retai.
- *
- * @param repeats ar taikyti žemesnį slenkstį kartojant (ne, kol kalba pats Jarvis).
+ * „beveik“ išgirsto vardo [REPEAT_CHUNKS] gabalų slenkstis žemesnis, bet tik jei dabartinis garsas panašus į
+ * aną bandymą (WakeRepeat). Vien laiko neužtenka: įprastame pokalbyje „beveik“ pasitaiko dažnai, ir du
+ * skirtingi žodžiai iš eilės pažadindavo Jarvį, kai jo niekas nekvietė.
  */
-class WakeGate(private val patience: Int = PATIENCE, private val repeats: Boolean = true) {
+class WakeGate(private val patience: Int = PATIENCE) {
     private val levels = ArrayDeque<Double>()
     private val history = ArrayDeque<Double>()
     private var above = 0
@@ -55,16 +54,19 @@ class WakeGate(private val patience: Int = PATIENCE, private val repeats: Boolea
 
     /**
      * @param voiceMatch garsas sutampa su savininko pavyzdžiais (WakeVoice): slenksčio siekti nebereikia.
+     * @param repeatMatch garsas panašus į ką tik „beveik“ išgirstą bandymą (WakeRepeat): galioja žemesnis slenkstis.
      * @return true – Jarvis turi pabusti.
      */
-    fun feed(score: Float, rms: Double, threshold: Float, voiceMatch: Boolean = false): Boolean {
+    fun feed(
+        score: Float, rms: Double, threshold: Float, voiceMatch: Boolean = false, repeatMatch: Boolean = false,
+    ): Boolean {
         rejected = null
         levels.addLast(rms)
         while (levels.size > WINDOW) levels.removeFirst()
         history.addLast(rms)
         while (history.size > HISTORY) history.removeFirst()
 
-        val limit = if (repeatLeft > 0) threshold * REPEAT_RATIO else threshold
+        val limit = if (repeatLeft > 0 && repeatMatch) threshold * REPEAT_RATIO else threshold
         if (repeatLeft > 0) repeatLeft--
         trackAttempt(score)
         if (score >= limit) above++ else above = 0
@@ -92,7 +94,6 @@ class WakeGate(private val patience: Int = PATIENCE, private val repeats: Boolea
 
     /** Bandymas baigiasi tikimybei nukritus; „beveik“ išgirstas ir garsiai pasakytas įjungia žemesnį slenkstį. */
     private fun trackAttempt(score: Float) {
-        if (!repeats) return
         if (score >= ATTEMPT_END) {
             attempt = max(attempt, score)
             return

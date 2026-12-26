@@ -117,8 +117,7 @@ class MessageNotifications : NotificationListenerService() {
         if (n.flags and Notification.FLAG_GROUP_SUMMARY != 0) return null
         val extras = n.extras
         val template = extras.getString(Notification.EXTRA_TEMPLATE).orEmpty()
-        val isChat = n.category in CHAT_CATEGORIES || sbn.packageName in APPS || "MessagingStyle" in template
-        if (!isChat) return null
+        if (!isConversation(sbn.packageName, n.category, "MessagingStyle" in template, replyAction(n) != null)) return null
 
         // Pokalbio stiliaus pranešimas: paskutinė žinutė ir jos siuntėjas
         var sender = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
@@ -174,7 +173,7 @@ class MessageNotifications : NotificationListenerService() {
     companion object {
         private const val TAG = "JarvisMessages"
 
-        private val CHAT_CATEGORIES = setOf(Notification.CATEGORY_MESSAGE, Notification.CATEGORY_EMAIL, Notification.CATEGORY_SOCIAL)
+        private val CHAT_CATEGORIES = setOf(Notification.CATEGORY_MESSAGE, Notification.CATEGORY_EMAIL)
 
         /** Žinomos pokalbių programos ir jų pavadinimai, kaip juos taria Jarvis. */
         private val APPS = mapOf(
@@ -192,6 +191,13 @@ class MessageNotifications : NotificationListenerService() {
             "com.microsoft.teams" to "Teams",
             "com.Slack" to "Slack",
         )
+
+        /** Čia ne tik žinutės: siunčiami ir pranešimai apie įrašus, nuotraukas, patiktukus. */
+        private val SOCIAL_APPS = setOf("com.instagram.android", "com.snapchat.android")
+
+        /** Ar pranešimas – kieno nors parašyta žinutė, o ne socialinio tinklo naujiena („4 photos“). */
+        internal fun isConversation(app: String, category: String?, messagingStyle: Boolean, canReply: Boolean) =
+            messagingStyle || category in CHAT_CATEGORIES || (app in APPS && (app !in SOCIAL_APPS || canReply))
 
         fun isEnabled(context: Context): Boolean =
             context.packageName in NotificationManagerCompat.getEnabledListenerPackages(context)
