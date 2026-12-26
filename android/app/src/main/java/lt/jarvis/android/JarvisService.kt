@@ -148,6 +148,7 @@ class JarvisService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
+                if (running.get()) WakeLog.add(this, "Klausymas išjungtas mygtuku")
                 prefs.wantListening = false
                 ListenGap.clear(this)
                 stopListening()
@@ -205,6 +206,7 @@ class JarvisService : Service() {
         if (!running.compareAndSet(false, true)) return
         prefs.wantListening = true
         ListenGap.report(this)
+        WakeLog.add(this, "Klausymas įjungtas (versija ${BuildConfig.VERSION_CODE})")
         micWatch.reset()
         micSilent = false
         lastChunkAt = SystemClock.elapsedRealtime()
